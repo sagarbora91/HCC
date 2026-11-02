@@ -154,17 +154,17 @@ Which pattern for which kind of page:
 | `inhouse` | front | split: in-house stays list left, stay record right (as built; a `SplitView`) | — |
 | `guests` (front-desk list) | front | split: guest profiles list left, profile right (as built). Linked as a nav item "Guests" in the Front desk group with the Reservations permission (owner decision after FIT) | — |
 | `folios` | cash | split: folio list left, folio right. Built as `FitPage layout="fill"` with a `SplitView` in the body (same result) and sub-screens Folios / Folio requests | folios, requests |
-| `cashier` | cash | split: shift summary + count card left (`ScrollPanel`), shift movements table right | — |
+| `cashier` | cash | **FIT-2: steps** — `StepFlow` of four sub-screens (Expected cash, Count & result, Cash movements = list in its `ScrollPanel`, Cash out), rail shows each result (status / expected / float; counted / difference; movements + net; banked / drawn). Was: split (summary + count left, movements right) | expected-cash, count-and-result, cash-movements, cash-out (`// FIT2-CLOSING`) |
 | `cashbook` | cash | fill: toolbar = range + StatStrip (`cb-sums`), `ScrollPanel` table | — |
 | `pos` | cash | existing view tabs → `FitTabs`; order view = board (menu left, ticket right with sticky Charge / KOT bar) | one per existing view id |
-| `expenses` | cash | status tabs → `FitTabs`; each = split (requests list left, request + approval right) | the seven SCC sections as sub-screens: Register, Recurring, Petty cash, Budgets, Udhaar, Vendor payments, Month & tax. The status filter inside the Register keeps its ids All / Draft / Pending / Posted / Rejected / Reversed / Void ("approved / paid" never existed) |
+| `expenses` | cash | sections → `FitTabs`; **FIT-2:** Register = one filter row (status as a select with counts) + compact StatStrip + table taking the rest of the height; approval requests in a `SplitView` pane beside the register only when asked (list-only otherwise); Add expense dialog = `FormSections` with a result rail (§12.4) | the seven SCC sections as sub-screens: Register, Recurring, Petty cash, Budgets, Udhaar, Vendor payments, Month & tax. The status filter inside the Register keeps its ids All / Draft / Pending / Posted / Rejected / Reversed / Void ("approved / paid" never existed) |
 | `housekeeping` | ops | board: `BoardColumns` (4 status columns, each scrolls), toolbar = floor filter + StatStrip | — |
 | `maintenance` | ops | existing `MNT_TABS` → `FitTabs`; list tabs = split | existing ids |
 | `handover` | ops | existing tabs → `FitTabs`; a checklist run = `StepFlow` (one section at a time) | existing ids |
 | `inventory` | ops | existing `TABS` → `FitTabs`; each fill | existing ids |
 | `guest-services`, `gsv-my-requests` | guest | existing `gsvTabs` → `FitTabs`; request lists = split | existing ids |
 | `messages` | guest | existing tabs → `FitTabs`; each = split (message list, `usePaged`, left; message right) | existing ids |
-| `documents` | guest | split (captures list left, capture right) | — |
+| `documents` | guest | split (captures list left, capture right); **FIT-2:** `emptyPane="show"` — step 2 "Review and confirm" stays beside step 1 | — |
 | `customers` | guest | split: customer list left; Customers 360 profile right with inner `FitTabs` Overview / Stays / Legacy (from W1a) / Money / Notes | overview, stays, legacy, money, notes |
 | `yield` | revenue | `FitTabs` per existing section (tariff grid in `ScrollPanel`, sticky first column) | per section |
 | `groups` | revenue | existing `TABS` → `FitTabs`; each = split (group list left, group record right — today's 3,760 px card); built as `layout="fill"` with a `SplitView` in the body; DEC-076 credit note on Companies only, "Rooms held" on Blocks only | existing ids |
@@ -182,7 +182,7 @@ Which pattern for which kind of page:
 | `prefs` | admin | form: `FormSections` | per section |
 | `access` | admin | split: roles / users list left, permissions right | — |
 | `settings` (Master configuration, masters) | admin | built as `FitPage` default layout with a `SplitView` (12 groups left, group settings and Lists right; `.fit-page.fit-split` would collide with SplitView's own grid class); existing master list / detail (`mst-list` / `mst-detail`) in the record pane, the master's row list scrolls inside itself; each master's form uses `FormSections` where it has > 1 section | per master group |
-| `approvals` | admin | `FitTabs` (Approvals, Audit log, plus "Pending expenses") each split (`layout="fill"` with a `SplitView` in the body) | approvals, audit, pending expenses |
+| `approvals` | admin | `FitTabs` (Approvals, Pending expenses, Audit log); **FIT-2:** the inbox is a `SplitView` list (What / Kind / Requested by / Amount / Age-expiry / Status), list-only until a request is picked, then the request with a sticky Approve / Reject bar beside it | approvals, expenses, audit |
 | W1a `legacy-import` (if on main) | admin | form + result `ScrollPanel` | — |
 
 A page that turns out not to fit with its assigned pattern at §8's smallest viewport: the lane may pick another §5 pattern and says why in its DONE file; it may not drop content or shrink text.
@@ -314,10 +314,3 @@ export function FitNote(p:{text:React.ReactNode;lines?:number;className?:string}
 ### 12.3 Tests and checks
 
 `tests/stream-fit2-shell.mjs` covers every prop above (old markup unchanged without the props); `tests/stream-fit-shell.mjs` FitNote case updated (no More before measuring). `tools/fit-screen-check.mjs` must stay PASS (no page scroll, fonts identical to the baseline). Page lanes add their own page assertions in their `stream-fit-*` files.
-
-### 12.4 Integrator amendments (2 Nov 2026, FIT-2 merge)
-
-- **Rail result wraps, never cut to one line beside the sub-screen.** At ≥ 900 px `.fit-rail-sum` wraps to two lines (`-webkit-line-clamp:2`; same font); below 900 px (horizontal rail) it stays one line with ellipsis. With summaries the rail is `minmax(240px,300px)` from 1024 to 1279 px (was 200–260 px) and `minmax(260px,340px)` at ≥ 1280 px. The rail scrolls inside itself when the steps do not fit (Day closing's seven steps at tab-land).
-- **Add expense dialog** (`.modal.fit-modal:has(.exp-add-task)`): set height `min(620px, 100dvh − 32px)` (`min(860px, …)` below 900 px wide), the sections fill what the heading leaves, so the action bar stays in view at text scale 1.3; the rail result wraps to three lines; below 900 px the three sections stack above the fields.
-- `SplitView emptyPane="show"`: Document capture (its "2 · Review and confirm" card is step 2 of the task, shown beside step 1). Every other `SplitView` `empty` only said "Pick a …" and stays hidden.
-- Master configuration: the open group shows beside the list at once on a wide screen (as before); "Back to list" now closes it there too (list full width) until a group is picked.
