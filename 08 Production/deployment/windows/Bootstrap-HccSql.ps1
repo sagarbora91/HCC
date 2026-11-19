@@ -379,7 +379,10 @@ function Install-HccSqlClientFromMedia {
         $file = Assert-HccSqlMediaFileUnchanged -MediaDir $MediaDir -Manifest $Manifest -Role $item[0]   # hashed again right before it runs
         Write-HccLog "Installing $($item[2])." $LogFile
         $c = Start-HccSetupProcess -FilePath $msiexec -Arguments @('/i', $file, '/qn', '/norestart', 'ADDLOCAL=ALL', $item[1])
-        if ($c -eq 3010) { $restart = $true } elseif ($c -ne 0) { throw "Could not install $($item[2]) (exit code $c)." }
+        if ($c -eq 3010) { $restart = $true }
+        # 1638 = another version of the same product is already on this PC: nothing to install; the caller looks for sqlcmd again.
+        elseif ($c -eq 1638) { Write-HccLog "$($item[2]) is already installed on this PC in another version; that one is kept." $LogFile 'WARN' }
+        elseif ($c -ne 0) { throw "Could not install $($item[2]) (exit code $c)." }
     }
     return $restart
 }
@@ -453,7 +456,7 @@ function Invoke-HccSqlBootstrap {
                 if (-not $sqlcmd) { if (Install-HccSqlClientFromMedia -MediaDir $MediaDir -Manifest $manifest -NeedOdbc17 ($plan.Roles -contains 'odbc17') -LogFile $log) { $needRestart = $true } }
             }
             $sqlcmd = Get-HccSqlcmdPath
-            if (-not $sqlcmd) { throw 'sqlcmd was not found in a protected SQL Server client folder after the installation.' }
+            if (-not $sqlcmd) { throw ('sqlcmd was not found in a protected SQL Server client folder after the installation. HCC only uses sqlcmd.exe from "' + (Join-Path $env:ProgramFiles 'Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn') + '" (or ...\180\...), and only when that folder can be changed by administrators alone. Install "Microsoft Command Line Utilities 15 for SQL Server" there, then run the setup again.') }
             Add-HccSqlcmdToPath -Sqlcmd $sqlcmd
             Write-HccLog "sqlcmd: $sqlcmd" $log
             $probe = Invoke-HccSqlProbe -Sqlcmd $sqlcmd

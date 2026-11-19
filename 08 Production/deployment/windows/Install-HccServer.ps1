@@ -707,9 +707,13 @@ function Test-HccGuestIdKeyConfigured {
 
 # The protected sqlcmd folder (where Bootstrap-HccSql.ps1 finds or installs it).
 function Get-HccProtectedSqlcmdFolder {
-    foreach ($v in @('180', '170')) {
-        $d = Join-Path $env:ProgramFiles "Microsoft SQL Server\Client SDK\ODBC\$v\Tools\Binn"
-        if (Test-Path -LiteralPath (Join-Path $d 'sqlcmd.exe')) { return $d }
+    # Same order and the same two roots as Get-HccSqlcmdCandidates in Bootstrap-HccSql.ps1, so every step uses the sqlcmd the bootstrap checked.
+    $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ } | Select-Object -Unique
+    foreach ($v in @('170', '180')) {
+        foreach ($r in $roots) {
+            $d = Join-Path $r "Microsoft SQL Server\Client SDK\ODBC\$v\Tools\Binn"
+            if (Test-Path -LiteralPath (Join-Path $d 'sqlcmd.exe')) { return $d }
+        }
     }
     return ''
 }

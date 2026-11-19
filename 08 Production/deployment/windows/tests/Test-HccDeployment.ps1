@@ -2095,6 +2095,20 @@ Check 'INST-SERVER iss wizard pages never expand {app} (only code from BuildAnsw
     $cut = $code.IndexOf('function BuildAnswerJson')
     $cut -gt 0 -and -not $code.Substring(0, $cut).Contains("ExpandConstant('{app}") -and $code.Substring(0, $cut).Contains('StartsWithFolder(Path, WizardDirValue)')
 }
+# Trial 12 Nov 2026 + review: Production was pre-selected (a Trial run reached the USB page); the finish page could cut off the fingerprint;
+# a client /VERYSILENT run could wait on a message box; the egress rule held a "::-::0" range; msiexec 1638 stopped the sqlcmd step.
+Check 'INST 0.26.3: no mode pre-selected and Next refuses until one is chosen; finish label grows to its text; client never shows a box when silent; no "::-::0"; 1638 tolerated; one sqlcmd order' {
+    $cli = Get-Content -LiteralPath (Join-Path $root 'installer\HccClient.iss') -Raw
+    $egr = Get-Content -LiteralPath (Join-Path $root 'Set-HccEgress.ps1') -Raw
+    $bs = Get-Content -LiteralPath (Join-Path $root 'Bootstrap-HccSql.ps1') -Raw
+    $boxes = [regex]::Matches($cli, '(?<![A-Za-z])(Suppressible)?MsgBox\(').Count
+    $egrCode = ($egr -split "`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+    $iss.Contains('ModePage.Values[1] := False;') -and -not $iss.Contains('ModePage.Values[1] := True;') -and $iss.Contains('if not (ModePage.Values[0] or ModePage.Values[1]) then') -and
+    $iss.Contains('WizardForm.FinishedLabel.AdjustHeight') -and $iss.Contains('WizardForm.RunList.Top + Delta') -and
+    $boxes -eq 1 -and $cli.Contains('if Silent then') -and $cli.Contains('IDNO, UninstallSilent)') -and
+    -not $egrCode.Contains("'::-::0'") -and $egrCode.Contains("'::2-fe7f:") -and
+    $bs.Contains('$c -eq 1638') -and $orch -match "foreach \(\`$v in @\('170', '180'\)\)" -and $bs -match "foreach \(\`$v in '170', '180'\)"
+}
 Check 'INST-SERVER data folder repair replaces the DACL (never merges), sets the owner to Administrators and refuses links; the checks cover owner, links and extra accounts (folder and answer file)' {
     $rp = [regex]::Match($orch, 'function Repair-HccPrivateDirectory \{[\s\S]*?\n\}').Value
     $fp = [regex]::Match($orch, 'function Get-HccFolderProblems \{[\s\S]*?\n\}').Value

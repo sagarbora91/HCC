@@ -41,7 +41,8 @@ $TaskName = 'ToggleEgress'
 # Complement of the allowed LAN / loopback ranges (IPv4 + IPv6), so "block these" = "allow only LAN".
 $BlockedRemote = @(
     '0.0.0.0-9.255.255.255', '11.0.0.0-126.255.255.255', '128.0.0.0-172.15.255.255', '172.32.0.0-192.167.255.255', '192.169.0.0-255.255.255.255',
-    '::-::0', '::2-fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff', 'fec0::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+    # "::" (the unspecified address) is left out: it is never a destination, and a range "::-::0" may be refused by Windows Firewall.
+    '::2-fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff', 'fec0::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 
 function Get-Target {
     $cfg = Get-HccOpsConfig -Path $ConfigPath

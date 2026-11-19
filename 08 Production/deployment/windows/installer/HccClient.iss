@@ -269,6 +269,18 @@ begin
   if CurPageID = ConfirmPage.ID then FillConfirmPage;
 end;
 
+// A silent setup or uninstall (/SILENT, /VERYSILENT) must never wait for a person, also without /SUPPRESSMSGBOXES:
+// a message goes to the log and a question takes its default answer.
+function TellOrAsk(const Text: String; Typ: TMsgBoxType; Buttons, Default: Integer; Silent: Boolean): Integer;
+begin
+  if Silent then
+  begin
+    Log(Text);
+    Result := Default;
+  end
+  else Result := SuppressibleMsgBox(Text, Typ, Buttons, Default);
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
@@ -276,7 +288,7 @@ begin
   begin
     if (Lowercase(Copy(CurrentUrl, 1, 8)) <> 'https://') or not CleanUrlChars(CurrentUrl) then
     begin
-      MsgBox('The server address must start with https:// and contain only letters, digits, dots, dashes, a colon and slashes.', mbError, MB_OK);
+      TellOrAsk('The server address must start with https:// and contain only letters, digits, dots, dashes, a colon and slashes.', mbError, MB_OK, IDOK, WizardSilent);
       Result := False;
     end;
   end;
@@ -284,7 +296,7 @@ begin
   begin
     if not FileExists(CerPage.Values[0]) then
     begin
-      MsgBox('Choose the certificate file (HCC-Hotel-CA.cer).', mbError, MB_OK);
+      TellOrAsk('Choose the certificate file (HCC-Hotel-CA.cer).', mbError, MB_OK, IDOK, WizardSilent);
       Result := False;
     end;
   end;
@@ -352,12 +364,12 @@ begin
       Sha := Copy(List[I], 1, 64);
       State := Copy(List[I], 66, Length(List[I]));
       if (Sha <> ApprovedSha) and (State = 'added') then
-        if SuppressibleMsgBox('A different hotel certificate was installed on this PC earlier (' + ShortFp(Sha) + ').' + #13#10 + #13#10 +
-          'Remove the previous hotel certificate? Choose Yes if the hotel now uses the new one.', mbConfirmation, MB_YESNO, IDYES) = IDYES then
+        if TellOrAsk('A different hotel certificate was installed on this PC earlier (' + ShortFp(Sha) + ').' + #13#10 + #13#10 +
+          'Remove the previous hotel certificate? Choose Yes if the hotel now uses the new one.', mbConfirmation, MB_YESNO, IDYES, WizardSilent) = IDYES then
         begin
           State := UntrustSha(Sha);
           if (State = 'removed') or (State = 'absent') then List.Delete(I)
-          else SuppressibleMsgBox('The previous certificate could not be removed (' + State + '). You can remove it later by uninstalling or in certlm.msc.', mbError, MB_OK, IDOK);
+          else TellOrAsk('The previous certificate could not be removed (' + State + '). You can remove it later by uninstalling or in certlm.msc.', mbError, MB_OK, IDOK, WizardSilent);
         end;
     end;
     Found := -1;
@@ -383,7 +395,7 @@ begin
     Msg := ReadResult(OutF, 'message');
     if Msg = '' then Msg := 'The server check did not run. The setup is complete.';
     Log('Server check: ' + ReadResult(OutF, 'kind') + ' - ' + Msg);
-    SuppressibleMsgBox('HCC is set up on this PC.' + #13#10 + #13#10 + Msg, mbInformation, MB_OK, IDOK);
+    TellOrAsk('HCC is set up on this PC.' + #13#10 + #13#10 + Msg, mbInformation, MB_OK, IDOK, WizardSilent);
   end;
 end;
 
@@ -405,8 +417,8 @@ begin
       // A silent uninstall keeps them (default answer No): only a person who answers Yes removes them.
       // The list stays while any added certificate is still trusted, so a later reinstall can offer it again.
       if Added = 0 then DeleteFile(ExpandConstant('{app}\ca-trusted.txt'))
-      else if SuppressibleMsgBox('The HCC icon is removed.' + #13#10 + #13#10 + 'Also remove the hotel certificate that this setup added to this PC? Choose No if other HCC tools on this PC still need it.',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+      else if TellOrAsk('The HCC icon is removed.' + #13#10 + #13#10 + 'Also remove the hotel certificate that this setup added to this PC? Choose No if other HCC tools on this PC still need it.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO, UninstallSilent) = IDYES then
       begin
         Report := '';
         Added := 0;
@@ -420,7 +432,7 @@ begin
           end;
         if Added = 0 then DeleteFile(ExpandConstant('{app}\ca-trusted.txt'))
         else Lines.SaveToFile(ExpandConstant('{app}\ca-trusted.txt'));
-        SuppressibleMsgBox('Hotel certificate result:' + #13#10 + Report, mbInformation, MB_OK, IDOK);
+        TellOrAsk('Hotel certificate result:' + #13#10 + Report, mbInformation, MB_OK, IDOK, UninstallSilent);
       end;
     finally
       Lines.Free;

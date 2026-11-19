@@ -535,8 +535,9 @@ begin
     'Choose one. The choice cannot be changed afterwards by this setup.', True, False);
   ModePage.Add('Trial: to try HCC on a spare PC. Everything is made automatically. NOT for real guest data. The pages say "TRIAL".');
   ModePage.Add('Production: the real hotel PC. You will need a USB stick for the security keys (kept in the hotel safe).');
+  // Nothing is chosen in advance (trial 12 Nov 2026: with Production pre-selected a Trial run went on to the USB-stick page).
   ModePage.Values[0] := False;
-  ModePage.Values[1] := True;
+  ModePage.Values[1] := False;
 
   Ips := LocalIpAddresses;
   HotelPage := CreateInputQueryPage(ModePage.ID, 'Your hotel and this PC', 'Staff will open HCC at this PC''s name or address.',
@@ -788,7 +789,15 @@ begin
   Result := True;
   if UpgradeRun or (ModePage = nil) then Exit;
 
-  if CurPageID = HotelPage.ID then
+  if CurPageID = ModePage.ID then
+  begin
+    if not (ModePage.Values[0] or ModePage.Values[1]) then
+    begin
+      MsgBox('Choose Trial or Production first.', mbError, MB_OK);
+      Result := False;
+    end;
+  end
+  else if CurPageID = HotelPage.ID then
   begin
     Port := StrToIntDef(Trim(HotelPage.Values[3]), 0);
     if (Length(Trim(HotelPage.Values[0])) < 1) or (Length(Trim(HotelPage.Values[0])) > 60) then
@@ -1159,6 +1168,7 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 var
   Extra, Fp, W: String;
+  Delta: Integer;
 begin
   if (CurPageID = wpFinished) and SetupSucceeded then
   begin
@@ -1171,7 +1181,15 @@ begin
     if W <> '' then Extra := Extra + #13#10 + #13#10 + 'Please read (also in the log):' + #13#10 + W;
     Extra := Extra + #13#10 + #13#10 + 'The hotel address and your display name are not asked here: set them inside HCC (Master configuration) after you sign in.';
     if IsTrialInstall then Extra := Extra + #13#10 + #13#10 + 'TRIAL install - not for real guest data.';
-    if Extra <> '' then WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + Extra;
+    if Extra <> '' then
+    begin
+      WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + Extra;
+      // The label keeps the height Inno gave it for its own short text: grow it to the new text (else the fingerprint is cut off)
+      // and move the "Open HCC now" tick box down by the same amount.
+      Delta := WizardForm.FinishedLabel.AdjustHeight;
+      WizardForm.RunList.Top := WizardForm.RunList.Top + Delta;
+      if WizardForm.RunList.Height > Delta then WizardForm.RunList.Height := WizardForm.RunList.Height - Delta;
+    end;
   end;
 end;
 
