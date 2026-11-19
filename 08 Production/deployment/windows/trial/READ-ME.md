@@ -28,7 +28,7 @@ Nothing in this folder has been run: the agent has no administrator window, so t
 2. Checkpoint: `Checkpoint-VM -Name ETP-Acceptance-186 -SnapshotName before-hcc-trial`
 3. Start it if it is off and open its window: `Start-VM ETP-Acceptance-186; vmconnect.exe localhost ETP-Acceptance-186`
 4. Copy the three files in (run once per file; change the file name in both places). Use the newest version in
-   `E:\Projects\HCC\Installers` (0.26.2 on 12 Nov 2026; 0.26.0 crashes on the backup-folder page):
+   `E:\Projects\HCC\Installers` (0.26.3 since 19 Nov 2026: change the version in the lines below; 0.26.0 crashes on the backup-folder page):
    `Copy-VMFile ETP-Acceptance-186 -SourcePath "E:\Projects\HCC\Installers\HCC-Server-Setup-0.26.2-x64.exe" -DestinationPath "C:\HCC-Trial\HCC-Server-Setup-0.26.2-x64.exe" -CreateFullPath -FileSource Host -Force`
    Files: `HCC-Server-Setup-0.26.2-x64.exe`, `HCC-Client-Setup-0.26.2.exe`, `SHA256SUMS.txt`.
    Learnt on the first run: the machine must be **running**; `-DestinationPath` must be the **full file name**, not a folder;
