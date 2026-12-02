@@ -20,7 +20,7 @@ public static class MeasHkRules
     public const int LpgKgPerCylinder = 19;
     public const int DefaultAdrPaise = 205000;  // meas.target.adr default (M-9)
     public const int DefaultLossPct = 2;        // meas.target.lossPct default
-    public const int DefaultFfePct = 3;         // ffe.reservePct default (M-5)
+    public const int DefaultFfePct = 5;         // ffe.reservePct default (M-5; owner 2 Dec 2026: 5 %, was 3 %)
 
     public static bool PassRateRed(int pass, int inspected) => inspected > 0 && pass * 100 < PassMinPct * inspected;
 

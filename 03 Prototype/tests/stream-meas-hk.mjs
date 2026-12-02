@@ -63,13 +63,19 @@ export function register({test,M,assert}){
   });
 
   // ── meters + readings ──
-  test('[F12-CAP-HK] the meter master defaults to electricity, water, LPG cylinders and DG hours (owner default M-4)',()=>{
-    const s=fresh();assert.deepEqual(M.measMeters(s).map(m=>m.id),['MTR-ELEC','MTR-WATER','MTR-LPG','MTR-DG']);assert.ok(M.measMeters(s).every(m=>m.active));
+  test('[F12-CAP-HK] the meter master defaults to electricity main and DG hours only (owner 2 Dec 2026, MEAS answer 19; water and LPG stay available kinds)',()=>{
+    const s=fresh();assert.deepEqual(M.measMeters(s).map(m=>m.id),['MTR-ELEC','MTR-DG']);assert.ok(M.measMeters(s).every(m=>m.active));
+    assert.deepEqual(M.measMeters(s).map(m=>m.kind),['electricity','dg-hours']);
+    for(const k of ['water','lpg','diesel'])assert.ok(M.MEAS_METER_KINDS.includes(k),k+' stays an available meter kind');
+    // water and LPG can be added later by the Manager and then behave like any meter
+    let t=execute(s,'manager',{type:'MEAS_METER_SAVE',name:'Water',kind:'water'});t=execute(t,'manager',{type:'MEAS_METER_SAVE',name:'LPG cylinders (count)',kind:'lpg'});
+    assert.deepEqual(t.measX.meters.map(m=>m.kind),['electricity','dg-hours','water','lpg']);
+    assert.equal(M.measMetersDue(t).length,4);
   });
   test('[F12-CAP-HK] MEAS_METER_SAVE adds / edits a meter (Owner, Manager); unique name; a meter with readings keeps its type',()=>{
     let s=fresh();
     s=execute(s,'manager',{type:'MEAS_METER_SAVE',name:'Floor 2 sub-meter',kind:'electricity'});
-    const m=s.measX.meters.at(-1);assert.equal(m.unit,'kWh');assert.equal(s.measX.meters.length,5);
+    const m=s.measX.meters.at(-1);assert.equal(m.unit,'kWh');assert.equal(s.measX.meters.length,3);
     assert.equal(code(()=>execute(s,'manager',{type:'MEAS_METER_SAVE',name:'floor 2 SUB-meter',kind:'electricity'})),'VALIDATION');
     for(const u of ['maint','supervisor','reception','accountant','housekeeper'])assert.equal(code(()=>execute(s,u,{type:'MEAS_METER_SAVE',name:'Other',kind:'water'})),'FORBIDDEN',u);
     s=reading(s,'maint',m.id,10);
@@ -81,8 +87,8 @@ export function register({test,M,assert}){
     let s=fresh();
     s=reading(s,'maint','MTR-ELEC',1000);s=reading(s,'maint','MTR-ELEC',1000);s=reading(s,'maint','MTR-ELEC',1042.5);
     assert.equal(code(()=>reading(s,'maint','MTR-ELEC',1041)),'MEAS_READING_NOT_MONOTONIC');
-    s=reading(s,'maint','MTR-WATER',5);assert.equal(s.measX.readings.length,4);
-    assert.equal(code(()=>reading(s,'maint','MTR-WATER',4.99)),'MEAS_READING_NOT_MONOTONIC');
+    s=reading(s,'maint','MTR-DG',5);assert.equal(s.measX.readings.length,4);
+    assert.equal(code(()=>reading(s,'maint','MTR-DG',4.99)),'MEAS_READING_NOT_MONOTONIC');
     assert.equal(s.measX.readings.length,4,'a refused reading stores nothing');
   });
   test('[F12-CAP-HK] a back-dated reading must fit between its neighbours',()=>{
@@ -108,9 +114,9 @@ export function register({test,M,assert}){
     for(const u of ['reception','cashier','supervisor','housekeeper','accountant'])assert.equal(code(()=>reading(s,u,'MTR-ELEC',1)),'FORBIDDEN',u);
   });
   test('[F12-CAP-HK] reading idempotent on its key; the daily checklist line lists meters with no reading today',()=>{
-    let s=fresh();assert.deepEqual(M.measMetersDue(s).map(m=>m.id),['MTR-ELEC','MTR-WATER','MTR-LPG','MTR-DG']);
+    let s=fresh();assert.deepEqual(M.measMetersDue(s).map(m=>m.id),['MTR-ELEC','MTR-DG']);
     s=reading(s,'maint','MTR-ELEC',10,{key:'r-1'});const again=reading(s,'maint','MTR-ELEC',10,{key:'r-1'});assert.equal(again,s);assert.equal(s.measX.readings.length,1);
-    assert.deepEqual(M.measMetersDue(s).map(m=>m.id),['MTR-WATER','MTR-LPG','MTR-DG']);
+    assert.deepEqual(M.measMetersDue(s).map(m=>m.id),['MTR-DG']); // water / LPG are not in the set: never listed as missing
   });
   test('[F12-CAP-HK] demo fixture readings are monotonic and add on top without touching the seed',()=>{
     const s0=fresh(),s=M.measHkDemoState(s0);assert.equal(s0.measX?.readings,undefined);

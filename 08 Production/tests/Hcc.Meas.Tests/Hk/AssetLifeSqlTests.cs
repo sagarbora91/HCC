@@ -78,9 +78,9 @@ public sealed class AssetLifeSqlTests(AssetLifeSqlFixture f) : IClassFixture<Ass
         var r = await RunAsync();
         var total = Assert.Single(r.Rows, x => x.Kind == ReportRowKind.Total);
         Assert.Equal("FY 2026-27 to date", total.Cells["asset"]);
-        Assert.Equal(9000L, total.Cells["reserveAccrued"]);                             // 3 % × (2,000 + 1,000), not 3 % × 6,000 = 18,000
+        Assert.Equal(15000L, total.Cells["reserveAccrued"]);                            // 5 % (owner 2 Dec 2026) × (2,000 + 1,000), not 5 % × 6,000 = 30,000
         Assert.Equal(12000L, total.Cells["capexSpent"]);
-        Assert.Equal("red", total.Group);                                               // capex 12,000 above the reserve 9,000 (the double count hid it)
+        Assert.Null(total.Group);                                                       // capex 12,000 is within the reserve 15,000
     }
 
     [Fact]

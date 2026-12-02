@@ -115,8 +115,8 @@ Not append-only, owned by one lane: `src/domain/streams/config.ts` (meas-setting
 | M-1 | Check-in 12:00, check-out 11:00; late check-out items `LCO1` Rs 300 after 14:00 and `LCO2` Rs 600 after 18:00 (paise 30000 / 60000, GST from the dated master), waiver needs Manager |
 | M-2 | Regrets capture optional (`meas.regrets.mandatory` off); the weekly digest shows the count |
 | M-3 | Survey: QR card on the LAN page **and** desk entry; WhatsApp link when F9 egress is on |
-| M-4 | Meters: electricity main, water, LPG cylinders (count), DG hours; floor sub-meters later (meter master allows adding them) |
-| M-5 | `ffe.reservePct` 3 % |
+| M-4 | Meters: electricity main and DG hours only (owner 2 Dec 2026, MEAS answer 19; was also water and LPG cylinders). Water, LPG, diesel and floor sub-meters stay available meter kinds the Manager can add; a kind not in the hotel's set is never flagged as a missing reading |
+| M-5 | `ffe.reservePct` 5 % (owner 2 Dec 2026, MEAS answer 20; was 3 %; a stored Owner value is kept) |
 | M-6 | `yld.overbook.<type>` 0 for every type |
 | M-7 | Yield restrictions advisory (`yld.restrictionsEnforce` off) |
 | M-8 | High balance for a walk-in without a company: Rs 5,000 (`meas.target.highBalance`) or any balance older than 2 nights |

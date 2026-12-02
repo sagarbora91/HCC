@@ -82,7 +82,7 @@ public sealed class AssetLifeReport(SqlPlatform platform, Hcc.Application.Config
         var capex = L((await QueryAsync("""
             SELECT ISNULL(SUM(cost_paise), 0) FROM acc.fixed_asset WHERE property_id = @p AND disposed_date IS NULL AND purchase_date BETWEEN @from AND @to;
             """, caller.PropertyId, c => { GuestsSql.Add(c, "@from", SqlDbType.Date, GuestsSql.D(fyStart)); GuestsSql.Add(c, "@to", SqlDbType.Date, GuestsSql.D(asOf)); }, ct).ConfigureAwait(false))[0][0]);
-        // Review M4: the Owner's ffe.reservePct (whole percent, default 3) as on the prototype; integer half-up on paise.
+        // Review M4: the Owner's ffe.reservePct (whole percent, default 5) as on the prototype; integer half-up on paise.
         var pct = await Hcc.Reporting.Reports.MeasDaily.MeasTargets.GetAsync(settings, caller.PropertyId, "ffe.reservePct", DefaultFfePct, ct).ConfigureAwait(false);
         var accrued = revenue >= 0 ? (revenue * pct + 50) / 100 : -((-revenue * pct + 50) / 100);
         rows.Add(new ReportRow(ReportRowKind.Total, new Dictionary<string, object?>(StringComparer.Ordinal)

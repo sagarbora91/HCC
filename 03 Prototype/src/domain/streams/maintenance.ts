@@ -192,11 +192,11 @@ export function mntSort<T extends MNTWorkOrderView>(orders:T[]){
 // DEC-061: Housekeeping and Maintenance never see money; the replacement cost is removed (not blanked) for them by measAssetLifeView.
 import type {MeasMeter,MeasMeterReading,MeasAssetLife,MeasDiscard} from './measure-types';
 
-/** Meters shipped with the master (owner default M-4); further meters are added with MEAS_METER_SAVE. */
+/** Meters shipped with the master: electricity main and generator hours only (owner 2 Dec 2026, MEAS answer 19; was four with water and LPG).
+ *  Water, LPG, diesel and floor sub-meters stay available as meter kinds (MEAS_METER_KINDS) and are added with MEAS_METER_SAVE;
+ *  a kind that is not in the hotel's set is never listed as "reading due" or flagged missing. */
 export const MEAS_HK_DEFAULT_METERS:MeasMeter[]=[
   {id:'MTR-ELEC',name:'Electricity main',kind:'electricity',unit:'kWh',active:true},
-  {id:'MTR-WATER',name:'Water',kind:'water',unit:'kL',active:true},
-  {id:'MTR-LPG',name:'LPG cylinders (count)',kind:'lpg',unit:'cylinders',active:true},
   {id:'MTR-DG',name:'Diesel generator hours',kind:'dg-hours',unit:'hours',active:true},
 ];
 export const MEAS_METER_KINDS:MeasMeter['kind'][]=['electricity','water','lpg','diesel','dg-hours'];

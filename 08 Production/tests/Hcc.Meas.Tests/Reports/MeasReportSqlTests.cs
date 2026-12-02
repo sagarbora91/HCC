@@ -157,9 +157,9 @@ public sealed class MeasReportSqlTests(MeasReportSqlFixture f) : IClassFixture<M
     {
         var r = await Run("rpt.acc.asset-life");
         var total = Assert.Single(r.Rows, x => x.Kind == ReportRowKind.Total);
-        Assert.Equal(49500L, V(total, "reserveAccrued"));              // 3 % of 16,500.00 live room lines (the old query counted the three reversed originals too: 71,100)
+        Assert.Equal(82500L, V(total, "reserveAccrued"));              // 5 % (owner 2 Dec 2026) of 16,500.00 live room lines (the old query counted the three reversed originals too: 118,500)
         Assert.Equal(60000L, V(total, "capexSpent"));
-        Assert.Equal("red", total.Group);
+        Assert.Null(total.Group);                                      // capex 60,000 is within the reserve 82,500
         var ac = r.Rows.Single(x => (string?)V(x, "asset") == "AC 102");
         Assert.Equal("red", ac.Group);                                 // past its 60-month life with no maintenance plan
     }
@@ -338,10 +338,11 @@ public sealed class MeasReportSqlTests(MeasReportSqlFixture f) : IClassFixture<M
     [Fact]
     public async Task Pickup_pace_pins_rooms_and_revenue_on_the_books()
     {
+        // Revenue is incl. GST (owner 2 Dec 2026): every night here is at or below Rs 7,500, so 5 % on the net 4,340,000 and 1,200,000.
         // 16 live room-nights + the no-show night of SM-6 (a no-show is not cancelled, so PickupPaceReport.Nights keeps it on the books: finding F-2); the cancelled SM-7 is out.
         var r = await Run("rpt.revenue.pickup-pace");
-        Assert.Equal(("2026-11", 17L, 4340000L, 1L), ((string)V(r.Rows[0], "month")!, (long)V(r.Rows[0], "rooms")!, (long)V(r.Rows[0], "revenue")!, (long)V(r.Rows[0], "pickup7")!));
-        Assert.Equal((3L, 1200000L), ((long)V(r.Rows[1], "rooms")!, (long)V(r.Rows[1], "revenue")!));
+        Assert.Equal(("2026-11", 17L, 4557000L, 1L), ((string)V(r.Rows[0], "month")!, (long)V(r.Rows[0], "rooms")!, (long)V(r.Rows[0], "revenue")!, (long)V(r.Rows[0], "pickup7")!));
+        Assert.Equal((3L, 1260000L), ((long)V(r.Rows[1], "rooms")!, (long)V(r.Rows[1], "revenue")!));
     }
 
     [Fact]

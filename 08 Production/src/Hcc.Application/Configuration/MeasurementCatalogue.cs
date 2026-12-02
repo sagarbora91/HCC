@@ -156,7 +156,7 @@ public static class MeasurementCatalogue
             Default = ConfigValue.Of(0L), Min = 0, Max = OverbookMax, Suffix = "rooms", Approver = SettingApprover.Owner, Money = true, Effective = EffectiveMode.Immediate,
             Help = "M-6: 0 for every type.",
         });
-        list.Add(new SettingDefinition("ffe.reservePct", "FF&E reserve", SettingType.Integer) { Default = ConfigValue.Of(3L), Min = 0, Max = 20, Suffix = "%", Approver = SettingApprover.Owner, Money = true });
+        list.Add(new SettingDefinition("ffe.reservePct", "FF&E reserve", SettingType.Integer) { Default = ConfigValue.Of(5L), Min = 0, Max = 20, Suffix = "%", Approver = SettingApprover.Owner, Money = true });
         return list;
     }
 
