@@ -2644,7 +2644,7 @@ Columns of new entries are what HCC should show, from HCC's real data. The HTML 
 | 6 | Renewal card | flag | n |  |
 
 - **Grouping, sort, totals:** Sorted by expiry.
-- **Who may see it:** Owner, Manager, Accountant. **Permission:** PERM-CMP-001. Print and export: rule V.
+- **Who may see it:** Owner, Manager, Accountant. **Permission:** PERM-CMP-001 or PERM-ACC-001 (any of; the compliance calendar itself stays PERM-CMP-001 = Owner + Accountant; Manager added to this report only, owner 2 Dec 2026, RPQ-6). Print and export: rule V.
 - **Formats:** Screen, Excel, PDF. **Phone:** yes.
 - **Data source:** Data in `compliance-licences.ts` and firm profile expiry dates (FSSAI, lodging licence).
 - **Legacy equivalents:** none (HCC only)

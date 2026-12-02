@@ -302,7 +302,7 @@ Rules (8 lines):
 Ownership: `src/domain/streams/advances.ts` (new, pure: advHeld(s) — one row per booking holding an advance or a refundable deposit: booking, guest (masked per role), status, arrival / departure, advance, deposit, refunded, held, age in days, folio letter on split stays, red per QWQ-5), `src/features/cashier/AdvancesHeld*` (new), one F8-QW-ADV block in `src/features/closing/Cashier.tsx` (new step 'advances-held' after 'credit-guests'), `tests/stream-advances-view.mjs`.
 Append-only: `F8-QW-ADV` in src/app/subscreens.ts ({page:'cashier',id:'advances-held',label:'Advances held'}) and src/app/registry.ts (only if a modal is registered).
 
-Build (QWQ-5 default): red when the booking is Cancelled / No show / Departed and money is still held, or the advance is older than 90 days; actions open the existing refund request and deposit-return dialogs for the row's receipt; a CSV through the existing saveCsv hook.
+Build (QWQ-5 default): red when the booking is Cancelled / No show / Departed and money is still held, or the advance is older than 30 days (owner 2 Dec 2026, QWQ-5; was 90); actions open the existing refund request and deposit-return dialogs for the row's receipt; a CSV through the existing saveCsv hook.
 
 Definition of done: tests/stream-advances-view.mjs ([F8-QW-ADV] names: rows and figures on the fixture, red boundaries, refund path uses REFUND_REQUEST and cannot be executed by the requester, deposit row on folio A, role gate); fit check of `cashier` (PORT=4281); tsc, npm test green; counts recorded.
 

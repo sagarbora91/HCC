@@ -30,10 +30,26 @@ public sealed class P2BReportsTests
         Assert.All(defs.Where(d => money.Contains(d.Id)), d => Assert.True(d.MoneyFlag));
         var lic = defs.Single(d => d.Id == LicenceExpiryReport.Id);
         Assert.False(lic.MoneyFlag);
+        // SF2A f8small (RPQ-6, owner 2 Dec 2026): any-of, so the Manager (PERM-ACC-001: OWN, MGR, ACC) reads this report; PERM-CMP-001 itself stays Owner + Accountant.
+        Assert.Equal(new[] { "PERM-CMP-001", "PERM-ACC-001" }, lic.ViewPerms);
         Assert.DoesNotContain(lic.Columns, c => c.Money);
         Assert.Equal("PERM-GRP-004", defs.Single(d => d.Id == CompanyCreditReport.Id).MoneyGate);
         Assert.True(defs.Single(d => d.Id == CashCountSheetReport.Id).OwnShift);
         Assert.Equal(ReportDateClass.Day, defs.Single(d => d.Id == CashCountSheetReport.Id).DateClass);
+    }
+
+    [Fact]
+    public async Task Licence_expiry_is_visible_to_Owner_Manager_Accountant_only_and_PERM_CMP_001_is_not_widened()
+    {
+        // SF2A f8small (RPQ-6): grants as seeded by 1101 (PERM-CMP-001: OWN, ACC) and 1001 + 3700 (PERM-ACC-001: OWN, MGR, ACC).
+        var p = new FakePolicy();
+        p.Grants["PERM-CMP-001"] = ["OWN", "ACC"];
+        p.Grants["PERM-ACC-001"] = ["OWN", "MGR", "ACC"];
+        var run = Rig.Runner(p, new LicenceExpiryReport(null!));
+        var d = new LicenceExpiryReport(null!).Definition;
+        foreach (var who in new[] { 1, 2, 5 }) Assert.True(await run.CanViewAsync(Rig.C(who), d, TestContext.Current.CancellationToken), "principal " + who);
+        foreach (var who in new[] { 3, 4, 6, 7, 8 }) Assert.False(await run.CanViewAsync(Rig.C(who), d, TestContext.Current.CancellationToken), "principal " + who);
+        Assert.False(await p.HasAsync(1, 2, "PERM-CMP-001", null, TestContext.Current.CancellationToken), "the Manager still does not hold the compliance permission itself");
     }
 
     [Fact]

@@ -326,7 +326,7 @@ public sealed class LicenceExpiryReport(IComplianceReadStore reads) : IReportSel
         T("licence", "Licence"), T("number", "Number"), Dt("issued", "Issued"), Dt("expires", "Expires"), I("daysLeft", "Days left"), new("card", "Renewal card", ReportColumnType.Bool, false),
     ];
 
-    public ReportDefinition Definition { get; } = new(Id, "Licence expiry", "tax", "P2", "built", false, null, ["PERM-CMP-001"], [], "PERM-RPT-003", ReportDateClass.Now,
+    public ReportDefinition Definition { get; } = new(Id, "Licence expiry", "tax", "P2", "built", false, null, ["PERM-CMP-001", "PERM-ACC-001"], [], "PERM-RPT-003", ReportDateClass.Now,
         [new("within", "Within days", "text", null, null, "90")], Cols,
         "The state now, against the business date: licences and permits of the firm profile (FSSAI, lodging house) that expire within the chosen days, expired ones included (negative days). The profile keeps no issue date.",
         [ReportFormat.Screen, ReportFormat.Xlsx, ReportFormat.Pdf], ReportPhone.Yes);

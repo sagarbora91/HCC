@@ -8,7 +8,8 @@ import {folioRefundable,folioApprovalExpired} from './folio';
 import {sfReceiptFolio,SF_PRIMARY,sfIsSplit,sfFolios,sfView} from './folio-split';
 
 /** QWQ-5 default: an advance older than this many days is red (strictly older: day 90 is not red, day 91 is). */
-export const ADV_RED_DAYS=90;
+/** QWQ-5 (owner 2 Dec 2026): 30 days (was 90). An advance is red when its age is strictly MORE than this: 30 days exactly is not red, 31 is. */
+export const ADV_RED_DAYS=30;
 const RED_STATUSES=['Cancelled','No show','Departed'] as const;
 
 export type AdvRefundable={receiptId:string;method:string;date:string;remaining:number};
