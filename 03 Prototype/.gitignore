@@ -3,3 +3,4 @@ tests/.generated/
 dist/
 Hotel Control Centre.html
 evidence/domain-tests.json
+evidence/domain-tests.shard-*.json
