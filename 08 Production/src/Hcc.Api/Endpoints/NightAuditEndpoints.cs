@@ -9,10 +9,12 @@ public static class NightAuditEndpoints
     {
         // F8 (f8-int): keys + last good backup signals from SQL (QW-NA integration item).
         services.AddSingleton(sp => new Hcc.Infrastructure.SqlServer.Closing.SqlNightAuditSignals(sp.GetRequiredService<Hcc.Infrastructure.SqlServer.SqlPlatform>().Connections));
+        // SF2A-CLOSEBLOCK (QWQ-1): the same signal source feeds the close preflight (ClosingService resolves ICloseSignalSource).
+        services.AddSingleton<ICloseSignalSource>(sp => sp.GetRequiredService<Hcc.Infrastructure.SqlServer.Closing.SqlNightAuditSignals>());
         services.AddSingleton(sp =>
         {
-            var signals = sp.GetRequiredService<Hcc.Infrastructure.SqlServer.Closing.SqlNightAuditSignals>();
-            return new NightAuditService(sp.GetRequiredService<ClosingService>(), (p, d, ct) => signals.ReadAsync(p, d, ct));
+            var closing = sp.GetRequiredService<ClosingService>();
+            return new NightAuditService(closing, (p, d, ct) => closing.ReadSignalsAsync(p, d, ct));
         });
         return services;
     }

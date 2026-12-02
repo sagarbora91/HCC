@@ -352,6 +352,18 @@ public sealed class SqlClosingStore(SqlConnectionFactory connections) : IClosing
             ("@tally", SqlDbType.Bit, tallyReexport));
     }
 
+    /// <summary>SF2A-CLOSEBLOCK (migration 4943): the record of a close that passed overridable blockers.</summary>
+    public Task InsertCloseOverrideAsync(ICommandTransaction tx, NewCloseOverride row, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return ClosingSql.RunAsync(connections, tx, """
+            INSERT cls.close_override(property_id, business_date, run_id, overridden_by, overridden_utc, open_checks, detail, reason)
+            VALUES (@p, @d, @run, @u, @now, @open, @detail, @why);
+            """, async c => await c.ExecuteNonQueryAsync(ct).ConfigureAwait(false), ct,
+            P(row.PropertyId), D(row.BusinessDate), ("@run", SqlDbType.BigInt, row.RunId), ("@u", SqlDbType.Int, row.OverriddenBy), ("@now", SqlDbType.DateTime2, row.OverriddenUtc),
+            ("@open", SqlDbType.VarChar, row.OpenChecks), ("@detail", SqlDbType.NVarChar, row.Detail), ("@why", SqlDbType.NVarChar, row.Reason));
+    }
+
     /// <summary>The application lock (transaction-owned) that orders writers on a reopened day (shared) against its re-close (exclusive).</summary>
     internal static string DayResource(int propertyId, DateOnly date) =>
         "hcc:reopen:" + propertyId.ToString(CultureInfo.InvariantCulture) + ":" + date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);

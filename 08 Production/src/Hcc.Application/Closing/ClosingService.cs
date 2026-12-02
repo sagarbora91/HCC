@@ -26,7 +26,7 @@ namespace Hcc.Application.Closing;
 /// <param name="accounting">DEC-077 hooks into Accounting (period lock check, Tally re-export flag); null when Accounting is not composed.</param>
 public sealed class ClosingService(ICommandRunner runner, IClosingStore store, IReportSource reports, IAccessPolicy policy, BillingService billing,
     ICloseStepObserver observer, TimeProvider clock, Hcc.Application.Pos.IPosCloseGate? pos = null, Hcc.Application.Accounting.IAccountingDayHooks? accounting = null,
-    IMealPlanNightPoster? mealPlans = null)
+    IMealPlanNightPoster? mealPlans = null, ICloseSignalSource? signalSource = null)
 {
     public const string OpRun = "RunBusinessDayClose";
     public const string OpPostNights = "PostRoomNights";
@@ -36,6 +36,10 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
     public const string OpReopenDay = "ReopenBusinessDay";
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
+
+    /// <summary>SF2A-CLOSEBLOCK: the key-card and backup signals of a business date (not checked when this composition has no source).</summary>
+    public async Task<NightAuditSignals> ReadSignalsAsync(int propertyId, DateOnly date, CancellationToken ct = default) =>
+        signalSource is null ? new NightAuditSignals(null, null, Checked: false) : await signalSource.ReadAsync(propertyId, date, ct).ConfigureAwait(false);
 
     private static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -63,6 +67,13 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
         var runRef = CloseRules.ValidateRunRef(req.RunId);
         var date = req.BusinessDate;
         await policy.RequireAsync(caller.PropertyId, caller.PrincipalId, ClosingPermissions.Close, ct: ct).ConfigureAwait(false);
+        // SF2A-CLOSEBLOCK (QWQ-1): an override needs the Owner's or Manager's close.override grant and a written reason of at least 10 characters.
+        string? overrideReason = null;
+        if (req.OverrideReason is not null)
+        {
+            await policy.RequireAsync(caller.PropertyId, caller.PrincipalId, ClosingPermissions.CloseOverride, ct: ct).ConfigureAwait(false);
+            overrideReason = CloseOverrideRules.EnsureReason(req.OverrideReason);
+        }
 
         // DEC-077: the day the Owner reopened is closed again by the same command.
         if ((await store.OpenReopenAsync(null, caller.PropertyId, ct).ConfigureAwait(false))?.BusinessDate == date)
@@ -80,10 +91,10 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
 
         if (attempt.Status != CloseRunStatus.Closed)
         {
-            await PreflightStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
+            await PreflightStepAsync(caller, date, attempt, overrideReason is not null, ct).ConfigureAwait(false);
             await NightsStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
             await CashStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
-            await CloseAndSnapshotAsync(caller, date, attempt, ct).ConfigureAwait(false);
+            await CloseAndSnapshotAsync(caller, date, attempt, overrideReason, ct).ConfigureAwait(false);
         }
 
         await NextDayStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
@@ -187,25 +198,37 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
     private async Task<PreflightData> PreflightAsync(ICommandTransaction? tx, int propertyId, DateOnly date, CancellationToken ct)
     {
         var data = await store.PreflightDataAsync(tx, propertyId, date, Now, ct).ConfigureAwait(false);
-        if (pos is null) return data;
-        var list = await pos.ListAsync(propertyId, date, ct).ConfigureAwait(false);
+        if (pos is not null)
+        {
+            var list = await pos.ListAsync(propertyId, date, ct).ConfigureAwait(false);
+            data = data with
+            {
+                PosChecks = list.OpenChecks.Select(i => new PreflightItem(i.Label, i.Ref)).ToList(),
+                PosVoids = list.PendingVoids.Select(i => new PreflightItem(i.Label, i.Ref)).ToList(),
+            };
+        }
+
+        // SF2A-CLOSEBLOCK (QWQ-1): key cards of departed rooms and the backup, when this composition has a signal source.
+        if (signalSource is null) return data;
+        var sig = await signalSource.ReadAsync(propertyId, date, ct).ConfigureAwait(false);
+        var (backupOk, backupDetail) = CloseOverrideRules.BackupState(sig.LastGoodBackupLocal, sig.LastRunFailed, date);
         return data with
         {
-            PosChecks = list.OpenChecks.Select(i => new PreflightItem(i.Label, i.Ref)).ToList(),
-            PosVoids = list.PendingVoids.Select(i => new PreflightItem(i.Label, i.Ref)).ToList(),
+            KeyCards = (sig.Rooms ?? []).Select(r => new PreflightItem($"Room {r} · departed, key card still active", "keys")).ToList(),
+            BackupIssues = backupOk ? [] : [new PreflightItem(backupDetail, "syshealth")],
         };
     }
 
     private string StepKey(AttemptResult a, CloseStep step) => $"cls:{a.RunId}:{CloseSteps.Code(step)}:{a.Attempt}";
 
     private async Task<StepResult> CheckStepAsync(Caller caller, DateOnly date, AttemptResult a, CloseStep step, IReadOnlySet<string> blocking, CloseStep next,
-        CancellationToken ct)
+        bool overridden, CancellationToken ct)
     {
         var r = await runner.RunAsync(Ctx(caller, "Close" + char.ToUpperInvariant(CloseSteps.Code(step)[0]) + CloseSteps.Code(step)[1..], StepKey(a, step)),
             new { a.RunId, a.Attempt, step = CloseSteps.Code(step) }, async (tx, ct2) =>
         {
             var checks = CloseRules.Evaluate(await PreflightAsync(tx, caller.PropertyId, date, ct2).ConfigureAwait(false));
-            var blockers = CloseRules.Blockers(checks, blocking);
+            var blockers = CloseRules.Blockers(checks, blocking, overridden);
             var detail = CanonicalJson.Serialize(new
             {
                 checks = checks.Select(c => new { id = c.Id, items = c.Items.Count }).ToArray(),
@@ -222,10 +245,10 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
         return r.Value;
     }
 
-    private async Task PreflightStepAsync(Caller caller, DateOnly date, AttemptResult a, CancellationToken ct)
+    private async Task PreflightStepAsync(Caller caller, DateOnly date, AttemptResult a, bool overridden, CancellationToken ct)
     {
         await observer.OnStepAsync(caller.PropertyId, date, "preflight", null, ct).ConfigureAwait(false);
-        await CheckStepAsync(caller, date, a, CloseStep.Preflight, CloseRules.PreflightBlocking, CloseStep.Nights, ct).ConfigureAwait(false);
+        await CheckStepAsync(caller, date, a, CloseStep.Preflight, CloseRules.PreflightBlocking, CloseStep.Nights, overridden, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -260,14 +283,14 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
     private async Task CashStepAsync(Caller caller, DateOnly date, AttemptResult a, CancellationToken ct)
     {
         await observer.OnStepAsync(caller.PropertyId, date, "cash", null, ct).ConfigureAwait(false);
-        await CheckStepAsync(caller, date, a, CloseStep.Cash, CloseRules.CashBlocking, CloseStep.Close, ct).ConfigureAwait(false);
+        await CheckStepAsync(caller, date, a, CloseStep.Cash, CloseRules.CashBlocking, CloseStep.Close, false, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// One transaction: barrier row first (waits for in-flight writers; later writers get DAY_CLOSED), every check again (consistent
     /// with the barrier up), then the snapshot from the same tables the report reads. Any blocker rolls the barrier back.
     /// </summary>
-    private async Task CloseAndSnapshotAsync(Caller caller, DateOnly date, AttemptResult a, CancellationToken ct)
+    private async Task CloseAndSnapshotAsync(Caller caller, DateOnly date, AttemptResult a, string? overrideReason, CancellationToken ct)
     {
         try
         {
@@ -281,8 +304,11 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
                 await observer.OnStepAsync(caller.PropertyId, date, "barrier", null, ct2).ConfigureAwait(false);
 
                 var pre = await PreflightAsync(tx, caller.PropertyId, date, ct2).ConfigureAwait(false);
-                var blockers = CloseRules.Blockers(CloseRules.Evaluate(pre));
+                var checks = CloseRules.Evaluate(pre);
+                var blockers = CloseRules.Blockers(checks, null, overrideReason is not null);
                 if (blockers.Count > 0) throw CloseRules.Blocked(date, blockers);
+                // SF2A-CLOSEBLOCK: what the override actually passes (the overridable checks that are open right now).
+                var passed = overrideReason is null ? [] : checks.Where(c => c.Blocking && CloseRules.Overridable.Contains(c.Id)).ToList();
 
                 var data = await reports.LoadAsync(tx, caller.PropertyId, date, date, ct2).ConfigureAwait(false);
                 var figures = DailyPackCalculator.Compute(data, date, date);
@@ -292,6 +318,14 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
                 if (a.Attempt > 1) exceptions.Add($"Day close resumed after an interruption or a blocker ({a.Attempt} attempts; no night posted twice)");
                 foreach (var l in data.Lines.Where(l => l.Kind == ChargeKind.Correction && l.ServiceDate == date))
                     exceptions.Add($"Correction {l.Amount} on folio {l.FolioId}" + (l.ReversesChargeId is { } rc ? $" reverses charge {rc}" : ""));
+                if (passed.Count > 0)
+                {
+                    var open = CloseOverrideRules.Describe(passed.Select(c => new CloseOverrideRules.PreflightCheckSummary(c.Id, c.Items.Count, c.Items.Select(i => i.Label).ToList())));
+                    await store.InsertCloseOverrideAsync(tx, new NewCloseOverride(caller.PropertyId, date, a.RunId, caller.PrincipalId, now,
+                        string.Join(',', passed.Select(c => c.Id)), BillingService.Clip(open, 1000), overrideReason!), ct2).ConfigureAwait(false);
+                    await tx.AuditAsync("DAY_CLOSE_OVERRIDE", Target(date), BillingService.Clip($"run {a.RunId} · closed past: {open} · reason: {overrideReason}", 1000), ct2).ConfigureAwait(false);
+                    exceptions.Add($"Close override by user {caller.PrincipalId}: closed past {open} · reason: {overrideReason}");
+                }
 
                 var record = new ClosingRecord(date, caller.PrincipalId, now, a.RunId, a.Attempt, a.Attempt > 1, pre.Nights.Count,
                     await store.DepositsHeldAsync(tx, caller.PropertyId, ct2).ConfigureAwait(false), exceptions, figures);

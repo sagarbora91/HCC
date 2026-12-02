@@ -59,7 +59,7 @@ public sealed class F8Tests2SplitTests
     private static async Task PostNightAsync(EndToEndTests.Staff staff, Split sp, DateOnly d)
     {
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(sp.StayId, d), Ct);
-        await EndToEndTests.CloseDayAsync(staff.Owner, d);
+        await EndToEndTests.CloseDayAsync(s, staff.Owner, d);
     }
 
     /// <summary>Not-OK reply of a command: status and error body.</summary>

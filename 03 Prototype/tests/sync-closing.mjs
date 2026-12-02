@@ -77,6 +77,16 @@ export async function register({test,assert,M}){
     assert.equal(after.closings['2026-10-24'].nightAudit.stays,8);
   });
 
+  // SF2A-CLOSEBLOCK (QWQ-1): an override carries its trimmed written reason to RunBusinessDayClose; a short reason is refused before any call.
+  srv.reset();
+  const short=await rt.run({type:'DAY_CLOSE',key:'dayclose:short',overrideReason:' too short '});
+  const shortCalls=srv.commands('RunBusinessDayClose').length;
+  const ov=await rt.run({type:'DAY_CLOSE',key:'dayclose:ov',overrideReason:'  Backup runs at 02:00 tomorrow  '});
+  test('[SF2A-CLOSEBLOCK sync] DAY_CLOSE with overrideReason sends it trimmed; a reason under 10 characters never leaves the client',()=>{
+    assert.deepEqual([short.ok,short.reason,shortCalls],[false,'precheck',0]);assert.match(short.text,/at least 10 characters/);
+    assert.ok(ov.ok,ov.text);assert.equal(srv.commands('RunBusinessDayClose')[0].body.overrideReason,'Backup runs at 02:00 tomorrow');
+  });
+
   // Closed, next day not opened yet: closedDates includes the current date; NEXT_DAY resumes the run.
   bd={businessDate:'2026-10-25',closed:true};await rt.refresh();
   const st=rt.get().state;srv.reset();

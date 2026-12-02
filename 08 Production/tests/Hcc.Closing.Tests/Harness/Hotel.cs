@@ -187,7 +187,22 @@ public sealed partial class Hotel : IAsyncDisposable
         Reception = await UserAsync("rec.asha", "Asha (Reception)", "REC");
         Cashier = await UserAsync("csh.kiran", "Kiran (Cashier)", "CSH");
         Accountant = await UserAsync("acc.neha", "Neha (Accountant)", "ACC");
+        // SF2A-CLOSEBLOCK (QWQ-1): a backup that is not OK blocks the close, so a hotel that runs its nightly backup has one every day: a good Full run at
+        // 11:30 hotel time on each business date of the tests (24 Oct to 31 Dec 2026). The blocker tests delete these rows (DeleteBackupsAsync).
+        await ScalarAsync("""
+            ;WITH d AS (SELECT CAST('2026-10-24' AS date) AS dt UNION ALL SELECT DATEADD(day, 1, dt) FROM d WHERE dt < '2026-12-31')
+            INSERT plat.backup_run(kind, succeeded, started_utc, finished_utc, file_name, size_bytes, reason, host_name)
+            SELECT 'Full', 1, DATEADD(hour, 6, CAST(dt AS datetime2(0))), DATEADD(hour, 6, CAST(dt AS datetime2(0))), N'test.bak', 1000, NULL, N'TEST' FROM d OPTION (MAXRECURSION 200);
+            SELECT 1;
+            """, ct);
     }
+
+    /// <summary>SF2A-CLOSEBLOCK: no backup recorded at all (a Trial install / backups not configured).</summary>
+    public Task<object?> DeleteBackupsAsync(CancellationToken ct = default) => ScalarAsync("DELETE plat.backup_run; SELECT 1;", ct);
+
+    /// <summary>SF2A-CLOSEBLOCK: one backup run (kind Full / Differential / RestoreDrill) finishing at <paramref name="utc"/>.</summary>
+    public Task<object?> RecordBackupAsync(string kind, bool succeeded, string utc, CancellationToken ct = default) => ScalarAsync(
+        $"INSERT plat.backup_run(kind, succeeded, started_utc, finished_utc, file_name, size_bytes, reason, host_name) VALUES ('{kind}', {(succeeded ? 1 : 0)}, '{utc}', '{utc}', N'x.bak', 1000, NULL, N'TEST'); SELECT 1;", ct);
 
     // ── fixtures ──
 

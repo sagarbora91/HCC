@@ -67,7 +67,7 @@ public sealed class F8IntSplitGoldenTests
         for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1))
         {
             await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, d), Ct);
-            await EndToEndTests.CloseDayAsync(staff.Owner, d);
+            await EndToEndTests.CloseDayAsync(s, staff.Owner, d);
         }
 
         Assert.Equal(3, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {folioB} AND kind = 'room'", Ct));

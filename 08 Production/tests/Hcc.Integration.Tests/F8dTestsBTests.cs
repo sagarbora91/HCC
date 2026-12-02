@@ -71,7 +71,7 @@ public sealed class F8dTestsBTests
     private static async Task PostNightAndCloseAsync(EndToEndTests.Staff staff, InHouse sp, DateOnly d)
     {
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(sp.StayId, d), Ct);
-        await EndToEndTests.CloseDayAsync(staff.Owner, d);
+        await EndToEndTests.CloseDayAsync(s, staff.Owner, d);
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> GetTextAsync(HttpClient c, string path)
@@ -223,8 +223,8 @@ public sealed class F8dTestsBTests
         Assert.Equal(new DateOnly(2026, 10, 24), audit.BusinessDate);
         Assert.False(audit.Closed);
         Assert.Equal(["na.arrivals", "na.departures", "na.nights", "na.approvals", "na.pos", "na.cash", "na.keys", "na.backup"], audit.Lines.Select(l => l.Key));
-        // Blocking only where the close preflight already blocks (QWQ-1): keys and backup never block.
-        Assert.Equal([true, true, true, true, true, true, false, false], audit.Lines.Select(l => l.Blocking));
+        // SF2A-CLOSEBLOCK (QWQ-1, 2 Dec 2026): every operational line blocks the close, keys and backup included.
+        Assert.Equal([true, true, true, true, true, true, true, true], audit.Lines.Select(l => l.Blocking));
         Assert.All(audit.Lines, l => Assert.Equal("operational", l.Group));
         // Checked in tonight but the room night is not posted yet.
         var nights = audit.Lines.Single(l => l.Key == "na.nights");
@@ -235,9 +235,9 @@ public sealed class F8dTestsBTests
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(sp.StayId, new DateOnly(2026, 10, 24)), Ct);
         audit = await AuditAsync(staff.Owner);
         Assert.True(audit.Lines.Single(l => l.Key == "na.nights").Ok);
-        // Show only: reading the audit changed nothing, the day is still open and the close still runs.
+        // Reading the audit changed nothing, the day is still open and the close still runs (a good backup is recorded first: it blocks otherwise).
         Assert.False(audit.Closed);
-        await EndToEndTests.CloseDayAsync(staff.Owner, new DateOnly(2026, 10, 24));
+        await EndToEndTests.CloseDayAsync(s, staff.Owner, new DateOnly(2026, 10, 24));
         Assert.True((await AuditAsync(staff.Owner)).BusinessDate == new DateOnly(2026, 10, 25));
     }
 
@@ -277,7 +277,7 @@ public sealed class F8dTestsBTests
         await s.ScalarAsync(Card("manual"), Ct);   // a second live card on the same room is still one room
         keys = (await AuditAsync(staff.Owner)).Lines.Single(l => l.Key == "na.keys");
         Assert.False(keys.Ok);
-        Assert.False(keys.Blocking);
+        Assert.True(keys.Blocking);   // SF2A-CLOSEBLOCK (QWQ-1): was false (show only)
         Assert.Equal("1 room still with an active card", keys.Detail);
     }
 
@@ -297,19 +297,27 @@ public sealed class F8dTestsBTests
         await s.ScalarAsync(Run("RestoreDrill", 1, "2026-10-24 07:00:00"), Ct);
         backup = (await AuditAsync(staff.Owner)).Lines.Single(l => l.Key == "na.backup");
         Assert.False(backup.Ok);
-        Assert.Equal("No backup recorded", backup.Detail);
+        Assert.Equal("The last backup run failed; no good backup recorded", backup.Detail);   // SF2A-CLOSEBLOCK: was "No backup recorded" (a failed run is now named)
 
         // Yesterday's good backup (10-23 23:30 UTC = 10-24 05:00 IST) is today in hotel time; 10-23 12:00 UTC is 17:30 IST on the 23rd and is not.
         await s.ScalarAsync(Run("Full", 1, "2026-10-23 12:00:00"), Ct);
         backup = (await AuditAsync(staff.Owner)).Lines.Single(l => l.Key == "na.backup");
         Assert.False(backup.Ok);
-        Assert.Equal("Last good backup 2026-10-23 17:30", backup.Detail);
-        Assert.False(backup.Blocking);
+        Assert.Equal("The last backup run failed · last good backup 2026-10-23 17:30", backup.Detail);   // the failed Full of today is still the latest run
+        Assert.True(backup.Blocking);   // SF2A-CLOSEBLOCK (QWQ-1): was false (show only)
 
+        // 10-23 23:30 UTC = 05:00 IST today is a good backup on the business date, but the failed Full of 06:30 UTC is the LATEST run: SF2A-CLOSEBLOCK (QWQ-1) says
+        // a failed latest run is not OK (these used to be ignored).
         await s.ScalarAsync(Run("Differential", 1, "2026-10-23 23:30:00"), Ct);
         backup = (await AuditAsync(staff.Owner)).Lines.Single(l => l.Key == "na.backup");
+        Assert.False(backup.Ok);
+        Assert.Equal("The last backup run failed · last good backup 2026-10-24 05:00", backup.Detail);
+
+        // A newer good run clears it.
+        await s.ScalarAsync(Run("Differential", 1, "2026-10-24 08:00:00"), Ct);
+        backup = (await AuditAsync(staff.Owner)).Lines.Single(l => l.Key == "na.backup");
         Assert.True(backup.Ok, backup.Detail);
-        Assert.Equal("Backup at 05:00", backup.Detail);
+        Assert.Equal("Backup at 13:30", backup.Detail);
     }
 
     // ── no-show-due endpoint ─────────────────────────────────────────────────────────────────────────────────────

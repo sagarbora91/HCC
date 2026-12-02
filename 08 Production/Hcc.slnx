@@ -391,5 +391,9 @@
     <!-- CU-PAY-B -->
     <File Path="database/migrations/4935_hall_receipt_tender_master.sql" />
     <!-- /CU-PAY-B -->
+    <!-- SF2A-CLOSEBLOCK -->
+    <File Path="database/migrations/4942_close_override_rbac_seed.sql" />
+    <File Path="database/migrations/4943_close_override.sql" />
+    <!-- /SF2A-CLOSEBLOCK -->
   </Folder>
 </Solution>

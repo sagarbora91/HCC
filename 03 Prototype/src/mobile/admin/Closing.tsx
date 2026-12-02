@@ -6,6 +6,7 @@ import {BookOpen,Check,Printer,ArrowRight,AlertTriangle,Zap,RotateCcw,ChevronDow
 import {money,addDays,closingSummary,shiftExpected,closingReopened} from '../../services/mock';
 // F8-QW-NA
 import {naChecklist} from '../../services/mock';
+import {CloseOverride} from '../../features/closing/CloseOverride'; // SF2A-CLOSEBLOCK (QWQ-1): "Override and close", Owner / Manager
 // F8-QW-NA end
 import {useHcc} from '../../app/context';
 import {navItems} from '../../app/nav';
@@ -47,7 +48,8 @@ export function MaClosing(){
     switch(st.id){
       case 'preflight':return <>
         {/* F8-QW-NA: night-audit lines as a card list (show only) */}
-        <div role="list" aria-label="Night audit">{naChecklist(s).map(l=><div role="listitem" key={l.key}><ListCard tone={l.ok?'':'ma-blocker'} title={(l.ok?'✓ ':'✗ ')+l.label} sub={l.detail}/></div>)}</div>
+        <div role="list" aria-label="Night audit">{naChecklist(s).map(l=><div role="listitem" key={l.key}><ListCard tone={l.ok?'':'ma-blocker'} title={(l.ok?'✓ ':'✗ ')+l.label} sub={l.detail} meta={!l.ok&&l.blocking?(['na.pos','na.keys','na.backup'].includes(l.key)?'Blocks the close · Owner or Manager can override':'Blocks the close'):undefined}/></div>)}</div>
+        <CloseOverride phone/>
         {/* F8-QW-NA end */}
         {st.blockers.length?<Blockers list={st.blockers} onTap={drill}/>:<p className="ma-ok"><Check size={18}/>{st.summary}</p>}</>;
       case 'nights':return <>

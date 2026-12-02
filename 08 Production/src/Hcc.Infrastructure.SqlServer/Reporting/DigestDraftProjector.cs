@@ -42,6 +42,7 @@ public sealed class DigestDraftProjector(OutboxConsumer outbox, SqlConnectionFac
             await CountAsync(connection, transaction,
                 "SELECT COUNT(*) FROM inv.reservation WHERE property_id = @p AND status = 'Confirmed' AND arrival = DATEADD(DAY, 1, @d)", propertyId, date, ct).ConfigureAwait(false),
             RateReductions: await SqlRateReductionDigest.LinesAsync(connections, connection, transaction, propertyId, date, ct).ConfigureAwait(false), // CTL-01
+            CloseOverrides: await SqlCloseOverrideDigest.LinesAsync(connections, connection, transaction, propertyId, date, ct).ConfigureAwait(false), // SF2A-CLOSEBLOCK (QWQ-1)
             Measurement: measurement is null ? null : await measurement.BuildAsync(propertyId, date, ct).ConfigureAwait(false)); // F12 MEAS (review M2)
         var now = clock.GetUtcNow().UtcDateTime;
         await UpsertAsync(connection, transaction, propertyId, date, "Email", false, DigestBodies.Email(facts), now, ct).ConfigureAwait(false);

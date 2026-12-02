@@ -65,3 +65,14 @@ button.pill.cfg-switch:focus-visible{outline:3px solid var(--primary);outline-of
 .cmx-m-actions .btn,.cmx-m .cmx-actions .btn{min-height:48px;white-space:normal}
 .cmx-m .cmx-field input{min-height:48px;font-size:16px}
 /* /FX-MERGE-UI */
+/* SF2A-CLOSEBLOCK */
+.f-close-override{display:flex;flex-direction:column;gap:8px;margin:10px 0;padding:10px 12px;border:1px solid var(--warn-border);border-radius:10px;background:var(--warn-bg);min-width:0;max-width:100%}
+.f-close-override h4{display:flex;align-items:center;gap:6px;margin:0}
+.f-close-override .f-checks>li{background:var(--surface)}
+.f-override-reason{display:flex;flex-direction:column;gap:4px;font-weight:600;min-width:0}
+.f-override-reason textarea{font:inherit;width:100%;box-sizing:border-box;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);resize:vertical}
+.f-override-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.f-close-override-m .btn{min-height:48px;white-space:normal}
+.f-close-override-m .f-override-reason textarea{min-height:48px;font-size:16px}
+.f-close-override-m .f-checks>li{flex-wrap:wrap}
+/* /SF2A-CLOSEBLOCK */

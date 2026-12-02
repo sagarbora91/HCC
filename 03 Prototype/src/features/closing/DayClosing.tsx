@@ -4,6 +4,7 @@
 // business day" once it is closed) sits in the page header, always visible, with exactly the enabling rule it had in step 4 / step 6.
 import React from 'react';
 import {ArrowUpRight,ArrowRight,Printer,Zap,AlertTriangle} from 'lucide-react';
+import {isOverridable} from '../../domain/streams/closing-override'; // SF2A-CLOSEBLOCK
 import {money,addDays,isDayClosed,closingPreflight,closingNightTargets,closingHasNight,closingSummary,shiftStatus,shiftExpected,closingReopened} from '../../services/mock';
 import {useHcc} from '../../app/context';
 import {Pill,Empty,dateLabel,shortDate} from '../../components/ui';
@@ -105,7 +106,7 @@ export function DayClosing(){
       <button className="btn" onClick={()=>go('cashbook')}>Cash book <ArrowRight size={14}/></button></>));
   else if(step==='close-business-date')body=closed?panel(step,<p>{dateLabel(s.date)} is closed. Rerunning close or night posting is refused; totals cannot change.</p>,
       canClose?actionsBar(<button className="btn subtle" disabled={busy} title="Demonstrates that a closed date cannot be closed twice" onClick={()=>run({type:'DAY_CLOSE',key:'dayclose-rerun:'+s.date+':'+s.sequence})}>Try closing again</button>):undefined)
-    :panel(step,<>{blockers.length?<p className="f-why">{blockers.length} check{blockers.length===1?'':'s'} still blocking: {blockers.map(b=>b.title.toLowerCase()).join(', ')}.</p>:<p>All checks clear. Closing stores one immutable closing record for {shortDate(s.date)}.</p>}
+    :panel(step,<>{blockers.length?<p className="f-why">{blockers.length} check{blockers.length===1?'':'s'} still blocking: {blockers.map(b=>b.title.toLowerCase()).join(', ')}.{blockers.some(b=>isOverridable(b.id))&&' Open POS checks, key cards and the backup can be passed by an Owner or Manager with a written reason: Preflight › Night audit › Override and close.'}</p>:<p>All checks clear. Closing stores one immutable closing record for {shortDate(s.date)}.</p>}
       <p className="muted">Close {shortDate(s.date)} is the first button in the page header; it stays there on every step.</p></>);
   else if(step==='closing-summary')body=<div className="fit-cols f-fit-cols">
       <div>{panel(step,rec?<ClosingSummaryView rec={rec}/>:<><p className="muted">Preview — final when the day is closed.</p><ClosingSummaryView rec={closingSummary(s)}/></>,
