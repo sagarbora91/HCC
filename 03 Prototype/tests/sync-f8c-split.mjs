@@ -202,12 +202,12 @@ export async function register({test,assert,M}){
   const inv3=await run({type:'INVOICE_ISSUE',id:'1203',key:'invoice:1203'});
   const inv4=await run({type:'INVOICE_ISSUE',id:'1204',key:'invoice:1204'});
   const blc=await run({type:'BILL_CORRECTION_REQUEST',booking:'1203',changes:[],reason:'x',key:'blc:1'});
-  test('[F8C-SYNC] CREDIT_NOTE {folio} → that folio\'s invoice; INVOICE_ISSUE on a split stay = one IssueInvoice per folio, letter order, buyer = payer (SFQ-19)',()=>{
+  test('[F8C-SYNC] CREDIT_NOTE {folio} → that folio\'s invoice; INVOICE_ISSUE on a split stay = one IssueInvoice per folio, company folio first (SF2A-INVORDER / SFQ-15), buyer = payer (SFQ-19)',()=>{
     assert.deepEqual(cnB.calls[0].body,{invoiceId:9102,mode:'amount',reason:'Night disputed',amountPaise:30000});
     assert.equal(cnX.r.reason,'precheck');assert.match(cnX.r.text,/Folio B has no tax invoice/);
     assert.equal(inv3.r.reason,'precheck');assert.match(inv3.r.text,/already has its tax invoice/);
-    assert.deepEqual(inv4.calls.map(c=>[c.body,c.key]),[[{sourceKind:'folio',sourceId:6501},'invoice:1204:invoice-A'],
-      [{sourceKind:'folio',sourceId:6502,supplyType:'B2B',buyerName:'Deccan Agro Ltd (fictional)',buyerGstin:'27AAPFU0939F1ZV'},'invoice:1204:invoice-B']]);
+    assert.deepEqual(inv4.calls.map(c=>[c.body,c.key]),[[{sourceKind:'folio',sourceId:6502,supplyType:'B2B',buyerName:'Deccan Agro Ltd (fictional)',buyerGstin:'27AAPFU0939F1ZV'},'invoice:1204:invoice-B'],
+      [{sourceKind:'folio',sourceId:6501},'invoice:1204:invoice-A']]);
     assert.equal(blc.r.reason,'precheck');assert.match(blc.r.text,/split bill/);
   });
   // Checkout: folio A pays its ₹850 first (fake: the reload is not changed, so the client sends what the screen has), B is covered by approval 801.

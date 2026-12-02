@@ -13,7 +13,8 @@ namespace Hcc.Application.Billing;
 /// F8-INT · CheckoutStay of a split stay (SF-CONTRACT §4 CHECKOUT, §5). <see cref="SettleSplitAsync"/> returns null for a single-folio
 /// reservation (I1: the caller keeps today's path). For a split stay it maps every named credit approval to the folio it was requested on,
 /// then settles every live folio through <see cref="BillingService.SettleSplitForCheckoutAsync"/> (sf-domain). After the reservation is
-/// Departed, <see cref="IssueFolioInvoicesAsync"/> issues one tax invoice per non-zero folio in letter order, inside the checkout transaction,
+/// Departed, <see cref="IssueFolioInvoicesAsync"/> issues one tax invoice per non-zero folio in invoice order (company folios, then Udhaar, then
+/// guest-payer folios, letter order within each: SF2A-INVORDER, owner 2 Dec 2026 SFQ-15), inside the checkout transaction,
 /// through the existing <see cref="FolioInvoiceSource"/> (one invoice per folio_id), buyer = the folio payer (B2B with its GSTIN).
 /// </summary>
 public sealed class SplitCheckoutPort(ISplitFolioStore split, IBillingStore store, BillingService billing, InvoiceService invoices) : IStaySplitCheckoutPort
@@ -44,7 +45,7 @@ public sealed class SplitCheckoutPort(ISplitFolioStore split, IBillingStore stor
         return settled.Select(x =>
         {
             var f = live.First(l => l.FolioId == x.FolioId);
-            return new SplitCheckoutFolio(x.FolioId, x.Seq, x.Total.Value, f.PayerName, f.PayerGstin);
+            return new SplitCheckoutFolio(x.FolioId, x.Seq, x.Total.Value, f.PayerName, f.PayerGstin, f.PayerKind); // SF2A-INVORDER: payer kind for the invoice order
         }).ToList();
     }
 
@@ -55,7 +56,8 @@ public sealed class SplitCheckoutPort(ISplitFolioStore split, IBillingStore stor
         // Without a valid hotel GSTIN no tax invoice can be numbered (same rule as IssueInvoice); the checkout itself is not stopped.
         if (await invoices.SupplierProblemAsync(tx, tx.Context.PropertyId, ct).ConfigureAwait(false) is not null) return [];
         var numbers = new List<string>();
-        foreach (var f in folios.Where(f => f.TotalPaise != 0).OrderBy(f => f.Seq))
+        // SF2A-INVORDER (owner 2 Dec 2026, SFQ-15): company folios first, then Udhaar, then guest-payer folios (A after them), letter order within each
+        foreach (var f in SplitFolioRules.InInvoiceOrder(folios.Where(f => f.TotalPaise != 0), f => f.PayerKind, f => f.Seq))
         {
             var b2b = !string.IsNullOrWhiteSpace(f.PayerGstin);
             var issued = await invoices.IssueInTransactionAsync(tx, new IssueInvoiceRequest(FolioInvoiceSource.FolioKind, f.FolioId,

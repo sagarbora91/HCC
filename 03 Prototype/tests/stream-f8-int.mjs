@@ -43,7 +43,7 @@ export async function register({test,M,assert}){
   }
   const sumDoc=d=>d.lines.reduce((a,l)=>({taxable:a.taxable+l.taxable,cgst:a.cgst+l.cgst,sgst:a.sgst+l.sgst}),{taxable:0,cgst:0,sgst:0});
 
-  test('[F8-INT] golden split stay: folio figures, two invoices in letter order, two GST documents, Σ = ₹11,300 = the control',()=>{
+  test('[F8-INT] golden split stay: folio figures, two invoices (company folio B first, SF2A-INVORDER / SFQ-15), two GST documents, Σ = ₹11,300 = the control',()=>{
     const g=golden();
     let b=bk(g.s,g.id);
     const tA=totals(M.sfView(b,'A')),tB=totals(M.sfView(b,'B'));
@@ -52,7 +52,7 @@ export async function register({test,M,assert}){
     assert.equal(tA.balance,85000,'A: ₹1,000 advance paid, ₹850 due');
     const s=checkout(g);b=bk(s,g.id);
     const [fa,fb]=b.folios;
-    assert.ok(fa.invoiceNo&&fb.invoiceNo);assert.equal(n(fb.invoiceNo),n(fa.invoiceNo)+1,'consecutive, A first');assert.equal(b.invoiceNo,fa.invoiceNo);
+    assert.ok(fa.invoiceNo&&fb.invoiceNo);assert.equal(n(fa.invoiceNo),n(fb.invoiceNo)+1,'consecutive, company folio B first (owner 2 Dec 2026, SFQ-15)');assert.equal(b.invoiceNo,fa.invoiceNo);
     const docs=M.gstr1Documents(s,'2000-01-01','2099-12-31').docs.filter(d=>d.meta.booking===g.id);
     assert.deepEqual(docs.map(d=>d.no),[fa.invoiceNo,fb.invoiceNo]);
     assert.deepEqual(docs.map(d=>d.supply),['B2C','B2B']);

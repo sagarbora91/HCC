@@ -155,7 +155,7 @@ public sealed class F8dTestsBTests
         Assert.DoesNotContain(CompanyGstin, a);
     }
 
-    /// <summary>[F8D-B1] After check-out each folio prints its own issued tax invoice number (one invoice per non-zero folio, letter order), not "Not yet issued".</summary>
+    /// <summary>[F8D-B1] After check-out each folio prints its own issued tax invoice number (one invoice per non-zero folio, company folio first: SF2A-INVORDER / SFQ-15), not "Not yet issued".</summary>
     [Fact]
     public async Task F8D_B1_per_folio_print_shows_each_folio_issued_invoice_number()
     {
@@ -178,7 +178,7 @@ public sealed class F8dTestsBTests
 
         string NoOf(long f) => (string)s.ScalarAsync($"SELECT invoice_no FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = {f}", Ct).GetAwaiter().GetResult()!;
         var (noA, noB) = (NoOf(sp.FolioA), NoOf(sp.FolioB));
-        Assert.Equal(new[] { noA, noB }, checkout.InvoiceNos);
+        Assert.Equal(new[] { noB, noA }, checkout.InvoiceNos); // SF2A-INVORDER (owner 2 Dec 2026, SFQ-15): the company folio B is numbered first
 
         var (_, a) = await GetTextAsync(staff.Owner, $"/documents/folio/{sp.FolioA}?format=html");
         var (_, b) = await GetTextAsync(staff.Owner, $"/documents/folio/{sp.FolioB}?format=html");

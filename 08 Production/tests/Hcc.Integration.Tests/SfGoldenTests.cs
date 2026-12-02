@@ -111,7 +111,7 @@ public sealed class SfGoldenTests
             rows.Add((no, supply, await Col("taxable_paise"), await Col("cgst_paise"), await Col("sgst_paise"), await Col("total_paise")));
         }
 
-        Assert.Equal(r.Checkout.InvoiceNos, rows.Select(x => x.No));
+        Assert.Equal(r.Checkout.InvoiceNos, new[] { rows[1].No, rows[0].No }); // rows = [A, B]; SF2A-INVORDER (SFQ-15): the company folio B is numbered first
         foreach (var (key, row) in new[] { ("folioA", rows[0]), ("folioB", rows[1]) })
             Assert.Equal(((string)fx[key]!["supply"]!, L(fx, key, "taxablePaise"), L(fx, key, "cgstPaise"), L(fx, key, "sgstPaise"), L(fx, key, "totalPaise")),
                 (row.Supply, row.Taxable, row.Cgst, row.Sgst, row.Total));

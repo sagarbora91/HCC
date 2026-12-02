@@ -133,3 +133,19 @@ export function sfCmdFolio(b:Booking,folio:unknown):SFFolioId|undefined|false{
   return live(b).some(x=>x.id===f)?f as SFFolioId:false;
 }
 // F8-SF-DOMAIN end
+// SF2A-INVORDER · invoice order of a split stay (owner 2 Dec 2026, SFQ-15; SF-CONTRACT §5.2). Mirrors server SplitFolioRules.InvoiceRank.
+/** Rank of a payer kind in the invoice order: company folios take the lowest numbers, then Udhaar, then guest-payer folios (folio A is a
+ *  guest folio, so it comes after every company and Udhaar folio). 'group' is not built (SF_PAYER_KIND); it would rank after Udhaar. */
+export const SF_INVOICE_RANK:Readonly<Record<SFPayerKind,number>>={company:0,udhaar:1,group:2,guest:3};
+/** Folios in the order their tax invoices are numbered: by payer rank, then letter order within a rank (A B C D). Pure; a new array. */
+export function sfInvoiceOrder<T extends Pick<SFFolio,'id'|'payer'>>(folios:readonly T[]):T[]{
+  const rank=(f:T)=>SF_INVOICE_RANK[f.payer.kind]??SF_INVOICE_RANK.guest;
+  return [...folios].sort((x,y)=>rank(x)-rank(y)||(x.id<y.id?-1:x.id>y.id?1:0));
+}
+/** Booking.invoiceNo of a split stay (back-compat single number, SF-CONTRACT §2.1): folio A's (the guest's) invoice; when A has none (a ₹0
+ *  folio, or not issued yet) the first number in invoice order. Prototype CHECKOUT and the sync loader both use this. */
+export function sfStayInvoiceNo(folios:readonly SFFolio[]):string|undefined{
+  const l=folios.filter(f=>!f.removedAt);
+  return l.find(f=>f.id===SF_PRIMARY)?.invoiceNo??sfInvoiceOrder(l).find(f=>!!f.invoiceNo)?.invoiceNo;
+}
+// SF2A-INVORDER end
