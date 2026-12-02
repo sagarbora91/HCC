@@ -58,11 +58,11 @@ public static class CloseOverrideRules
 
     public sealed record PreflightCheckSummary(string Id, int Count, IReadOnlyList<string> Labels);
 
-    /// <summary>Backup line of the checklist and the close (same threshold as the night-audit line): the last good backup finished on the business date
-    /// in hotel time, and the latest run did not fail after it. No run recorded at all = backups are not configured here: it blocks (override available).</summary>
+    /// <summary>Backup line of the checklist and the close (the night-audit line's threshold): the last good backup finished on the business date or later
+    /// in hotel time (a close after midnight still sees the 02:00 run of the next calendar day), and the latest run did not fail after it. No run recorded at all = backups are not configured here: it blocks (override available).</summary>
     public static (bool Ok, string Detail) BackupState(DateTime? lastGoodLocal, bool lastRunFailed, DateOnly businessDate)
     {
-        var ok = lastGoodLocal is { } g && DateOnly.FromDateTime(g) == businessDate && !lastRunFailed;
+        var ok = lastGoodLocal is { } g && DateOnly.FromDateTime(g) >= businessDate && !lastRunFailed;
         if (ok) return (true, $"Backup at {lastGoodLocal:HH:mm}");
         if (lastGoodLocal is not { } at) return (false, lastRunFailed ? "The last backup run failed; no good backup recorded" : "No backup recorded");
         var when = at.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);

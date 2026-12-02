@@ -21,7 +21,7 @@ export function naBackupToday(s:State):NABackup{
   const h=s.sysHealthX,v=sysHealthView(s),last=h?.lastBackup??v.lastBackup;
   const at=h?.lastOkBackupAt??v.lastOkBackupAt??(last?.ok?last.at:undefined);
   const failed=!!last&&!last.ok&&(!at||last.at>=at);
-  const ok=!!at&&at.slice(0,10)===s.date&&!failed;
+  const ok=!!at&&at.slice(0,10)>=s.date&&!failed; // on the business date or later (a close after midnight still sees the next day's 02:00 run)
   const when=at?at.replace('T',' '):'';
   const detail=ok?`Backup at ${at!.slice(11,16)||at}`:!at?(failed?'The last backup run failed; no good backup recorded':'No backup recorded'):failed?`The last backup run failed · last good backup ${when}`:`Last good backup ${when}`;
   return {ok,at,failed,known:true,detail};

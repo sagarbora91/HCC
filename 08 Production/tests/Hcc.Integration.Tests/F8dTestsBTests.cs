@@ -68,7 +68,7 @@ public sealed class F8dTestsBTests
         return new InHouse(b, stay.StayId, stay.StayVersion, stay.FolioId, opened.FolioId, company.CompanyId);
     }
 
-    private static async Task PostNightAndCloseAsync(EndToEndTests.Staff staff, InHouse sp, DateOnly d)
+    private static async Task PostNightAndCloseAsync(HccServer s, EndToEndTests.Staff staff, InHouse sp, DateOnly d)
     {
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(sp.StayId, d), Ct);
         await EndToEndTests.CloseDayAsync(s, staff.Owner, d);
@@ -96,7 +96,7 @@ public sealed class F8dTestsBTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var sp = await SplitInHouseAsync(s, staff);
-        await PostNightAndCloseAsync(staff, sp, new DateOnly(2026, 10, 24));
+        await PostNightAndCloseAsync(s, staff, sp, new DateOnly(2026, 10, 24));
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioA, "Laundry", 50000, "laundry"), Ct);
 
         var (stA, a) = await GetTextAsync(staff.Owner, $"/documents/folio/{sp.FolioA}?format=html");
@@ -144,7 +144,7 @@ public sealed class F8dTestsBTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var sp = await SplitInHouseAsync(s, staff);
-        await PostNightAndCloseAsync(staff, sp, new DateOnly(2026, 10, 24));
+        await PostNightAndCloseAsync(s, staff, sp, new DateOnly(2026, 10, 24));
         var (_, b) = await GetTextAsync(staff.Owner, $"/documents/folio/{sp.FolioB}?format=html");
         Assert.Contains("Deccan Agro Ltd", b);
         Assert.Contains(CompanyGstin, b);
@@ -163,7 +163,7 @@ public sealed class F8dTestsBTests
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var sp = await SplitInHouseAsync(s, staff);
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioA, "Laundry", 50000, "laundry"), Ct);
-        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAndCloseAsync(staff, sp, d);
+        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAndCloseAsync(s, staff, sp, d);
 
         // Guest pays A (₹590) in cash on Reception's shift; Deccan Agro takes B (₹9,450) on company credit approved by the Owner.
         var till = await Wire.CommandAsync<TillResult>(staff.Owner, "CreateTill", new CreateTillRequest("FD-1", "Front desk"), Ct);
@@ -200,7 +200,7 @@ public sealed class F8dTestsBTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var sp = await SplitInHouseAsync(s, staff, "F8D Single Guest (fictional)", "9800000302", split: false);
-        await PostNightAndCloseAsync(staff, sp, new DateOnly(2026, 10, 24));
+        await PostNightAndCloseAsync(s, staff, sp, new DateOnly(2026, 10, 24));
         var (st, a) = await GetTextAsync(staff.Owner, $"/documents/folio/{sp.FolioA}?format=html");
         Assert.Equal(HttpStatusCode.OK, st);
         Assert.True(Occurrences(a, "F8D Single Guest (fictional)") >= 2, "Guest and Bill to both name the guest"); // Guest + Bill to
@@ -382,7 +382,7 @@ public sealed class F8dTestsBTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var sp = await SplitInHouseAsync(s, staff);
-        await PostNightAndCloseAsync(staff, sp, new DateOnly(2026, 10, 24));   // ₹3,000 + 5 % on company folio B; business date is now 10-25
+        await PostNightAndCloseAsync(s, staff, sp, new DateOnly(2026, 10, 24));   // ₹3,000 + 5 % on company folio B; business date is now 10-25
         var owner = new HccClient(staff.Owner);
 
         // Movement register: one arrival row (24th) and one departure row (27th); the stay-level balance due is B's ₹3,150, not doubled and not ₹0.

@@ -12,6 +12,7 @@ using Hcc.Contracts.Closing;
 using Hcc.Contracts.Expenses;
 using Hcc.Contracts.Pos;
 using Hcc.Domain.Closing;
+using Hcc.Domain.Errors;
 using Hcc.Infrastructure.SqlServer.Outbox;
 using Hcc.Infrastructure.SqlServer.Reporting;
 
@@ -337,6 +338,7 @@ public sealed class CloseOverrideRulesTests
         Assert.Equal((true, "Backup at 02:00"), CloseOverrideRules.BackupState(new DateTime(2026, 10, 24, 2, 0, 0), false, D));
         Assert.Equal((true, "Backup at 23:59"), CloseOverrideRules.BackupState(new DateTime(2026, 10, 24, 23, 59, 0), false, D));
         Assert.Equal((false, "Last good backup 2026-10-23 23:59"), CloseOverrideRules.BackupState(new DateTime(2026, 10, 23, 23, 59, 0), false, D));
+        Assert.Equal((true, "Backup at 00:30"), CloseOverrideRules.BackupState(new DateTime(2026, 10, 25, 0, 30, 0), false, D));   // a close after midnight sees the next calendar day's run
         Assert.Equal((false, "No backup recorded"), CloseOverrideRules.BackupState(null, false, D));
         Assert.Equal((false, "The last backup run failed; no good backup recorded"), CloseOverrideRules.BackupState(null, true, D));
         Assert.Equal((false, "The last backup run failed · last good backup 2026-10-24 02:00"), CloseOverrideRules.BackupState(new DateTime(2026, 10, 24, 2, 0, 0), true, D));

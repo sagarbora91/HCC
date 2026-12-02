@@ -56,7 +56,7 @@ public sealed class F8Tests2SplitTests
         return (new Split(booking.ReservationId, stay.StayId, stay.StayVersion, stay.FolioId, opened.FolioId, company.CompanyId), room);
     }
 
-    private static async Task PostNightAsync(EndToEndTests.Staff staff, Split sp, DateOnly d)
+    private static async Task PostNightAsync(HccServer s, EndToEndTests.Staff staff, Split sp, DateOnly d)
     {
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(sp.StayId, d), Ct);
         await EndToEndTests.CloseDayAsync(s, staff.Owner, d);
@@ -80,7 +80,7 @@ public sealed class F8Tests2SplitTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var (sp, _) = await CheckInSplitAsync(s, staff);
-        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(staff, sp, d);
+        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(s, staff, sp, d);
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioA, "Laundry", 50000, "laundry"), Ct);
 
         // The Owner lowers the limit to ₹9,000 (the company folio is ₹9,450).
@@ -130,7 +130,7 @@ public sealed class F8Tests2SplitTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var (sp, _) = await CheckInSplitAsync(s, staff);
-        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(staff, sp, d);
+        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(s, staff, sp, d);
         await Wire.CommandAsync<CompanyResult>(staff.Owner, "SetCompanyLimit", new SetCompanyLimitRequest(sp.CompanyId, 1_000_000, "Tight limit (test)"), Ct);
         var (st, err) = await FailAsync(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioB, "Banquet extra", 60000, "laundry", ExplicitFolio: true));
         Assert.Equal("INVALID_TRANSITION", err.Code);
@@ -145,10 +145,10 @@ public sealed class F8Tests2SplitTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var (sp, _) = await CheckInSplitAsync(s, staff, routeRoom: false);
-        await PostNightAsync(staff, sp, new DateOnly(2026, 10, 24));                       // routed to A (no route set yet)
+        await PostNightAsync(s, staff, sp, new DateOnly(2026, 10, 24));                       // routed to A (no route set yet)
         await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "SetFolioRouting", new SetFolioRoutingRequest(sp.ReservationId, 2, ["room"], "Company pays from tonight"), Ct);
-        await PostNightAsync(staff, sp, new DateOnly(2026, 10, 25));                       // routed to B
-        await PostNightAsync(staff, sp, new DateOnly(2026, 10, 26));
+        await PostNightAsync(s, staff, sp, new DateOnly(2026, 10, 25));                       // routed to B
+        await PostNightAsync(s, staff, sp, new DateOnly(2026, 10, 26));
 
         Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {sp.FolioA} AND kind = 'room'", Ct));
         Assert.Equal(2, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {sp.FolioB} AND kind = 'room'", Ct));
@@ -168,7 +168,7 @@ public sealed class F8Tests2SplitTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var (sp, _) = await CheckInSplitAsync(s, staff);
-        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(staff, sp, d);
+        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(s, staff, sp, d);
         var till = await Wire.CommandAsync<TillResult>(staff.Owner, "CreateTill", new CreateTillRequest("FD-1", "Front desk"), Ct);
         await Wire.CommandAsync<ShiftResult>(staff.Reception, "OpenShift", new OpenShiftRequest(till.TillId, 500000), Ct);
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioA, "Laundry", 50000, "laundry"), Ct); // folio A needs a line, else it gets no invoice (SFQ-8)
@@ -196,7 +196,7 @@ public sealed class F8Tests2SplitTests
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         var (sp, _) = await CheckInSplitAsync(s, staff);
-        await PostNightAsync(staff, sp, new DateOnly(2026, 10, 24));
+        await PostNightAsync(s, staff, sp, new DateOnly(2026, 10, 24));
 
         var clients = new List<(string Who, HttpClient C)> { ("HKP", staff.Housekeeper) };
         using var sup = await PinClientAsync(s, staff, "sup.neha", "Neha (Supervisor)", "SUP", "829471");

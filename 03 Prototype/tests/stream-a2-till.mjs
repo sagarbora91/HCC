@@ -77,7 +77,7 @@ export function register({test,M,assert}){
     s=execute(s,'owner',{type:'SHIFT_CLOSE',counted:drawer(s)});
     const pf=M.closingPreflight(s).filter(x=>x.items.length);
     assert.deepEqual(pf.map(x=>x.id),['pos']);assert.equal(pf[0].page,'pos');assert.equal(pf[0].items.length,2);
-    assert.throws(()=>execute(s,'owner',{type:'DAY_CLOSE'}),e=>e.code==='INVALID_TRANSITION'&&/POS-F03, POS-F04/.test(e.message));
+    assert.throws(()=>execute(s,'owner',{type:'DAY_CLOSE'}),e=>e.code==='CLOSE_POS_OPEN'&&/POS-F03, POS-F04/.test(e.message)); // SF2A-CLOSEBLOCK (QWQ-1): the open-POS blocker has its own typed code (was INVALID_TRANSITION)
     s=tillClear(M,s);s=execute(s,'owner',{type:'DAY_CLOSE'});
     const rec=s.closings[s.date];
     assert.equal(rec.cash.restaurant,52500);assert.equal(rec.cash.expected,1072500);assert.deepEqual(rec.outlet.byMethod,{Cash:52500,UPI:71400+182700+31500,Card:0}); // DEC-069 GST 5 %: restaurant 55000 → 52500, expected 1075000 → 1072500, UPI F02 74800 → 71400, F03 191400 → 182700, F04 33000 → 31500
