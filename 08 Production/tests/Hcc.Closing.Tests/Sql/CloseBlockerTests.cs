@@ -126,6 +126,63 @@ public sealed class CloseBlockerTests
     }
 
     [Fact]
+    public async Task The_backup_is_judged_per_database_a_failed_main_backup_is_not_hidden_by_a_good_documents_backup()
+    {
+        // (a) failed Hcc Full, then a good HccDocuments Full the same date: blocked.
+        await using (var h = await Hotel.CreateAsync(Ct))
+        {
+            await h.DeleteBackupsAsync(Ct);
+            await h.RecordBackupAsync("Hcc", "Full", false, "2026-10-24 06:00:00", Ct);
+            await h.RecordBackupAsync("HccDocuments", "Full", true, "2026-10-24 07:00:00", Ct);
+            Assert.Equal(["backup"], BlockerIds(await RefusedAsync(h, h.Manager, null)));
+        }
+
+        // (b) good Hcc, failed HccDocuments (the later run): blocked.
+        await using (var h = await Hotel.CreateAsync(Ct))
+        {
+            await h.DeleteBackupsAsync(Ct);
+            await h.RecordBackupAsync("Hcc", "Full", true, "2026-10-24 06:00:00", Ct);
+            await h.RecordBackupAsync("HccDocuments", "Full", false, "2026-10-24 07:00:00", Ct);
+            Assert.Equal(["backup"], BlockerIds(await RefusedAsync(h, h.Manager, null)));
+        }
+
+        // A database whose only good run is from the day before blocks as well.
+        await using (var h = await Hotel.CreateAsync(Ct))
+        {
+            await h.DeleteBackupsAsync(Ct);
+            await h.RecordBackupAsync("Hcc", "Full", true, "2026-10-24 06:00:00", Ct);
+            await h.RecordBackupAsync("HccDocuments", "Full", true, "2026-10-23 06:00:00", Ct);
+            Assert.Equal(["backup"], BlockerIds(await RefusedAsync(h, h.Manager, null)));
+        }
+
+        // (c) both good: closes.
+        await using (var h = await Hotel.CreateAsync(Ct))
+        {
+            await h.DeleteBackupsAsync(Ct);
+            await h.RecordBackupAsync("Hcc", "Full", true, "2026-10-24 06:00:00", Ct);
+            await h.RecordBackupAsync("HccDocuments", "Full", true, "2026-10-24 07:00:00", Ct);
+            Assert.Equal("Completed", (await CloseWithAsync(h, h.Manager, null)).Value.Status);
+        }
+    }
+
+    [Fact]
+    public async Task The_override_record_is_append_only_and_tied_to_its_run()
+    {
+        await using var h = await Hotel.CreateAsync(Ct);
+        await DepartedWithCardAsync(h, "101");
+        await CloseWithAsync(h, h.Manager, Reason);
+        Assert.Equal(1, await CountAsync(h, "SELECT COUNT(*) FROM cls.close_override"));
+        var upd = await Assert.ThrowsAnyAsync<Exception>(() => h.ScalarAsync("UPDATE cls.close_override SET reason = N'edited afterwards, long enough'; SELECT 1;", Ct));
+        Assert.Contains("append-only", upd.Message, StringComparison.Ordinal);
+        var del = await Assert.ThrowsAnyAsync<Exception>(() => h.ScalarAsync("DELETE cls.close_override; SELECT 1;", Ct));
+        Assert.Contains("append-only", del.Message, StringComparison.Ordinal);
+        Assert.Equal(1, await CountAsync(h, "SELECT COUNT(*) FROM cls.close_override"));
+        // run_id must be a real close run.
+        await Assert.ThrowsAnyAsync<Exception>(() => h.ScalarAsync(
+            $"INSERT cls.close_override(property_id, business_date, run_id, overridden_by, overridden_utc, open_checks, detail, reason) VALUES ({h.PropertyId}, '2026-10-24', 999999, {h.Manager}, SYSUTCDATETIME(), 'pos', N'x', N'a long enough reason'); SELECT 1;", Ct));
+    }
+
+    [Fact]
     public async Task Open_pos_checks_block_the_close_alone_with_their_own_code()
     {
         await using var h = await Hotel.CreateAsync(Ct);

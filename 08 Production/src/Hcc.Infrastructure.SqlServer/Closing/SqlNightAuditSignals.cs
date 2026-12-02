@@ -32,8 +32,10 @@ public sealed class SqlNightAuditSignals(SqlConnectionFactory connections) : ICl
              WHERE kc.property_id = @p AND kc.status IN ('active', 'manual')
                AND s.status = 'CheckedOut' AND s.checked_out_date = @d
              ORDER BY rm.room_no;
-            SELECT MAX(finished_utc) FROM plat.backup_run WHERE kind <> 'RestoreDrill' AND succeeded = 1;
-            SELECT TOP (1) succeeded FROM plat.backup_run WHERE kind <> 'RestoreDrill' ORDER BY finished_utc DESC, run_id DESC;
+            -- One row per database that has backup runs (Hcc, HccDocuments, ...; migration 4671): its last good run and whether its own latest run failed.
+            SELECT (SELECT MAX(g.finished_utc) FROM plat.backup_run g WHERE g.database_name = d.database_name AND g.kind <> 'RestoreDrill' AND g.succeeded = 1),
+                   (SELECT TOP (1) l.succeeded FROM plat.backup_run l WHERE l.database_name = d.database_name AND l.kind <> 'RestoreDrill' ORDER BY l.finished_utc DESC, l.run_id DESC)
+              FROM (SELECT DISTINCT database_name FROM plat.backup_run WHERE kind <> 'RestoreDrill') d;
             """, conn);
         cmd.Parameters.Add("@p", SqlDbType.Int).Value = propertyId;
         cmd.Parameters.Add("@d", SqlDbType.Date).Value = businessDate.ToDateTime(TimeOnly.MinValue);
@@ -41,11 +43,25 @@ public sealed class SqlNightAuditSignals(SqlConnectionFactory connections) : ICl
         var rooms = new List<string>();
         while (await rd.ReadAsync(ct).ConfigureAwait(false)) rooms.Add(rd.GetString(0));
         await rd.NextResultAsync(ct).ConfigureAwait(false);
+        // Every database needs its own good run; the line is judged on the oldest of them, and a failed latest run of ANY database blocks.
         DateTime? backup = null;
-        if (await rd.ReadAsync(ct).ConfigureAwait(false) && !rd.IsDBNull(0))
-            backup = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(rd.GetDateTime(0), DateTimeKind.Utc), Hotel);
-        await rd.NextResultAsync(ct).ConfigureAwait(false);
-        var lastRunFailed = await rd.ReadAsync(ct).ConfigureAwait(false) && !rd.GetBoolean(0);
+        var lastRunFailed = false;
+        var any = false;
+        var missing = false;
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+        {
+            any = true;
+            if (rd.IsDBNull(0)) missing = true;
+            else
+            {
+                var at = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(rd.GetDateTime(0), DateTimeKind.Utc), Hotel);
+                if (backup is null || at < backup) backup = at;
+            }
+
+            if (!rd.IsDBNull(1) && !rd.GetBoolean(1)) lastRunFailed = true;
+        }
+
+        if (any && missing) backup = null;
         return new NightAuditSignals(rooms.Count, backup, lastRunFailed, rooms);
     }
 }

@@ -201,8 +201,11 @@ public sealed partial class Hotel : IAsyncDisposable
     public Task<object?> DeleteBackupsAsync(CancellationToken ct = default) => ScalarAsync("DELETE plat.backup_run; SELECT 1;", ct);
 
     /// <summary>SF2A-CLOSEBLOCK: one backup run (kind Full / Differential / RestoreDrill) finishing at <paramref name="utc"/>.</summary>
-    public Task<object?> RecordBackupAsync(string kind, bool succeeded, string utc, CancellationToken ct = default) => ScalarAsync(
-        $"INSERT plat.backup_run(kind, succeeded, started_utc, finished_utc, file_name, size_bytes, reason, host_name) VALUES ('{kind}', {(succeeded ? 1 : 0)}, '{utc}', '{utc}', N'x.bak', 1000, NULL, N'TEST'); SELECT 1;", ct);
+    public Task<object?> RecordBackupAsync(string kind, bool succeeded, string utc, CancellationToken ct = default) => RecordBackupAsync("Hcc", kind, succeeded, utc, ct);
+
+    /// <summary>SF2A-CLOSEBLOCK: the same for one named database (migration 4671: Hcc, HccDocuments).</summary>
+    public Task<object?> RecordBackupAsync(string database, string kind, bool succeeded, string utc, CancellationToken ct = default) => ScalarAsync(
+        $"INSERT plat.backup_run(kind, succeeded, started_utc, finished_utc, file_name, size_bytes, reason, host_name, database_name) VALUES ('{kind}', {(succeeded ? 1 : 0)}, '{utc}', '{utc}', N'x.bak', 1000, NULL, N'TEST', N'{database}'); SELECT 1;", ct);
 
     // ── fixtures ──
 

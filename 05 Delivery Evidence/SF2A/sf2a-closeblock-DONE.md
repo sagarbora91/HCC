@@ -68,3 +68,10 @@ Server
 
 ## Shared files touched
 `08 Production/Hcc.slnx` (block `SF2A-CLOSEBLOCK`), `08 Production/database/migrations.lock.json` (via the tool), `03 Prototype/src/styles/v22-fixes.css` (block `SF2A-CLOSEBLOCK`), `03 Prototype/src/services/mock/index.ts` (one export line), `02 Planning/agents/SF-CONTRACT.md` §13 row. No FIT allow-list change.
+
+## Fix round 1 (Opus audit cc80c731, three items)
+1. **Backup judged per database.** `SqlNightAuditSignals` now reads one row per `database_name` that has non-drill runs (Hcc, HccDocuments, ... no names hard-coded): the line is judged on the oldest of the databases' last good runs (null if any database has none), and a failed latest run of ANY database blocks. Tests `The_backup_is_judged_per_database...`: failed Hcc + good HccDocuments blocks; good Hcc + failed HccDocuments blocks; good Hcc + HccDocuments only from the day before blocks; both good closes. `Hotel.RecordBackupAsync` gained a database overload. The prototype models one backup history only (no per-database split), so its demo equivalent is unchanged.
+2. **`cls.close_override`** (4943): FK `run_id` -> `cls.close_run`, trigger `TR_close_override_append_only` (UPDATE and DELETE refused); test `The_override_record_is_append_only_and_tied_to_its_run` (update, delete, unknown run id).
+3. **Idempotent migrations.** 4942: `WHERE NOT EXISTS` on the permission and each grant. 4943: `OBJECT_ID` / `sys.indexes` guards, `CREATE OR ALTER TRIGGER`. Both hashes in `migrations.lock.json` refreshed (unreleased); `node tools/migrations-lock.mjs` is in step (241).
+
+Tests (through the lock): Hcc.Closing.Tests **109 passed / 0 failed**; Hcc.Platform.Tests (Migration + DatesAndErrors, incl. migration-lock) **25 / 0**; Hcc.Integration.Tests (the day-closing classes) **38 / 0**. No prototype code changed in this round; the full `npm test` was not run. Not verified: the migrations were applied only through the test databases (fresh), not re-applied twice on one database; System health's own backup display (`SqlSystemHealthStore`) has the same per-database blind spot and was left alone (display only).
