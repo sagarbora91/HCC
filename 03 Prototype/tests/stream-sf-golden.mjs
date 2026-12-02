@@ -75,7 +75,7 @@ export async function register({test,M,assert}){
     assert.equal(FX.invoices,2);assert.equal(FX.gstDocuments,2);
   });
 
-  test(T+'two folios, two invoices in letter order, two GST documents; every figure from the fixture; Σ = the unsplit control to the paisa',()=>{
+  test(T+'two folios, two invoices (company folio B first, SF2A-INVORDER / SFQ-15), two GST documents; every figure from the fixture; Σ = the unsplit control to the paisa',()=>{
     const g=golden();let b=bk(g.s,g.id);
     const tA=totals(M.sfView(b,'A')),tB=totals(M.sfView(b,'B'));
     assert.deepEqual([tA.net,tA.tax,tA.total],[FX.folioA.taxablePaise,FX.folioA.cgstPaise+FX.folioA.sgstPaise,FX.folioA.totalPaise],'folio A');
@@ -84,7 +84,7 @@ export async function register({test,M,assert}){
     assert.equal(FX.payments.cashAtCheckoutPaise,tA.balance,'the fixture cash equals the A balance');
     const s=settle(g);b=bk(s,g.id);
     const [fa,fb]=b.folios;
-    assert.ok(fa.invoiceNo&&fb.invoiceNo);assert.equal(n(fb.invoiceNo),n(fa.invoiceNo)+1,'consecutive, A first');assert.equal(b.invoiceNo,fa.invoiceNo,'Booking.invoiceNo = the first number');
+    assert.ok(fa.invoiceNo&&fb.invoiceNo);assert.equal(n(fa.invoiceNo),n(fb.invoiceNo)+1,'consecutive, company folio B first (owner 2 Dec 2026, SFQ-15)');assert.equal(b.invoiceNo,fa.invoiceNo,'Booking.invoiceNo = folio A’s number');
     const docs=M.gstr1Documents(s,'2000-01-01','2099-12-31').docs.filter(d=>d.meta.booking===g.id);
     assert.equal(docs.length,FX.gstDocuments);
     assert.deepEqual(docs.map(d=>d.no),[fa.invoiceNo,fb.invoiceNo]);

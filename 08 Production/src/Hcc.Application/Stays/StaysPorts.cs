@@ -34,8 +34,8 @@ public sealed record CheckoutFolioCheck(long FolioId, long ReservationId, DateOn
 
 // F8-INT · split folio checkout (SF-CONTRACT §4 CHECKOUT, §5). Implemented by Hcc.Application.Billing.SplitCheckoutPort; optional in StaysCommands
 // (absent = today's single-folio path for every stay).
-/// <summary>One settled folio of a split stay at checkout, in seq (letter) order.</summary>
-public sealed record SplitCheckoutFolio(long FolioId, int Seq, long TotalPaise, string? PayerName, string? PayerGstin);
+/// <summary>One settled folio of a split stay at checkout, in seq (letter) order. PayerKind (SF2A-INVORDER) drives the invoice order.</summary>
+public sealed record SplitCheckoutFolio(long FolioId, int Seq, long TotalPaise, string? PayerName, string? PayerGstin, string PayerKind = "guest");
 
 public interface IStaySplitCheckoutPort
 {
@@ -44,7 +44,8 @@ public interface IStaySplitCheckoutPort
     /// agreed nights over all folios) and returns the folios.</summary>
     Task<IReadOnlyList<SplitCheckoutFolio>?> SettleSplitAsync(ICommandTransaction tx, CheckoutFolioCheck check, IReadOnlyList<long>? creditApprovalIds, CancellationToken ct = default);
 
-    /// <summary>After the reservation is Departed: one tax invoice per folio whose total is not 0, in letter order, from the one INV series
+    /// <summary>After the reservation is Departed: one tax invoice per folio whose total is not 0, in invoice order (company, then Udhaar, then
+    /// guest-payer folios, letter order within each; SF2A-INVORDER, owner 2 Dec 2026 SFQ-15), from the one INV series
     /// (I7, SFQ-8), the buyer = the folio payer (B2B when it carries a GSTIN). Returns the numbers issued (empty when the hotel cannot number
     /// a tax invoice yet: the folios are then invoiced later with IssueInvoice).</summary>
     Task<IReadOnlyList<string>> IssueFolioInvoicesAsync(ICommandTransaction tx, IReadOnlyList<SplitCheckoutFolio> folios, CancellationToken ct = default);

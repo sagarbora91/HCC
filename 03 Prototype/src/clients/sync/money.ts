@@ -415,7 +415,7 @@ export const money:SyncArea={
       precheck:(cmd,s,me)=>{if(!me.permIds.includes(INVOICE_PERMISSION))return 'Your role cannot issue tax invoices.';
         const b=s.bookings.find(x=>x.id===String(cmd.id??''));if(!b)return undefined;
         if(b.status!=='Departed')return 'A tax invoice is issued after checkout.';
-        // F8C-SYNC · split stay (SFQ-19 default): every folio with charges and no number yet is invoiced, in letter order; a ₹0 folio never (SFQ-8)
+        // F8C-SYNC · split stay (SFQ-19 default): every folio with charges and no number yet is invoiced, in invoice order (company, Udhaar, guest: SF2A-INVORDER); a ₹0 folio never (SFQ-8)
         if(sfIsSplit(b))return sfFoliosToInvoice(b).length?undefined:'Every folio of this stay with charges already has its tax invoice.';
         // F8C-SYNC end
         return b.invoiceNo?`Invoice ${b.invoiceNo} has already been issued for this stay.`:undefined;},

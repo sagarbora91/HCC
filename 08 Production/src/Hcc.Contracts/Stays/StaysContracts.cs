@@ -52,7 +52,7 @@ public sealed record CheckoutStayRequest(long StayId, string ExpectedVersion, lo
     IReadOnlyList<long>? CreditApprovalIds = null);   // F8-INT: split stay = the company / guest credit approvals of its folios (each settles the folio it was requested on)   // LF A6: Desk = a front-desk form (the late check-out rule applies to it, like the prototype)
 
 public sealed record CheckoutStayResult(long StayId, long ReservationId, int RoomId, string RoomNo, string RoomHk, string BusinessDate, long OutboxId, string StayVersion,
-    IReadOnlyList<string>? InvoiceNos = null); // F8-INT: split stay = the folio invoices issued at checkout in letter order (null on a single-folio stay)
+    IReadOnlyList<string>? InvoiceNos = null); // F8-INT: split stay = the folio invoices issued at checkout in invoice order: company, Udhaar, guest (SF2A-INVORDER; null on a single-folio stay)
 
 /// <summary>
 /// Guest profile as the reader may see it (field masks applied server-side; <c>Masked</c> = ID restricted). Never carries the full ID

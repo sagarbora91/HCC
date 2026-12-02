@@ -23,7 +23,7 @@ public sealed record FolioSummaryDto(long FolioId, int Seq, string Letter, strin
     string? CustomerKey, IReadOnlyList<string> Routes, long NetPaise, long TaxPaise, long TotalPaise, long PaidPaise, long DepositPaise, long BalancePaise,
     string? InvoiceNo, bool Removed);
 
-/// <summary>Checkout "settle and invoice every folio" (SF-CONTRACT §5): the invoice per folio in letter order (a ₹0 folio gets none).</summary>
+/// <summary>Checkout "settle and invoice every folio" (SF-CONTRACT §5): the invoice per folio in invoice order — company, Udhaar, guest, letter order within each (SF2A-INVORDER; a ₹0 folio gets none).</summary>
 public sealed record FolioInvoiceIssued(long FolioId, int Seq, string Letter, string? InvoiceNo, long TotalPaise);
 
 public sealed record SplitCheckoutResult(long ReservationId, IReadOnlyList<FolioInvoiceIssued> Invoices);

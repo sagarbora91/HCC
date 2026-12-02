@@ -22,6 +22,23 @@ public static class SplitFolioRules
 
     public static readonly string[] PayerKinds = ["guest", "company", "group", "udhaar"];
 
+    // SF2A-INVORDER
+    /// <summary>Invoice order of a split stay (owner 2 Dec 2026, SFQ-15; SF-CONTRACT §5.2): company folios take the lowest numbers, then Udhaar,
+    /// then guest-payer folios (folio A is a guest folio, so it follows every company and Udhaar folio). 'group' is not built; it ranks after
+    /// Udhaar. An unknown kind ranks as guest. Mirrors the prototype's <c>SF_INVOICE_RANK</c> (domain/streams/folio-split.ts).</summary>
+    public static int InvoiceRank(string? payerKind) => payerKind switch
+    {
+        "company" => 0,
+        "udhaar" => 1,
+        "group" => 2,
+        _ => 3,
+    };
+
+    /// <summary>The folios in the order their tax invoices are numbered: by <see cref="InvoiceRank"/>, then by folio_seq (letter order).</summary>
+    public static IEnumerable<T> InInvoiceOrder<T>(IEnumerable<T> folios, Func<T, string?> payerKind, Func<T, int> seq) =>
+        folios.OrderBy(f => InvoiceRank(payerKind(f))).ThenBy(seq);
+    // /SF2A-INVORDER
+
     public static HccException Refuse(HccErrorCode code, string reason, string message, IDictionary<string, object?>? extra = null)
     {
         var d = new Dictionary<string, JsonElement> { ["reason"] = JsonSerializer.SerializeToElement(reason) };

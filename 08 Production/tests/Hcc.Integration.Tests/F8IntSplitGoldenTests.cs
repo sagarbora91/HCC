@@ -13,7 +13,7 @@ namespace Hcc.Integration.Tests;
 /// [F8-INT] The split-stay golden of SF-CONTRACT §5.7 end to end over HTTP with the real composition: "Deccan Agro pays rooms, guest pays extras".
 /// Room Deluxe ₹3,000 × 3 nights at 5 % on the company folio B (routing set by OpenFolio before the nights), laundry ₹500 at 18 % and room-service
 /// food ₹1,200 on the guest folio A; ₹1,000 UPI advance and ₹850 cash on A; company credit ₹9,450 on B. CheckoutStay settles both folios and
-/// issues two tax invoices in letter order in the same transaction (A B2C ₹1,850, B B2B ₹9,450); Σ = ₹11,300. Fictional data; GSTIN of the
+/// issues two tax invoices in the same transaction, company folio first (SF2A-INVORDER / SFQ-15: B B2B ₹9,450 = n, A B2C ₹1,850 = n+1); Σ = ₹11,300. Fictional data; GSTIN of the
 /// company 27AAPFU0939F1ZV (valid check digit, contract deviation 8). Lane sf-tests owns the variants a–d and the DEC-061 walk.
 /// </summary>
 [Trait("Category", "Sql")]
@@ -96,7 +96,7 @@ public sealed class F8IntSplitGoldenTests
         Assert.NotNull(checkout.InvoiceNos);
         Assert.Equal(2, checkout.InvoiceNos.Count);
 
-        // Two invoices = two GST documents, consecutive in letter order, buyers from the folio payers; Σ = ₹11,300 to the paisa.
+        // Two invoices = two GST documents, consecutive with the company folio B first (owner 2 Dec 2026, SFQ-15), buyers from the folio payers; Σ = ₹11,300 to the paisa.
         var rows = new List<(string No, int Seq, string Supply, string? Gstin, long Taxable, long Cgst, long Sgst, long Total)>();
         foreach (var f in new[] { folioA, folioB })
         {
@@ -108,8 +108,8 @@ public sealed class F8IntSplitGoldenTests
             rows.Add((no, seq, supply, gstin, L("taxable_paise"), L("cgst_paise"), L("sgst_paise"), L("total_paise")));
         }
 
-        Assert.Equal(checkout.InvoiceNos, rows.Select(r => r.No));
-        Assert.Equal(rows[0].Seq + 1, rows[1].Seq);
+        Assert.Equal(checkout.InvoiceNos, new[] { rows[1].No, rows[0].No }); // rows = [A, B]; issued B then A
+        Assert.Equal(rows[1].Seq + 1, rows[0].Seq);
         Assert.Equal(("B2C", (string?)null, 170000L, 7500L, 7500L, 185000L), (rows[0].Supply, rows[0].Gstin, rows[0].Taxable, rows[0].Cgst, rows[0].Sgst, rows[0].Total));
         Assert.Equal(("B2B", (string?)CompanyGstin, 900000L, 22500L, 22500L, 945000L), (rows[1].Supply, rows[1].Gstin, rows[1].Taxable, rows[1].Cgst, rows[1].Sgst, rows[1].Total));
         Assert.Equal(1130000L, rows.Sum(r => r.Total));

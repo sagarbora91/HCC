@@ -99,7 +99,7 @@ export async function register({test,M,assert}){
     assert.ok(bk(s,id).lines.some(l=>l.kind==='room'&&l.folio==='B'),'night posted on the company folio');
   });
 
-  test('[F8-SF-DOMAIN] checkout settles every folio, invoices A then B consecutively, Booking.invoiceNo = first; company credit per folio; GST docs per folio',()=>{
+  test('[F8-SF-DOMAIN] checkout settles every folio, invoices company B then guest A consecutively (SF2A-INVORDER / SFQ-15), Booking.invoiceNo = A’s; company credit per folio; GST docs per folio',()=>{
     let {s,id,co}=stay();
     s=open(s,id,co);
     s=execute(s,'owner',{type:'POST_NIGHTS',id});
@@ -117,7 +117,7 @@ export async function register({test,M,assert}){
     b=bk(s,id);
     const [fa,fb]=b.folios;
     assert.ok(fa.invoiceNo&&fb.invoiceNo);assert.equal(b.invoiceNo,fa.invoiceNo);
-    const n=x=>Number(String(x).match(/(\d+)$/)[1]);assert.equal(n(fb.invoiceNo),n(fa.invoiceNo)+1,'consecutive in letter order');
+    const n=x=>Number(String(x).match(/(\d+)$/)[1]);assert.equal(n(fa.invoiceNo),n(fb.invoiceNo)+1,'consecutive, company folio B first (owner 2 Dec 2026, SFQ-15)');
     const cr=b.receipts.find(r=>r.kind==='company-credit');assert.equal(cr.folio,'B');assert.equal(cr.amount,tB.balance);
     assert.equal(totals(M.sfView(b,'A')).balance,0);assert.equal(totals(M.sfView(b,'B')).balance,0);
     const docs=M.gstr1Documents(s,'2000-01-01','2099-12-31').docs.filter(d=>d.meta.booking===id);

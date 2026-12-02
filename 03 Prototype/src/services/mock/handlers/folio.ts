@@ -28,7 +28,7 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).
-import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolio,sfRouteTarget,sfNewLineFolio,SF_PRIMARY} from '../../../domain/streams/folio-split';
+import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolio,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo
 import {sfFail} from './folio-split';
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
@@ -401,7 +401,7 @@ const CHECKOUT:Handler=k=>{
   const lateNote=deskCheckoutLate(k,x);
   // LF-DESK end
   let detail=lateNote;
-  // F8-SF-DOMAIN · CHECKOUT of a split stay: settle every folio (one sheet), then one tax invoice per non-zero folio in letter order (SF-CONTRACT §4, §5)
+  // F8-SF-DOMAIN · CHECKOUT of a split stay: settle every folio (one sheet), then one tax invoice per non-zero folio in invoice order — company, Udhaar, guest (SF-CONTRACT §4, §5; SF2A-INVORDER)
   if(sfIsSplit(x)){
     for(const l of x.lines)if(!l.folio)l.folio=sfNewLineFolio(x,l); // the late check-out line just posted (routed as extras)
     for(const f of sfFolios(x)){
@@ -429,11 +429,13 @@ const CHECKOUT:Handler=k=>{
     assert(!pending.length,'Resolve the pending approval request on this folio before checkout.','INVALID_TRANSITION');
     x.status='Departed';x.version++;s.rooms.find(r=>r.id===x.room)!.hk='Dirty';
     const issued:string[]=[];
-    for(const f of x.folios!.filter(f=>!f.removedAt).sort((p,q)=>p.id<q.id?-1:1)){
+    // SF2A-INVORDER · invoice order (owner 2 Dec 2026, SFQ-15): company folios, then Udhaar, then guest-payer folios (A after them), letter order within each
+    for(const f of sfInvoiceOrder(x.folios!.filter(f=>!f.removedAt))){
       if(f.invoiceNo||totals(sfView(x,f.id)).total===0)continue; // SFQ-8: a ₹0 folio gets no tax invoice
       f.invoiceNo=fdmAllocate(s,'INV');issued.push(`${f.id} ${f.invoiceNo}`);
     }
-    if(!x.invoiceNo){const first=sfFolios(x).find(f=>f.invoiceNo);if(first)x.invoiceNo=first.invoiceNo;}
+    if(!x.invoiceNo){const no=sfStayInvoiceNo(x.folios!);if(no)x.invoiceNo=no;}
+    // SF2A-INVORDER end
     if(!s.tasks.some(t=>t.booking===x.id))s.tasks.push({id:id('task'),room:x.room,booking:x.id,assignee:'housekeeper',status:'To do',checked:[false,false,false]});
     return x.id+' · departed; room dirty; housekeeping task created; invoices '+(issued.join(', ')||'none (₹0 folios)')+detail;
   }
