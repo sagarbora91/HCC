@@ -8,21 +8,24 @@ import {registerReport} from '../catalogue';
 import {registerMeasReport} from '../../streams/measure';
 import {addDays,nights} from '../../money';
 import {HccError} from '../../errors';
+import {gstForRoomNight,gstLineTax} from '../../gst';
 import {mrPaceTenths,mrPaceRed,mrLeadBucket,MR_LEAD_BUCKETS} from './logic';
 import {T,I,P,M,mrRows,mrBookedOn,mrCancelledOn,mrChannelOf,mrIntParam,CAPTURE_NOTE,type MrRow} from './shared';
 
-export const PICKUP_COLS:RptColumn[]=[T('month','Month'),I('rooms','Rooms on books'),I('lastYearRooms','Last year same snapshot'),M('revenue','Revenue on books'),M('lastYearRevenue','Last year revenue'),
+export const PICKUP_COLS:RptColumn[]=[T('month','Month'),I('rooms','Rooms on books'),I('lastYearRooms','Last year same snapshot'),M('revenue','Revenue on books (incl. GST)'),M('lastYearRevenue','Last year revenue (incl. GST)'),
   P('pace','Pace %'),I('pickup7','Pickup last 7 days'),T('lead','Lead-time bucket')];
-const PICKUP_BASIS='Business date now: room-nights on the books for each coming month as known today, against the same month last year as known one year (364 days) ago; revenue = nightly rate of each room-night. Pace % = (now - last year) / last year; red when worse than -10 %. Lead-time bucket = the most common gap between booking and arrival.';
+const PICKUP_BASIS='Business date now: room-nights on the books for each coming month as known today, against the same month last year as known one year (364 days) ago; revenue = nightly rate of each room-night plus its GST, INCLUDING GST (owner 2 Dec 2026): the room slab of that unit on that night from the dated GST master, CGST + SGST half away from zero per night; both years use the same basis. ADR and RevPAR elsewhere stay before GST. Pace % = (now - last year) / last year; red when worse than -10 %. Lead-time bucket = the most common gap between booking and arrival.';
 
-type Night={night:string;booked:string;cancelled?:string;rate:number;lead:number};
+type Night={night:string;booked:string;cancelled?:string;rate:number;gross:number;lead:number};
 export function pickupNights(s:State,channel:string):Night[]{
-  const out:Night[]=[];
+  const out:Night[]=[],memo=new Map<string,number>();
+  /** Rate + GST of one room-night: the room slab of that unit on that night from the dated master, tax per night half away from zero. */
+  const gross=(d:string,rate:number)=>{const k=d+'|'+rate;let v=memo.get(k);if(v===undefined){v=rate+gstLineTax(rate,gstForRoomNight(s,d,rate).bps);memo.set(k,v);}return v;};
   for(const b of s.bookings as Booking[]){
     if(b.status==='Expired'||(b.status==='Held'&&b.holdUntil&&s.clock>=b.holdUntil)||b.arrival>=b.departure)continue;
     if(channel&&mrChannelOf(b)!==channel)continue;
     const booked=mrBookedOn(s,b),cancelled=mrCancelledOn(b),lead=Math.max(0,nights(booked,b.arrival));
-    for(let d=b.arrival;d<b.departure;d=addDays(d,1))out.push({night:d,booked,cancelled,rate:b.rate,lead});
+    for(let d=b.arrival;d<b.departure;d=addDays(d,1))out.push({night:d,booked,cancelled,rate:b.rate,gross:gross(d,b.rate),lead});
   }
   return out;
 }
@@ -30,7 +33,7 @@ const inMonth=(d:string,m:string)=>d.slice(0,7)===m;
 const known=(x:Night,asOf:string)=>x.booked<=asOf&&!(x.cancelled&&x.cancelled<=asOf);
 /** Rooms and revenue on the books for a month as known on `asOf`. */
 export function pickupAt(list:Night[],month:string,asOf:string){
-  let rooms=0,revenue=0;for(const x of list)if(inMonth(x.night,month)&&known(x,asOf)){rooms++;revenue+=x.rate;}
+  let rooms=0,revenue=0;for(const x of list)if(inMonth(x.night,month)&&known(x,asOf)){rooms++;revenue+=x.gross;}
   return {rooms,revenue};
 }
 /** The stored snapshot nearest on or before `target` (within 7 days), summed for the month; undefined when none. */
@@ -52,7 +55,9 @@ export function pickupCompute(s:State,months:number,channel:string):MrRow[]{
   const out:MrRow[]=[];
   for(let k=0;k<months;k++){
     const month=monthPlus(today,k),cur=pickupAt(list,month,today);
-    const lyM=yearBack(month),lyV=snapshotMonth(s.measX?.otb,ly,lyM)??pickupAt(list,lyM,ly);
+    const lyM=yearBack(month),lyD=pickupAt(list,lyM,ly),lyS=snapshotMonth(s.measX?.otb,ly,lyM);
+    // rooms may come from a stored snapshot; the revenue is always derived from the bookings so both years are incl. GST on the same per-night basis (a stored snapshot sums the net rate)
+    const lyV={rooms:lyS?lyS.rooms:lyD.rooms,revenue:lyD.revenue};
     const before=snapshotMonth(s.measX?.otb,wk,month)??pickupAt(list,month,wk);
     const count=new Map<string,number>();
     for(const x of list)if(inMonth(x.night,month)&&known(x,today)){const b=mrLeadBucket(x.lead);count.set(b,(count.get(b)??0)+1);}

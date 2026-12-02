@@ -189,7 +189,7 @@ export function measSettingDefs(s:State):CfgProviderDef[]{
     {key:'meas.regrets.mandatory',label:'Turn-away reason is mandatory',type:'boolean',unit:'on / off',default:false,...OWNER,help:'M-2: optional by default.'},
     ...types.map(t=>({key:`yld.overbook.${t}`,label:`Overbooking allowance · ${t}`,type:'integer' as const,default:0,min:0,max:MEAS_OVERBOOK_MAX,suffix:'rooms',...OWNER,help:'M-6: 0 for every type.'})),
     {key:'yld.restrictionsEnforce',label:'Enforce yield restrictions (min stay / CTA)',type:'boolean',unit:'on / off',default:false,...OWNER,help:'M-7: advisory by default.'},
-    {key:'ffe.reservePct',label:'FF&E reserve',type:'integer',default:3,min:0,max:20,suffix:'%',...OWNER,help:'M-5: 3 % of room revenue.'},
+    {key:'ffe.reservePct',label:'FF&E reserve',type:'integer',default:5,min:0,max:20,suffix:'%',...OWNER,help:'M-5: 5 % of room revenue (owner 2 Dec 2026; was 3 %).'},
   ];
   // MEAS-DIGEST item 4: the Owner's per-item digest line subscription (Owner digest › Measurement), default subscribed.
   const lines:CfgProviderDef[]=MEAS_ITEMS.filter(i=>i.pack!=='study').map(i=>({key:`meas.digest.line.${i.key}`,label:`Digest line · ${i.label}`,type:'boolean' as const,unit:'on / off',default:true,...OWNER,

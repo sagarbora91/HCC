@@ -12,7 +12,7 @@ import {T,D,M,mkRow,captureNote,monthsBetween,addMonths,ageText} from './shared'
 
 export const ASSET_LIFE_COLS=[T('asset','Asset'),T('age','Age'),T('expectedLife','Expected life'),T('grade','Condition grade'),D('replacementDue','Replacement due'),M('wdv','WDV'),M('replacementCost','Replacement cost'),
   M('reserveAccrued','FF&E reserve accrued'),M('capexSpent','Capex spent'),T('refurbishment','Refurbishment due (category)')];
-export const FFE_DEFAULT_PCT=3;
+export const FFE_DEFAULT_PCT=5; // owner 2 Dec 2026 (MEAS answer 20): 5 % (was 3 %); a stored Owner value always wins
 /** Past life = the as-of date is after the replacement date (the day itself is not past). */
 export const assetPastLife=(replacementDue:string|undefined,asOf:string)=>!!replacementDue&&asOf>replacementDue;
 export const ffePct=(s:State)=>{const v=s.configX?.values?.['ffe.reservePct'];return typeof v==='number'?v:FFE_DEFAULT_PCT;};

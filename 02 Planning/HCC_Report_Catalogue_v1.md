@@ -4312,8 +4312,9 @@ Added 5 Nov 2026 by `claude/meas` (plan `02 Planning/HCC_Measurement_Reports_Pla
 - **Purpose:** Pickup and pace: Pace worse than minus 10 % against last year is the red-row rule (see Exception rule).
 - **Status:** built (MEAS). **Priority:** P2. **Money flag:** y. **Switch:** `meas.rev.pickup`. **Lane:** meas-rpt-revenue.
 - **Parameters:** Months ahead (1-12); Channel. Date class D-NOW (no date: state now).
-- **Columns in order:** Month; Rooms on books; Last year same snapshot; Revenue on books; Last year revenue; Pace %; Pickup last 7 days; Lead-time bucket. (Money columns: flagged y one by one in the lane; removed, not blanked, for roles without the money gate (rule M); Housekeeping, Maintenance and Stock-only roles never see them, DEC-061.)
+- **Columns in order:** Month; Rooms on books; Last year same snapshot; Revenue on books (incl. GST); Last year revenue (incl. GST); Pace %; Pickup last 7 days; Lead-time bucket. (Money columns: flagged y one by one in the lane; removed, not blanked, for roles without the money gate (rule M); Housekeeping, Maintenance and Stock-only roles never see them, DEC-061.)
 - **Exception rule (red row):** Pace worse than minus 10 % against last year.
+- **Revenue basis (owner 2 Dec 2026, MEAS answer 15):** both revenue columns include GST, computed per night per unit from the dated GST master (room slab, CGST + SGST half away from zero); both years use the same basis; ADR and RevPAR elsewhere stay before GST.
 - **Who may see it:** PERM-RPT-002. Print and export: rule V.
 - **Formats:** Screen, Excel, PDF. **Phone:** yes.
 - **Data source:** bookings createdAt / cancelledAt, yld.otb_snapshot. **Capture needed:** weekly yld.otb_snapshot job (meas-forecast).

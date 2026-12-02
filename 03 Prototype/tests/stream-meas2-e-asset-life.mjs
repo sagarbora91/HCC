@@ -21,9 +21,9 @@ export function register({test,M,assert}){
 
   test(T+'N2: the reserve base counts a re-posted night once, at the new rate',()=>{
     const tot=al().rows.find(x=>x.kind==='total');
-    assert.equal(tot.cells.reserveAccrued,9000);                                    // 3 % × (2,000 + 1,000), not 3 % × 6,000
+    assert.equal(tot.cells.reserveAccrued,15000);                                   // 5 % (owner 2 Dec 2026) × (2,000 + 1,000), not 5 % × 6,000 = 30,000
     assert.equal(tot.cells.capexSpent,12000);
-    assert.equal(tot.group,'red');
+    assert.equal(tot.group,undefined);                                              // capex 12,000 is within the reserve 15,000 (the red boundary is pinned in stream-meas-rpt-hk)
   });
   test(T+'N5: a register asset\'s kind is its ledger name (same order and filter as the server)',()=>{
     assert.deepEqual(names(al()),['AC 101','FA-2627-001 Sofa set','FA-2526-001 Water pump']);

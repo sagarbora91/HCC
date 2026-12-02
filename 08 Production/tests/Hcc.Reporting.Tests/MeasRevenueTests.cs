@@ -89,6 +89,22 @@ public sealed class MeasRevenueTests
     }
 
     [Fact]
+    public void SF2A_pickup_pace_revenue_is_incl_GST_per_night_from_the_dated_master()
+    {
+        // Same worked numbers as tests/stream-meas-rpt-revenue.mjs (owner 2 Dec 2026, MEAS answer 15).
+        var master = Hcc.Domain.Tax.GstMaster.Seed();
+        var nov = new DateOnly(2026, 11, 10);
+        Assert.Equal(200000L + 10000, PickupPaceReport.GrossOf(master, nov, 200000));          // Rs 2,000 at 5 %
+        Assert.Equal(333330L + 16667, PickupPaceReport.GrossOf(master, nov, 333330));          // 16666.5 paise rounds away from zero to 16667
+        Assert.Equal(750000L + 37500, PickupPaceReport.GrossOf(master, nov, 750000));          // Rs 7,500.00 is at the threshold: still 5 %
+        Assert.Equal(750075L + 135014, PickupPaceReport.GrossOf(master, nov, 750075));         // above Rs 7,500: 18 %, 135013.5 -> 135014
+        Assert.Equal(800000L + 144000, PickupPaceReport.GrossOf(master, nov, 800000));         // Rs 8,000 at 18 %
+        Assert.Equal(200000L + 24000, PickupPaceReport.GrossOf(master, new DateOnly(2025, 9, 10), 200000));   // 12 % before 22 Sep 2025
+        Assert.Equal(200000L + 10000, PickupPaceReport.GrossOf(master, new DateOnly(2025, 9, 25), 200000));   // 5 % from 22 Sep 2025
+        Assert.Equal(["Revenue on books (incl. GST)", "Last year revenue (incl. GST)"], PickupPaceReport.Columns.Where(c => c.Money).Select(c => c.Label));
+    }
+
+    [Fact]
     public void F12_RPT_REVENUE_displacement_rule_and_recommendation()
     {
         Assert.True(MeasRevenueLogic.DisplacementRed(-1));

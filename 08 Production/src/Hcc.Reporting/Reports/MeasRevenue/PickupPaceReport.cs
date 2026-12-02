@@ -4,13 +4,17 @@ using Hcc.Application.Configuration;
 using Hcc.Contracts;
 using Hcc.Application.Billing;
 using Hcc.Application.Reporting.Rpt;
+using Hcc.Application.Tax;
 using Hcc.Application.Yield;
+using Hcc.Domain.Money;
+using Hcc.Domain.Tax;
 using Hcc.Infrastructure.SqlServer;
+using Hcc.Infrastructure.SqlServer.Tax;
 using static Hcc.Reporting.Reports.MeasRevenue.MeasRevenueCommon;
 
 namespace Hcc.Reporting.Reports.MeasRevenue;
 
-public sealed class PickupPaceReport(SqlPlatform platform, IYieldStore yield, ISettingsReader? settings = null, IMeasurementGate? gate = null, TimeProvider? clock = null)
+public sealed class PickupPaceReport(SqlPlatform platform, IYieldStore yield, ISettingsReader? settings = null, IMeasurementGate? gate = null, TimeProvider? clock = null, GstRateResolver? gst = null)
     : MeasRevenueBase(platform, yield, settings, gate, clock), IReportSelector, IMeasuredReport
 {
     public const string Id = "rpt.revenue.pickup-pace";
@@ -19,26 +23,37 @@ public sealed class PickupPaceReport(SqlPlatform platform, IYieldStore yield, IS
 
     public static readonly IReadOnlyList<ReportColumn> Columns =
     [
-        T("month", "Month"), I("rooms", "Rooms on books"), I("lastYearRooms", "Last year same snapshot"), M("revenue", "Revenue on books"), M("lastYearRevenue", "Last year revenue"),
+        T("month", "Month"), I("rooms", "Rooms on books"), I("lastYearRooms", "Last year same snapshot"), M("revenue", "Revenue on books (incl. GST)"), M("lastYearRevenue", "Last year revenue (incl. GST)"),
         P("pace", "Pace %"), I("pickup7", "Pickup last 7 days"), T("lead", "Lead-time bucket"),
     ];
 
-    private const string Basis = "Business date now: room-nights on the books for each coming month as known today, against the same month last year as known one year (364 days) ago; revenue = nightly rate of each room-night. Pace % = (now - last year) / last year; red when worse than -10 %. Lead-time bucket = the most common gap between booking and arrival.";
+    private const string Basis = "Business date now: room-nights on the books for each coming month as known today, against the same month last year as known one year (364 days) ago; revenue = nightly rate of each room-night plus its GST, INCLUDING GST (owner 2 Dec 2026): the room slab of that unit on that night from the dated GST master, CGST + SGST half away from zero per night; both years use the same basis. ADR and RevPAR elsewhere stay before GST. Pace % = (now - last year) / last year; red when worse than -10 %. Lead-time bucket = the most common gap between booking and arrival.";
 
     public ReportDefinition Definition { get; } = new(Id, "Pickup and pace", "revenue", "P2", "MEAS", true, MoneyGate, ["PERM-RPT-002"], [], "PERM-RPT-003", ReportDateClass.Now,
         [new("months", "Months ahead (1-12)", "text", Default: "6"), new("channel", "Channel", "text")],
         Columns, Basis, [ReportFormat.Screen, ReportFormat.Xlsx, ReportFormat.Pdf, ReportFormat.Csv], ReportPhone.Yes, false, []);
 
-    internal sealed record Night(DateOnly Date, DateOnly Booked, DateOnly? Cancelled, long Rate, int Lead);
+    internal sealed record Night(DateOnly Date, DateOnly Booked, DateOnly? Cancelled, long Rate, long Gross, int Lead);
 
-    internal static List<Night> Nights(IReadOnlyList<RStay> stays, string channel)
+    /// <summary>Rate + GST of one room-night: the room slab of that unit on that night from the dated master, tax per night half away from zero (same as gst.ts).</summary>
+    public static long GrossOf(GstMaster master, DateOnly night, long rate)
     {
+        var paise = new Paise(rate);
+        return rate + GstMath.LineTax(paise, master.RoomNight(night, paise).Bps).Value;
+    }
+
+    internal static List<Night> Nights(IReadOnlyList<RStay> stays, string channel, GstMaster master)
+    {
+        var memo = new Dictionary<(DateOnly, long), long>();
         var list = new List<Night>();
         foreach (var x in stays)
         {
             if (channel.Length > 0 && x.Channel != channel) continue;
             var lead = Math.Max(0, x.From.DayNumber - x.BookedOn.DayNumber);
-            foreach (var d in MeasRevenueData.Nights(x)) list.Add(new Night(d, x.BookedOn, x.CancelledOn, x.Rate, lead));
+            foreach (var d in MeasRevenueData.Nights(x)) {
+                if (!memo.TryGetValue((d, x.Rate), out var gross)) memo[(d, x.Rate)] = gross = GrossOf(master, d, x.Rate);
+                list.Add(new Night(d, x.BookedOn, x.CancelledOn, x.Rate, gross, lead));
+            }
         }
         return list;
     }
@@ -50,7 +65,7 @@ public sealed class PickupPaceReport(SqlPlatform platform, IYieldStore yield, IS
     internal static (int Rooms, long Revenue) At(List<Night> list, string month, DateOnly asOf)
     {
         var n = list.Where(x => MonthOf(x.Date) == month && Known(x, asOf)).ToList();
-        return (n.Count, n.Sum(x => x.Rate));
+        return (n.Count, n.Sum(x => x.Gross));
     }
 
     internal static (int Rooms, long Revenue)? Snapshot(IReadOnlyList<ROtb> otb, DateOnly target, string month)
@@ -83,7 +98,8 @@ public sealed class PickupPaceReport(SqlPlatform platform, IYieldStore yield, IS
         var cl = await MeasRevenueCommon.ClockAsync(Platform, propertyId, ct).ConfigureAwait(false);
         var stays = await MeasRevenueData.StaysAsync(Platform, propertyId, cl, NowUtc(Clk), ct).ConfigureAwait(false);
         var otb = await MeasRevenueData.OtbAsync(Platform, propertyId, ct).ConfigureAwait(false);
-        var list = Nights(stays, channel);
+        var master = await (gst ?? new GstRateResolver(new SqlGstMasterStore(Platform.Connections))).MasterAsync(null, propertyId, ct).ConfigureAwait(false);
+        var list = Nights(stays, channel, master);
         var ly = today.AddDays(-364);
         var wk = today.AddDays(-7);
         var rows = new List<Computed>();
@@ -92,7 +108,9 @@ public sealed class PickupPaceReport(SqlPlatform platform, IYieldStore yield, IS
             var month = MonthPlus(today, k);
             var cur = At(list, month, today);
             var lyM = $"{int.Parse(month[..4]) - 1:0000}{month[4..]}";
-            var lyV = Snapshot(otb, ly, lyM) ?? At(list, lyM, ly);
+            var lyD = At(list, lyM, ly);
+            // rooms may come from a stored snapshot; the revenue is always derived from the bookings so both years are incl. GST on the same per-night basis (a stored snapshot sums the net rate)
+            var lyV = (Rooms: Snapshot(otb, ly, lyM)?.Rooms ?? lyD.Rooms, lyD.Revenue);
             var before = Snapshot(otb, wk, month) ?? At(list, month, wk);
             var count = new Dictionary<string, int>();
             foreach (var x in list.Where(x => MonthOf(x.Date) == month && Known(x, today))) count[MeasRevenueLogic.LeadBucket(x.Lead)] = count.GetValueOrDefault(MeasRevenueLogic.LeadBucket(x.Lead)) + 1;

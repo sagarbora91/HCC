@@ -112,11 +112,41 @@ export async function register({test,M,assert}){
     s={...s,bookings:[stay(month,8,'NOW-1','101',M.addDays(t,-20)),stay(ly,10,'LY-1','102',M.addDays(t,-364-30))]};
     const rows=R.pickupCompute(s,2,'');const r=rows[1];
     assert.equal(r.cells.month,month);assert.equal(r.cells.rooms,8);assert.equal(r.cells.lastYearRooms,10);assert.equal(r.cells.pace,-20);assert.equal(r.red,true);
-    assert.equal(r.cells.revenue,8*200000);assert.equal(r.cells.lastYearRevenue,10*200000);assert.equal(r.cells.lead,'31-90 days');assert.equal(r.cells.pickup7,0,'booked 20 days ago: no 7-day pickup');
+    assert.equal(r.cells.revenue,8*210000);assert.equal(r.cells.lastYearRevenue,10*210000); // incl. GST: Rs 2,000 a night is in the 5 % slab (owner 2 Dec 2026, MEAS answer 15)
+    assert.equal(r.cells.lead,'31-90 days');assert.equal(r.cells.pickup7,0,'booked 20 days ago: no 7-day pickup');
     const s3={...s,bookings:[...s.bookings,stay(month,3,'NOW-2','103',M.addDays(t,-2))]};assert.equal(R.pickupCompute(s3,2,'')[1].cells.pickup7,3,'booked 2 days ago: 3 room-nights picked up');
     const snap={...s,measX:{otb:[{id:'o',takenOn:M.addDays(t,-364),night:ly+'-10',rooms:8,revenuePaise:1600000}]}};
     const r2=R.pickupCompute(snap,2,'')[1];assert.equal(r2.cells.lastYearRooms,8);assert.equal(r2.cells.pace,0);assert.equal(r2.red,false);
     assert.equal(R.pickupCompute(s,2,'Booking.com').every(x=>x.cells.rooms===0),true,'channel filter');
+  });
+
+  test(T+'pickup report revenue is incl. GST per night: 5 % night, a night above Rs 7,500 at 18 %, half a paisa rounds away from zero, both years on one basis',()=>{
+    let s=M.seed();const t=s.date,month=R.monthPlus(t,1),ly=`${+month.slice(0,4)-1}${month.slice(4)}`;
+    const stay=(m,n,id,room,rate)=>mk(s,{id,room,arrival:m+'-10',departure:M.addDays(m+'-10',n),status:'Confirmed',bookedOn:m===ly?M.addDays(t,-364-30):M.addDays(t,-20),rate,source:'Direct'});
+    const rev=(bks,k=1)=>{const x={...s,bookings:bks};const r=R.pickupCompute(x,2,'')[k];return r.cells;};
+    // 1 night at Rs 3,333.30: 5 % = 16666.5 paise -> 16667 (half away from zero) -> 349997 in all
+    assert.equal(rev([stay(month,1,'A','101',333330)]).revenue,333330+16667);
+    // Rs 2,000 for 2 nights at 5 %: 2 x (200000 + 10000)
+    assert.equal(rev([stay(month,2,'B','101',200000)]).revenue,420000);
+    // Rs 7,500.00 is at the threshold: still 5 % -> 750000 + 37500
+    assert.equal(rev([stay(month,1,'C','101',750000)]).revenue,787500);
+    // Rs 7,500.75 is above Rs 7,500: 18 % = 135013.5 paise -> 135014 -> 885089
+    assert.equal(rev([stay(month,1,'D','101',750075)]).revenue,750075+135014);
+    // Rs 8,000 at 18 %: 800000 + 144000
+    assert.equal(rev([stay(month,1,'E','101',800000)]).revenue,944000);
+    // both years use the same basis: the same Rs 8,000 night last year is 944000 as well, and the net rate is unchanged in the rooms column
+    const both=rev([stay(month,1,'F','101',800000),stay(ly,1,'G','102',800000)]);
+    assert.equal(both.revenue,944000);assert.equal(both.lastYearRevenue,944000);assert.equal(both.rooms,1);assert.equal(both.lastYearRooms,1);assert.equal(both.pace,0);
+    // the columns are labelled incl. GST
+    assert.deepEqual(R.PICKUP_COLS.filter(c=>c.money).map(c=>c.label),['Revenue on books (incl. GST)','Last year revenue (incl. GST)']);
+  });
+  test(T+'pickup report: the dated GST master is used per night (a night before 22 Sep 2025 is in the old 12 % slab)',()=>{
+    let s=M.seed();const month=R.monthPlus(s.date,1);
+    const night=mk(s,{id:'OLD',room:'101',arrival:'2025-09-10',departure:'2025-09-11',status:'Departed',bookedOn:'2025-09-01',rate:200000,source:'Direct'});
+    const list=R.pickupNights({...s,bookings:[night]},'');
+    assert.equal(list.length,1);assert.equal(list[0].rate,200000);assert.equal(list[0].gross,200000+24000); // 12 % before 22 Sep 2025
+    const after=R.pickupNights({...s,bookings:[{...night,arrival:'2025-09-25',departure:'2025-09-26'}]},'');assert.equal(after[0].gross,210000); // 5 % from 22 Sep 2025
+    assert.ok(month);
   });
 
   // ── switch, masks, empty data ──

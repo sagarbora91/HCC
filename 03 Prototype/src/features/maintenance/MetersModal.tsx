@@ -35,7 +35,7 @@ export function MetersModal(){
   const [name,setName]=useState(''),[kind,setKind]=useState<typeof MEAS_METER_KINDS[number]>('electricity');
   if(!measOn(s,'meas.hk.utilities'))return <Off what="Utilities readings"/>;
   const canEdit=user.role==='Owner'||user.role==='Manager';
-  return <><div className="modal-heading"><div className="eyebrow">UTILITIES</div><h2>Meters</h2><p>Electricity, water, LPG cylinders and generator hours.</p></div>
+  return <><div className="modal-heading"><div className="eyebrow">UTILITIES</div><h2>Meters</h2><p>Electricity main and generator hours are read daily. Water, LPG, diesel or a floor sub-meter can be added below.</p></div>
     <div className="summary-list">{measMeters(s).map(m=>{const last=measReadingsOf(s,m.id).at(-1),use=measConsumption(s,m.id).at(-1);
       return <div key={m.id}><span>{m.name}{m.active?'':' (off)'}</span><strong>{last?`${last.value} ${m.unit} · ${dateLabel(last.date)}`:'No reading yet'}{use?` · used ${use.used}`:''}</strong></div>;})}</div>
     {canEdit&&<form className="form" onSubmit={e=>{e.preventDefault();if(name.trim().length>=2)run({type:'MEAS_METER_SAVE',name:name.trim(),kind,key:modal!.key},'Meter added');}}>

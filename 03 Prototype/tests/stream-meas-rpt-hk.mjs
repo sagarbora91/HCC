@@ -163,7 +163,8 @@ export function register({test,M,assert}){
     const b=util(utilState(11.6));assert.equal(b.rows.find(x=>x.cells.day==='2026-09-15').group,'red');
   });
   test(T+'utilities: use is the difference of consecutive monotonic readings; LPG cylinders convert to kg; month row sums and last year',()=>{
-    const s=utilState(10);s.measX.readings.push({id:'L1',meter:'MTR-LPG',date:'2026-09-10',value:5,by:'maint'},{id:'L2',meter:'MTR-LPG',date:'2026-09-15',value:7,by:'maint'});
+    const s=utilState(10);s.measX.meters=[...M.measMeters(s),{id:'MTR-LPG',name:'LPG cylinders (count)',kind:'lpg',unit:'cylinders',active:true},{id:'MTR-WATER',name:'Water',kind:'water',unit:'kL',active:true}]; // water / LPG are added meters, not in the default set
+    s.measX.readings.push({id:'L1',meter:'MTR-LPG',date:'2026-09-10',value:5,by:'maint'},{id:'L2',meter:'MTR-LPG',date:'2026-09-15',value:7,by:'maint'});
     s.measX.readings.push({id:'Y1',meter:'MTR-ELEC',date:'2025-09-01',value:0,by:'maint'},{id:'Y2',meter:'MTR-ELEC',date:'2025-09-30',value:200,by:'maint'});
     const r=util(s);const d=r.rows.find(x=>x.cells.day==='2026-09-15');assert.equal(d.cells.electricity,'10.00');assert.equal(d.cells.lpg,'38.00');
     const tot=r.rows.at(-1);assert.equal(tot.kind,'total');assert.equal(tot.cells.electricity,'10.00');assert.equal(tot.cells.lastYear,'200.00');
@@ -224,9 +225,13 @@ export function register({test,M,assert}){
       s.bookings=[{...seed().bookings[0],lines:[{id:'RL',label:'Room',amount:1000000,date:'2026-06-01',kind:'room',taxBps:1200}]}];
       s.accountingX={...(s.accountingX??{}),assets:[{id:'FA1',no:'FA-2026-001',ledger:'1510',name:'AC plant',cost:capex,date:'2026-07-01',vendor:'V',expense:'EX1',itc:0,putToUse:'2026-07-02'}]};return s;};
     const tot=r=>r.rows.find(x=>x.kind==='total');
-    const a=al(mk(30000));assert.equal(tot(a).cells.reserveAccrued,30000);assert.equal(tot(a).cells.capexSpent,30000);assert.equal(tot(a).group,undefined);
-    assert.equal(tot(al(mk(30001))).group,'red');
-    const s3=withCfg(mk(30000),{'ffe.reservePct':5});assert.equal(tot(al(s3)).cells.reserveAccrued,50000);
+    // default 5 % (owner 2 Dec 2026, MEAS answer 20) of 1,000,000 paise of room revenue = 50,000 paise
+    const a=al(mk(50000));assert.equal(tot(a).cells.reserveAccrued,50000);assert.equal(tot(a).cells.capexSpent,50000);assert.equal(tot(a).group,undefined);
+    assert.equal(tot(al(mk(50001))).group,'red');
+    // a value the Owner already stored is never overwritten by the new default: 3 % stays 30,000
+    const s3=withCfg(mk(30000),{'ffe.reservePct':3});assert.equal(tot(al(s3)).cells.reserveAccrued,30000);assert.equal(tot(al(s3)).group,undefined);
+    assert.equal(tot(al(withCfg(mk(30001),{'ffe.reservePct':3}))).group,'red');
+    const s4=withCfg(mk(30000),{'ffe.reservePct':4});assert.equal(tot(al(s4)).cells.reserveAccrued,40000);
   });
   test(T+'asset-life: DEC-061 money columns removed for the Supervisor (desk right), Housekeeper / Maintenance hold no money gate',()=>{
     const s=assetState({expectedLifeMonths:300,replacementCostPaise:900});
