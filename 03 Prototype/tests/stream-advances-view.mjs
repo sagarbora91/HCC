@@ -31,16 +31,17 @@ export function register({test,M,assert}){
     const r=row(s,id);assert.equal(r.advance,0);assert.equal(r.deposit,50000);assert.equal(r.held,50000);
     assert.ok(totals(bk(s,id)).balance>0);
   });
-  test('[F8-QW-ADV] red boundaries: cancelled / no-show / departed with money held, advance older than 90 days',()=>{
+  test('[F8-QW-ADV] red boundaries: cancelled / no-show / departed with money held, advance older than 30 days',()=>{
     for(const st of ['Cancelled','No show','Departed']){
       const [s0,id]=fixture(),s=structuredClone(s0);bk(s,id).status=st;
       const r=row(s,id);assert.equal(r.red,true,st);assert.match(r.redReason,new RegExp(st));
     }
     const [s0,id]=fixture();
     const aged=days=>{const s=structuredClone(s0);const d=addDays(s.date,-days);bk(s,id).receipts.filter(r=>r.kind==='payment').forEach(r=>{r.date=d;});return row(s,id);};
-    assert.equal(ADV_RED_DAYS,90);
-    assert.equal(aged(89).red,false);assert.equal(aged(90).red,false);assert.equal(aged(90).ageDays,90);
-    assert.equal(aged(91).red,true);assert.match(aged(91).redReason,/90 days/);
+    assert.equal(ADV_RED_DAYS,30);
+    // QWQ-5 (owner 2 Dec 2026): red when strictly older than 30 days; 29 and exactly 30 are not red, 31 is
+    assert.equal(aged(29).red,false);assert.equal(aged(30).red,false);assert.equal(aged(30).ageDays,30);
+    assert.equal(aged(31).red,true);assert.match(aged(31).redReason,/30 days/);assert.equal(aged(90).red,true);
     // an old DEPOSIT alone is not an "old advance": only the status turns it red
     const s2=structuredClone(s0);bk(s2,id).receipts=bk(s2,id).receipts.filter(r=>r.kind==='deposit');bk(s2,id).receipts.forEach(r=>{r.date=addDays(s2.date,-200);});
     const r2=row(s2,id);assert.equal(r2.advance,0);assert.equal(r2.red,false);

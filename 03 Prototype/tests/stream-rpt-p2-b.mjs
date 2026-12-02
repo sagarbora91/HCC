@@ -22,7 +22,8 @@ export function register({test,M,assert}){
     assert.equal(M.reportDef(CR).moneyGate,'PERM-GRP-004');assert.equal(M.reportDef(BB).moneyGate,'PERM-ACC-001');
     const s=month();
     for(const u of ['owner','manager','accountant'])for(const id of [CC,CB,RF,DL,BB])assert.ok(M.reportCatalogue(s,u).some(c=>c.id===id),u+' '+id);
-    for(const u of ['owner','accountant'])assert.ok(M.reportCatalogue(s,u).some(c=>c.id===LE),u);
+    for(const u of ['owner','manager','accountant'])assert.ok(M.reportCatalogue(s,u).some(c=>c.id===LE),u); // SF2A f8small RPQ-6: the Manager sees licence expiry too
+    for(const u of ['reception','cashier','housekeeper'])assert.ok(!M.reportCatalogue(s,u).some(c=>c.id===LE),u);
   });
   test(T+'cash count sheet: a closed day ties to the closing record (counted, expected, difference); signature lines; note rows blank without a grid',()=>{
     const s=fy(),d=Object.keys(s.closings).sort().at(-1),c=s.closings[d];
@@ -126,14 +127,15 @@ export function register({test,M,assert}){
     for(const u of ['owner','manager','accountant','reception','cashier']){const r=run(s,u,CR,{});assert.ok(r.columns.some(c=>c.key==='limit'),u);}
     for(const u of ['housekeeper','maint','supervisor'])assert.equal(code(()=>M.runReport(s,u,CR,{})),'FORBIDDEN',u);
   });
-  test(T+'licence expiry: sorted by expiry, days left against the business date, expired kept, within-days filter; Owner / Accountant only; no money columns',()=>{
+  test(T+'licence expiry: sorted by expiry, days left against the business date, expired kept, within-days filter; Owner / Manager / Accountant only (RPQ-6); no money columns',()=>{
     const s=structuredClone(M.seed()),x=M.cmpSlice(s);
     s.complianceX={...x,profile:{...x.profile,fssaiNo:'FS-100',fssaiExpiry:M.addDays(s.date,54),lodgingNo:'LG-9',lodgingExpiry:M.addDays(s.date,-7)}};
     const r=run(s,'owner',LE,{});assert.deepEqual(r.rows.map(v=>v.cells.daysLeft),[-7,54]);
     assert.deepEqual(r.rows.map(v=>v.cells.number),['LG-9','FS-100']);assert.ok(r.rows.every(v=>v.cells.card===1));
     assert.equal(run(s,'owner',LE,{within:'30'}).rows.length,1);assert.equal(run(s,'accountant',LE,{within:'90'}).rows.length,2);
     assert.equal(code(()=>M.runReport(s,'owner',LE,{within:'-1'})),'VALIDATION');
-    for(const u of ['manager','reception','cashier','housekeeper'])assert.equal(code(()=>M.runReport(s,u,LE,{})),'FORBIDDEN',u);
+    assert.equal(run(s,'manager',LE,{within:'90'}).rows.length,2,'RPQ-6: the Manager reads licence expiry'); // SF2A f8small
+    for(const u of ['reception','cashier','housekeeper'])assert.equal(code(()=>M.runReport(s,u,LE,{})),'FORBIDDEN',u);
   });
   test(T+'date classes: ranges past the business date or inverted are refused; the day report runs one date',()=>{
     const s=fy();

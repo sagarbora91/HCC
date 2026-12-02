@@ -21,7 +21,7 @@ export function licenceRows(s:State,within:number){
   }).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0).map(v=>v.row);
 }
 export const licenceExpiry=registerReport({
-  id:'rpt.tax.licence-expiry',title:'Licence expiry',area:'tax',priority:'P2',status:'built',moneyFlag:false,viewPerms:['PERM-CMP-001'],dateClass:'D-NOW',
+  id:'rpt.tax.licence-expiry',title:'Licence expiry',area:'tax',priority:'P2',status:'built',moneyFlag:false,viewPerms:['PERM-CMP-001','PERM-ACC-001'],dateClass:'D-NOW',
   params:[{key:'within',label:'Within days',type:'text',default:'90'}],columns:LE_COLS,
   dateBasis:'The state now, against the business date: licences and permits of the firm profile (FSSAI, lodging house) that expire within the chosen days, expired ones included (negative days). The profile keeps no issue date.',
   formats:['screen','xlsx','pdf'],phone:'yes',

@@ -10875,7 +10875,8 @@
   "moneyFlag": false,
   "moneyGate": null,
   "viewPerms": [
-   "PERM-CMP-001"
+   "PERM-CMP-001",
+   "PERM-ACC-001"
   ],
   "deskPerms": [],
   "exportPerm": "PERM-RPT-003",
