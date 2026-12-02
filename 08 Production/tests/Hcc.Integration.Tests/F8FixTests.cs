@@ -136,7 +136,7 @@ public sealed class F8FixTests
 
         // Night on A, day closed, A paid; checkout settles B by the guest credit: receipt on B, receivable on the Udhaar payer (never the stay guest).
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, new DateOnly(2026, 10, 24)), Ct);
-        await EndToEndTests.CloseDayAsync(staff.Owner, new DateOnly(2026, 10, 24));
+        await EndToEndTests.CloseDayAsync(s, staff.Owner, new DateOnly(2026, 10, 24));
         await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(folioA, "payment", "UPI", 315000, "UPI-UD-A", null), Ct);
         await Wire.CommandAsync<CheckoutStayResult>(staff.Reception, "CheckoutStay", new CheckoutStayRequest(stay.StayId, stay.StayVersion, CreditApprovalIds: [req.ApprovalId]), Ct);
 

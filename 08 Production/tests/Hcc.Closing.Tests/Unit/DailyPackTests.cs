@@ -170,8 +170,9 @@ public sealed class DailyPackTests
         var checks = CloseRules.Evaluate(data);
         // DEC-077: a reopened earlier day comes first; pending expenses (A03b-09, the prototype's order) follow the approvals; POS checks (W3-a)
         // sit between them and the cash shift.
-        Assert.Equal(["reopened", "arrivals", "departures", "holds", "nights", "approvals", "expenses", "pos", "posVoids", "shift"], checks.Select(c => c.Id));
-        Assert.Equal([false, true, false, true, true, true, false, false, false, true], checks.Select(c => c.Blocking));
+        // SF2A-CLOSEBLOCK (QWQ-1): the key-card and backup checks sit between the POS checks and the cash shift (clear here: no signal data in this input).
+        Assert.Equal(["reopened", "arrivals", "departures", "holds", "nights", "approvals", "expenses", "pos", "posVoids", "keys", "backup", "shift"], checks.Select(c => c.Id));
+        Assert.Equal([false, true, false, true, true, true, false, false, false, false, false, true], checks.Select(c => c.Blocking));
         Assert.Single(checks.Single(c => c.Id == "nights").Items); // only the stay without tonight's line
         Assert.Contains("₹10,725", checks.Single(c => c.Id == "shift").Items[0].Label, StringComparison.Ordinal);
         Assert.Equal(["arrivals", "holds", "approvals"], CloseRules.Blockers(checks, CloseRules.PreflightBlocking).Select(b => b.Id));

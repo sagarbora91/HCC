@@ -1,4 +1,6 @@
-// F8-QW-NA · night-audit lines: every line at its boundary, nothing new blocks, MEAS items switched off are skipped, HOVT-NA-PRE auto-ticks.
+// F8-QW-NA · night-audit lines: every line at its boundary, MEAS items switched off are skipped, HOVT-NA-PRE auto-ticks.
+// SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): the keys and backup lines now BLOCK the close (with the POS line, overridable by an Owner / Manager with a
+// reason: tests/stream-close-override.mjs); the three tests below that pinned "show only" were moved to that rule.
 export function register({test,M,assert}){
   const {seed,execute,naChecklist,naAutoTicks,naTicksToSend,closingPreflight,measNightAuditLines}=M;
   const line=(s,k)=>naChecklist(s).find(l=>l.key===k);
@@ -29,17 +31,21 @@ export function register({test,M,assert}){
     const s=seed();assert.equal(line(s,'na.keys').ok,true);
     const b=s.bookings.find(x=>x.status==='In house');b.status='Departed';b.departure=s.date;
     s.keysX={...(s.keysX||{}),cards:[{id:'K1',job:'J1',event:'issued',booking:b.id,room:b.room,from:s.date,to:s.date,by:'reception',at:s.clock,status:'active'}]};
-    assert.equal(line(s,'na.keys').ok,false);assert.equal(line(s,'na.keys').blocking,false);
+    assert.equal(line(s,'na.keys').ok,false);assert.equal(line(s,'na.keys').blocking,true);
     s.keysX.cards[0].status='cancelled';assert.equal(line(s,'na.keys').ok,true);});
   test('[F8-QW-NA] backup line: boundary is a good backup on the business date',()=>{
     const s=seed();const d=s.date;
     s.sysHealthX={source:'demo',parked:[],lastOkBackupAt:d+'T02:00'};assert.equal(line(s,'na.backup').ok,true);
     s.sysHealthX={source:'demo',parked:[],lastOkBackupAt:'2026-10-23T23:59'};assert.equal(line(s,'na.backup').ok,false);
-    s.sysHealthX={source:'demo',parked:[]};assert.equal(line(s,'na.backup').ok,false);assert.equal(line(s,'na.backup').blocking,false);});
-  test('[F8-QW-NA] nothing new blocks: only existing preflight ids carry blocking, blockers unchanged',()=>{
+    // SF2A-CLOSEBLOCK: a server answer without any backup = not configured: not ok and blocking (was: a demo slice without backup fields, blocking false);
+    // the demo without a slice reads its simulated nightly backup (ok once the clock is past 02:00).
+    s.sysHealthX={source:'server',parked:[]};assert.equal(line(s,'na.backup').ok,false);assert.equal(line(s,'na.backup').blocking,true);
+    delete s.sysHealthX;s.clock=d+'T08:00';assert.equal(line(s,'na.backup').ok,true);s.clock=d+'T01:00';assert.equal(line(s,'na.backup').ok,false);});
+  test('[F8-QW-NA] every blocking line maps to a preflight id (keys and backup included since SF2A-CLOSEBLOCK); reading the lines changes no blocker; measurement never blocks',()=>{
     const s=seed();const before=JSON.stringify(blockIds(s));
     naChecklist(s);assert.equal(JSON.stringify(blockIds(s)),before);
     const ids=new Set(closingPreflight(s).map(p=>p.id));
+    assert.ok(ids.has('keys')&&ids.has('backup'));
     for(const l of naChecklist(s).filter(l=>l.blocking))assert.ok(ids.has(l.key.replace('na.',''))||['na.approvals','na.cash'].includes(l.key),l.key);
     for(const l of naChecklist(s).filter(l=>l.group==='measurement'))assert.equal(l.blocking,false);
     // with blockClose on, the lines still do not block the existing close

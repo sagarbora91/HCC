@@ -67,7 +67,9 @@ public sealed record PendingCreditNote(long RequestId, string InvoiceNo, Paise? 
 public sealed record PreflightData(DateOnly BusinessDate, IReadOnlyList<PendingArrival> Arrivals, IReadOnlyList<OverdueDeparture> Departures,
     IReadOnlyList<ExpiredHold> Holds, IReadOnlyList<NightTarget> Nights, IReadOnlyList<PendingApproval> Approvals, IReadOnlyList<ActiveShift> Shifts,
     IReadOnlyList<PreflightItem>? PosChecks = null, IReadOnlyList<PreflightItem>? PosVoids = null, IReadOnlyList<DateOnly>? Reopened = null,
-    IReadOnlyList<PendingExpense>? Expenses = null, IReadOnlyList<PendingCreditNote>? CreditNotes = null);
+    IReadOnlyList<PendingExpense>? Expenses = null, IReadOnlyList<PendingCreditNote>? CreditNotes = null,
+    // SF2A-CLOSEBLOCK (QWQ-1): rooms of departed guests that still hold a live key card, and what is wrong with the backup (empty = fine / not checked).
+    IReadOnlyList<PreflightItem>? KeyCards = null, IReadOnlyList<PreflightItem>? BackupIssues = null);
 
 /// <summary>
 /// Closing checks ported from the prototype (<c>closingPreflight</c>, <c>DAY_CLOSE</c> in <c>03 Prototype/src/domain/streams/closing.ts</c>
@@ -89,11 +91,21 @@ public static class CloseRules
     public const string PosVoidRequests = "posVoids";
     public const string Shift = "shift";
 
+    /// <summary>SF2A-CLOSEBLOCK (QWQ-1): key cards of departed rooms not cancelled, and the backup is not OK today.</summary>
+    public const string Keys = "keys";
+    public const string Backup = "backup";
+
+    /// <summary>
+    /// SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): the only three blockers an Owner or Manager may pass with a written reason (open POS checks,
+    /// key cards, backup). Pending POS void requests, arrivals, nights, approvals, expenses, shifts and the reopened day are never overridable.
+    /// </summary>
+    public static readonly IReadOnlySet<string> Overridable = new HashSet<string>(StringComparer.Ordinal) { Pos, Keys, Backup };
+
     /// <summary>DEC-077: a reopened earlier day blocks the current day's close until it is closed again.</summary>
     public const string Reopened = "reopened";
 
     /// <summary>Checks the preflight step blocks on (before the night posting).</summary>
-    public static readonly IReadOnlySet<string> PreflightBlocking = new HashSet<string>(StringComparer.Ordinal) { Reopened, Arrivals, Departures, Holds, Approvals, Expenses, Pos, PosVoidRequests };
+    public static readonly IReadOnlySet<string> PreflightBlocking = new HashSet<string>(StringComparer.Ordinal) { Reopened, Arrivals, Departures, Holds, Approvals, Expenses, Pos, PosVoidRequests, Keys, Backup };
 
     /// <summary>Checks the cash step blocks on.</summary>
     public static readonly IReadOnlySet<string> CashBlocking = new HashSet<string>(StringComparer.Ordinal) { Shift };
@@ -130,8 +142,10 @@ public static class CloseRules
             Check(Expenses, "Expenses resolved", "Approve or reject pending expenses.",
                 // Prototype label "vendor · amount · id"; EXP-n is the server's expense reference (ExpenseMapping.Ref).
                 (data.Expenses ?? []).Select(e => new PreflightItem($"{e.Vendor} · {e.Amount} · EXP-{e.ExpenseId}", "expense:" + e.ExpenseId))),
-            Check(Pos, "Restaurant checks settled", "Settle each open check, charge it to the room, or void it (with approval above the limit).", data.PosChecks ?? []),
+            Check(Pos, "Restaurant checks settled", "Settle each open check, charge it to the room, or void it (with approval above the limit)." + OverrideHint, data.PosChecks ?? []),
             Check(PosVoidRequests, "POS void requests decided", "Approve or reject each pending void request.", data.PosVoids ?? []),
+            Check(Keys, "Key cards cancelled for departed rooms", "Cancel the key cards of the rooms listed (Room keys), then close again." + OverrideHint, data.KeyCards ?? []),
+            Check(Backup, "Backup OK today", "Check the backup (System health): run it again or fix its destination, then close again." + OverrideHint, data.BackupIssues ?? []),
             Check(Shift, "Cash shifts reconciled", "Count every drawer and submit the shift; a difference must be decided.",
                 data.Shifts.Select(s => new PreflightItem(s.Status == "Submitted"
                     ? $"Till {s.TillCode} · count submitted · difference awaiting approval"
@@ -148,8 +162,11 @@ public static class CloseRules
     };
 
     /// <summary>The blocking checks among <paramref name="checks"/> limited to <paramref name="ids"/> (all when null).</summary>
-    public static IReadOnlyList<PreflightCheck> Blockers(IReadOnlyList<PreflightCheck> checks, IReadOnlySet<string>? ids = null)
-        => checks.Where(c => c.Blocking && (ids is null || ids.Contains(c.Id))).ToList();
+    public static IReadOnlyList<PreflightCheck> Blockers(IReadOnlyList<PreflightCheck> checks, IReadOnlySet<string>? ids = null, bool overridden = false)
+        => checks.Where(c => c.Blocking && (ids is null || ids.Contains(c.Id)) && !(overridden && Overridable.Contains(c.Id))).ToList();
+
+    /// <summary>The sentence the three overridable checks add to their hint (QWQ-1).</summary>
+    public const string OverrideHint = " An Owner or Manager can close with a written reason.";
 
     /// <summary>INVALID_TRANSITION naming the first blocker; <c>details.blockers</c> lists every blocking check with its items.</summary>
     public static HccException Blocked(DateOnly date, IReadOnlyList<PreflightCheck> blockers)
@@ -161,6 +178,10 @@ public static class CloseRules
             ["blockers"] = System.Text.Json.JsonSerializer.SerializeToElement(blockers.Select(b => new { id = b.Id, title = b.Title, hint = b.Hint, items = b.Items.Select(i => i.Label).ToArray() }).ToArray()),
         };
         var first = blockers[0];
+        // SF2A-CLOSEBLOCK: the typed code of an overridable blocker travels as details.reason (like MODULE_OFF / MEAS_OFF); details.overridable = every
+        // blocker listed is one the Owner or Manager may pass with a written reason.
+        if (CloseOverrideRules.ReasonCode(first.Id) is { } code) details["reason"] = System.Text.Json.JsonSerializer.SerializeToElement(code);
+        details["overridable"] = System.Text.Json.JsonSerializer.SerializeToElement(blockers.All(b => Overridable.Contains(b.Id)));
         return new HccException(HccErrorCode.INVALID_TRANSITION, $"Day close {Iso(date)} is blocked: {first.Title.ToLowerInvariant()} — {first.Hint}", details);
     }
 

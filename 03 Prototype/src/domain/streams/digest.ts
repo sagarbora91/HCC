@@ -5,6 +5,7 @@ import {money,addDays} from '../money';
 import {reportOccupancyRange,reportPct,reportRatioMoney,reportExpenses,approvalKindLabel} from './closing';
 import {rctReport} from './rpt-revcat';
 import {qwReorderAlerts,fbkOverdue,fbkSummary} from './feedback'; // F4-int: real T3 selectors
+import {closingOverridesOf} from './closing-override'; // SF2A-CLOSEBLOCK (QWQ-1)
 import {measDigestBlock,measDigestEmailLines,measDigestWhatsAppLines,type MeasDigestBlock} from './measure-digest'; // F12 MEAS block
 
 export const DGS_REASON='Delivery waits for the messaging gateway (F9) and the internet switch (F5)';
@@ -23,11 +24,14 @@ export type DGSCard={date:string;
   pendingApprovals:{kind:string;count:number}[];
   /** CTL-01: the day's rate changes more than the Owner's threshold below the stay's agreed rate (who / what / how much). */
   rateCuts:DGSRateCut[];
+  /** SF2A-CLOSEBLOCK (QWQ-1): the day close of this date passed open POS checks / key cards / backup with a written reason (Owner or Manager). Absent / empty = none. */
+  closeOverrides?:DGSCloseOverride[];
   reorder:number;overdue:{complaints:number;lostFound:number};feedback:{count:number;average:number};
   tomorrow:{arrivals:number;rooms:string[];events:number};
   /** F12 MEAS: the Measurement block (red rows of the switched-on reports); absent when every pack is off. */
   meas?:MeasDigestBlock};
 
+export type DGSCloseOverride={by:string;at:string;open:string;reason:string};
 export type DGSRateCut={room:string;booking:string;tariff:number;agreed:number;rate:number;reductionBps:number;thresholdBps:number;changedBy:string;approvedBy?:string;reason:string};
 /** CTL-01: rate changes of `date` flagged over the threshold (stay-rate.ts strApply; server SqlRateReductionDigest). */
 export function dgsRateCuts(s:State,date:string):DGSRateCut[]{
@@ -36,6 +40,12 @@ export function dgsRateCuts(s:State,date:string):DGSRateCut[]{
     return {room:c.room,booking:c.booking,tariff:c.tariff??0,agreed,rate:c.newRate,reductionBps:agreed<=0||c.newRate>=agreed?0:Math.floor((agreed-c.newRate)*10000/agreed),
       thresholdBps:c.thresholdBps??0,changedBy:name(c.by)!,approvedBy:name(c.approvedBy),reason:c.reason};});
 }
+/** SF2A-CLOSEBLOCK: the overrides of `date` with the person's name (server DigestBodies.OverrideLine). */
+export function dgsCloseOverrides(s:State,date:string):DGSCloseOverride[]{
+  return closingOverridesOf(s,date).map(o=>({by:s.users.find(u=>u.id===o.by)?.name??o.by,at:o.at.slice(11,16),open:o.detail,reason:o.reason}));
+}
+/** "  Meera (Manager) at 23:40 · closed past key cards (rooms 101), backup not OK · reason: …" */
+export const dgsOverrideLine=(o:DGSCloseOverride)=>`  ${o.by} at ${o.at} · closed past ${o.open} · reason: ${o.reason}`;
 const dgsPct=(bps:number)=>`${Math.round(bps)/100}%`;
 /** "  Room 101 · B1001 · agreed ₹2,500 → ₹1,900 (24% below; threshold 15%) · tariff ₹2,000 · by … · approved by … · reason" (server DigestBodies.RateLine). */
 export const dgsRateLine=(r:DGSRateCut)=>`  Room ${r.room} · ${r.booking} · agreed ${money(r.agreed)} → ${money(r.rate)} (${dgsPct(r.reductionBps)} below; threshold ${dgsPct(r.thresholdBps)}) · tariff ${money(r.tariff)}`
@@ -56,7 +66,7 @@ export function dgsCard(s:State,date:string):DGSCard{
     expenses:{posted:ex.reduce((t,e)=>t+e.amount,0),approved:ex.length,pending:s.expenses.filter(e=>e.status==='Pending'&&e.date===date).length},
     cashAtClose:cl?.cash.counted,
     pendingApprovals:[...kinds].map(([kind,count])=>({kind,count})),
-    rateCuts:dgsRateCuts(s,date),
+    rateCuts:dgsRateCuts(s,date),closeOverrides:dgsCloseOverrides(s,date),
     reorder:qwReorderAlerts(s).length,overdue:(({complaints,lostFound})=>({complaints,lostFound}))(fbkOverdue(s,date)),feedback:(f=>({count:f.count,average:f.avg??0}))(fbkSummary(s,date)),
     tomorrow:{arrivals:arr.length,rooms:arr.map(b=>b.room),events:0},meas:measDigestBlock(s,date)};
 }
@@ -72,13 +82,15 @@ export function dgsEmailBody(c:DGSCard):string{
     `Cash in drawer at close: ${c.cashAtClose===undefined?'not closed':money(c.cashAtClose)}`,
     `Pending approvals: ${pendingTotal(c)}${c.pendingApprovals.length?' ('+c.pendingApprovals.map(x=>`${x.kind} ${x.count}`).join(', ')+')':''}`,
     `Rate reductions beyond the agreed-rate threshold: ${(c.rateCuts??[]).length}`,...(c.rateCuts??[]).map(dgsRateLine),
+    ...((c.closeOverrides??[]).length?[`Day close overrides: ${c.closeOverrides!.length}`,...c.closeOverrides!.map(dgsOverrideLine)]:[]), // SF2A-CLOSEBLOCK: only when the day was closed past a blocker
     `Reorder alerts: ${c.reorder} · complaints / lost & found over SLA: ${c.overdue.complaints + c.overdue.lostFound} · feedback: ${c.feedback.count}${c.feedback.count?` (average ${c.feedback.average.toFixed(1)} stars)`:''}`,
     `Tomorrow: ${c.tomorrow.arrivals} arrival${c.tomorrow.arrivals===1?'':'s'}, ${c.tomorrow.events} event${c.tomorrow.events===1?'':'s'}`,...measDigestEmailLines(c.meas)].join('\n');
 }
 /** WhatsApp body (DEC-202 #7): counts only, no names, no money. */
 export function dgsWhatsAppBody(c:DGSCard):string{
   return [`Digest ${c.date}`,`Rooms sold ${c.occupancy.sold} of ${c.occupancy.sellable}`,`Arrivals tomorrow ${c.tomorrow.arrivals}`,`Pending approvals ${pendingTotal(c)}`,`Rate cuts beyond threshold ${(c.rateCuts??[]).length}`,
-    `Reorder alerts ${c.reorder}`,`Complaints over SLA ${c.overdue.complaints + c.overdue.lostFound}`,...measDigestWhatsAppLines(c.meas)].join('\n');
+    `Reorder alerts ${c.reorder}`,`Complaints over SLA ${c.overdue.complaints + c.overdue.lostFound}`,
+    ...((c.closeOverrides??[]).length?[`Day close overrides ${c.closeOverrides!.length}`]:[]),...measDigestWhatsAppLines(c.meas)].join('\n');
 }
 /** The two held drafts of a closed date (idempotent per date and channel: a re-close replaces them). Never sent. */
 export function dgsWriteDrafts(s:State,uid:string,date:string):DGSState{

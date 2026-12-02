@@ -10,7 +10,9 @@ namespace Hcc.Contracts.Closing;
 /// close + snapshot (late-write barrier) → next business date. A rerun after a crash continues where the last attempt stopped and
 /// never posts a night twice. <c>RunId</c> is the client's id for this close (1–40 characters).
 /// </summary>
-public sealed record RunBusinessDayCloseRequest(DateOnly BusinessDate, string RunId);
+/// <param name="OverrideReason">SF2A-CLOSEBLOCK (QWQ-1): a written reason (at least 10 characters after trimming) from an Owner or Manager passes the three overridable
+/// blockers (open POS checks, key cards of departed rooms, backup not OK) and nothing else. Null = no override.</param>
+public sealed record RunBusinessDayCloseRequest(DateOnly BusinessDate, string RunId, string? OverrideReason = null);
 
 /// <summary>One persisted step of a close run.</summary>
 /// <param name="Status">Done or Blocked.</param>

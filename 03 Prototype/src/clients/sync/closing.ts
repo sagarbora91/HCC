@@ -21,6 +21,7 @@ import {addDays} from '../../domain/money';
 import {isIsoDate} from '../wire';
 import {closingsFromServer,type SrvBusinessDate,type SrvRecords} from './closing/figures';
 import {CASH_SLICES} from './money';
+import {closingOverrideReason} from '../../domain/streams/closing-override'; // SF2A-CLOSEBLOCK (QWQ-1)
 
 export {reportPackFromServer,closingFromServer,closingsFromServer,reopenFromServer} from './closing/figures';
 
@@ -32,8 +33,11 @@ const nightsMapper=(type:string):CommandMapper=>({type,reload:['bookings'],
   async send(c){const r=await c.api.command<{postedNow:number;stays:number}>('PostRoomNights',{businessDate:c.state.date});return {result:r};}});
 
 const closeMapper=(type:string):CommandMapper=>({type,reload:['date','closedDates','closings','bookings','clock'],
-  precheck:(cmd,s)=>!isIsoDate(s.date)?'The business date is not loaded yet. Refresh and try again.':undefined,
-  async send(c){const r=await c.api.command<{status:string}>('RunBusinessDayClose',{businessDate:c.state.date,runId:'close-'+c.state.date});
+  precheck:(cmd,s)=>!isIsoDate(s.date)?'The business date is not loaded yet. Refresh and try again.'
+    // SF2A-CLOSEBLOCK (QWQ-1): an override carries its written reason (at least 10 characters); the server re-checks the role and the reason.
+    :cmd.overrideReason!==undefined&&cmd.overrideReason!==null?(r=>r.ok?undefined:r.message)(closingOverrideReason(cmd.overrideReason)):undefined,
+  async send(c){const r=await c.api.command<{status:string}>('RunBusinessDayClose',{businessDate:c.state.date,runId:'close-'+c.state.date,
+    ...(c.cmd.overrideReason!==undefined&&c.cmd.overrideReason!==null?{overrideReason:String(c.cmd.overrideReason).trim()}:{})});
     // DEC-078: no OpenShift here (APK12-3). A Completed run opens the next business date with every till's shift closed; the cash desk reloads
     // so the screens show "Open my cashier shift" to whoever takes the desk next.
     return r?.status==='Completed'?{result:r,reload:CASH_SLICES}:{result:r};}});

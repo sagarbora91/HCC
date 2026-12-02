@@ -16,6 +16,7 @@ import {cxPendingTransfers,cxSlice} from '../../../domain/streams/cashout';
 import {closingNightTargets,closingHasNight,closingSummary,shiftStatus,shiftDenominationTotal,SHIFT_MANAGER_DIFF_LIMIT,EXPENSE_MANAGER_LIMIT,
   closingUnlimitedRoles,closingReopened,closingReopenRefusal,closingReopenMessage,closingPendingCorrections,closingResummary,closingBlockingApprovals,
   type ClosingReopen} from '../../../domain/streams/closing';
+import {closingCanOverride,closingOverridable,closingOverrideReason,closingOverrideDescribe,CLOSE_CODE,CLOSE_OVERRIDE_HINT} from '../../../domain/streams/closing-override'; // SF2A-CLOSEBLOCK (QWQ-1)
 import {accSlice,accLockOf} from '../../../domain/streams/accounting';
 import {mnyMethod,mnyMethodFor,mnyIsDrawer,mnyCategory,mnyVendor,mnyApprovalLimit} from '../../../domain/streams/money-master';
 import {mstFail} from '../../../domain/streams/masters';
@@ -109,8 +110,16 @@ export const handlers:Record<string,Handler>={
   },
   // EXPENSE, EXPENSE_SUBMIT, EXPENSE_APPROVE, EXPENSE_REVERSE moved to handlers/expenses.ts with the SCC expense features (DEC-120).
   // PERM-CLS-002 close.closeDay
+  // SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): open POS checks, key cards of departed rooms not cancelled and a backup that is not OK block the close, each
+  // with its own typed error code; `overrideReason` (at least 10 characters, Owner or Manager only) passes these three and NOTHING else, is written to the audit log,
+  // to the closing record and to the Owner's digest of that date. Server twin: RunBusinessDayClose { overrideReason }.
   DAY_CLOSE:k=>{
-    const {s,req,open,assert,uid}=k;req('close');open();
+    const {s,cmd,req,open,assert,fail,uid,user,id}=k;req('close');open();
+    const over=cmd.overrideReason!==undefined&&cmd.overrideReason!==null;let why='';
+    if(over){
+      if(!closingCanOverride(s,uid))fail('FORBIDDEN','Only an Owner or a Manager can close past these checks with a written reason.');
+      const r=closingOverrideReason(cmd.overrideReason);if(r.ok)why=r.reason;else fail('VALIDATION',r.message);
+    }
     const reopened=closingReopened(s); // DEC-077: the reopened earlier day is closed again first
     assert(!reopened,`Day close ${s.date} is blocked: reopened day closed again — close ${reopened?.date} again (Day closing) before closing today.`,'INVALID_TRANSITION');
     assert(!s.bookings.some(b=>b.status==='Confirmed'&&b.arrival<=s.date),'Resolve pending arrivals: check in or cancel after refunding advances.','INVALID_TRANSITION');
@@ -119,17 +128,31 @@ export const handlers:Record<string,Handler>={
     assert(!s.bookings.some(b=>b.status==='In house'&&!closingHasNight(b,s.date)),'Post room nights before closing.','INVALID_TRANSITION');
     assert(!closingBlockingApprovals(s).length&&!s.expenses.some(e=>e.status==='Pending'),'Resolve pending approvals and expenses.','INVALID_TRANSITION');
     const openChecks=posOpenOrders(s);
-    assert(!openChecks.length,`Settle, charge to the room or void ${openChecks.length} open restaurant / room-service check${openChecks.length===1?'':'s'} first (${openChecks.map(o=>o.id).join(', ')}).`,'INVALID_TRANSITION');
+    if(!over)assert(!openChecks.length,`Settle, charge to the room or void ${openChecks.length} open restaurant / room-service check${openChecks.length===1?'':'s'} first (${openChecks.map(o=>o.id).join(', ')}). ${CLOSE_OVERRIDE_HINT}`,CLOSE_CODE.pos);
     // DEC-073: a till transfer must be accepted or sent back first (a bank deposit awaiting confirmation does not hold up the close).
     const transfers=cxPendingTransfers(s);
     assert(!transfers.length,`Accept or send back ${transfers.length} pending till transfer${transfers.length===1?'':'s'} first (${transfers.map(r=>r.id).join(', ')}).`,'INVALID_TRANSITION');
     assert(!s.shiftOpen,'Close and reconcile the cash shift first.','INVALID_TRANSITION');
+    // SF2A-CLOSEBLOCK: key cards and backup (after every older check, so an old blocker is always reported first); POS was checked above.
+    const soft=closingOverridable(s);
+    if(!over&&soft.length){
+      const p=soft[0];
+      if(p.id==='keys')fail(CLOSE_CODE.keys,`Day close ${s.date} is blocked: key cards of departed rooms are not cancelled — cancel the key cards of rooms ${p.items.map(i=>i.label.replace(/^Room (\S+) .*$/,'$1')).join(', ')} (Room keys), then close again. ${CLOSE_OVERRIDE_HINT}`);
+      fail(CLOSE_CODE.backup,`Day close ${s.date} is blocked: the backup is not OK today (${p.items[0].label}) — check the backup (System health), then close again. ${CLOSE_OVERRIDE_HINT}`);
+    }
+    const passed=over?soft:[],what=closingOverrideDescribe(passed);
     s.closedDates.push(s.date);
     fbkSweep(s,k.id); // F4-T3: Owner follow-up calls for items unresolved 7+ days
     // One immutable closing record per date; nothing writes to it after this point.
-    s.closings={...(s.closings??{}),[s.date]:closingSummary(s,uid)};
+    const rec=closingSummary(s,uid);
+    if(passed.length){
+      rec.overrides=[{by:uid,at:s.clock,open:passed.map(p=>p.id),detail:what,reason:why}];
+      rec.exceptions.push(`Close override by ${user.name}: closed past ${what} · reason: ${why}`);
+      s.audit.unshift({id:id('audit'),at:s.clock,actor:user.name,action:'DAY CLOSE OVERRIDE',detail:`${s.date} · closed past ${what} · reason: ${why}`});
+    }
+    s.closings={...(s.closings??{}),[s.date]:rec};
     s.digestX=dgsWriteDrafts(s,uid,s.date); // F4-T2: held digest drafts for the closed day (never sent)
-    return 'Business day closed · '+s.date;
+    return 'Business day closed · '+s.date+(passed.length?` · override: closed past ${what}`:'');
   },
   // PERM-CLS-002 close.openNextDay · opening float = counted cash at close (DEC-035). DEC-078 (Wave B1): the next day's cash shift is NOT
   // opened here (it used to open in the closer's name, APK12-3); whoever takes the desk opens their own shift with a handover count (SHIFT_OPEN).

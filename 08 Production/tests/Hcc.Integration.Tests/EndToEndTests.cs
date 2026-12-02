@@ -122,8 +122,11 @@ public sealed class EndToEndTests
     }
 
     /// <summary>P6 day close over HTTP; returns once the next business date is open.</summary>
-    internal static async Task CloseDayAsync(HttpClient owner, DateOnly date)
+    internal static async Task CloseDayAsync(HccServer s, HttpClient owner, DateOnly date)
     {
+        // SF2A-CLOSEBLOCK (QWQ-1): a backup that is not OK blocks the close, so the hotel in these tests has run its nightly backup: a good Full run at 11:30 hotel time on the date.
+        var isoDay = date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        await s.ScalarAsync($"INSERT plat.backup_run(kind, succeeded, started_utc, finished_utc, file_name, size_bytes, reason, host_name) VALUES ('Full', 1, '{isoDay} 06:00:00', '{isoDay} 06:00:00', N'e2e.bak', 1000, NULL, N'TEST'); SELECT 1;", Ct);
         var run = await Wire.CommandAsync<CloseRunResult>(owner, "RunBusinessDayClose", new RunBusinessDayCloseRequest(date, "e2e-" + date.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture)), Ct);
         Assert.Equal(("Completed", date.AddDays(1)), (run.Status, run.NextBusinessDate));
         var iso = date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
@@ -150,9 +153,9 @@ public sealed class EndToEndTests
         await Wire.CommandFailsAsync(staff.Reception, "PostRoomNight", new PostRoomNightRequest(stayId, new DateOnly(2026, 10, 24)), HttpStatusCode.Forbidden, "FORBIDDEN", Ct);
         var n1 = await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stayId, new DateOnly(2026, 10, 24)), Ct);
         Assert.Equal((200000L, 500, 10000L), (n1.AmountPaise, n1.TaxBps, n1.TaxPaise));
-        await CloseDayAsync(staff.Owner, new DateOnly(2026, 10, 24));
+        await CloseDayAsync(s, staff.Owner, new DateOnly(2026, 10, 24));
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stayId, new DateOnly(2026, 10, 25)), Ct);
-        await CloseDayAsync(staff.Owner, new DateOnly(2026, 10, 25));
+        await CloseDayAsync(s, staff.Owner, new DateOnly(2026, 10, 25));
 
         // Shared front-desk till (DEC-052): Owner creates it, Reception opens its own shift and takes the cash.
         var till = await Wire.CommandAsync<TillResult>(staff.Owner, "CreateTill", new CreateTillRequest("FD-1", "Front desk"), Ct);
@@ -228,7 +231,7 @@ public sealed class EndToEndTests
         await Wire.CommandAsync<ReservationResult>(staff.Reception, "SetReservationCompany",
             new SetReservationCompanyRequest(reservationId, reservation.Version, new CompanyInput("", null, company.CompanyId)), Ct);
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stayId, new DateOnly(2026, 10, 24)), Ct);
-        await CloseDayAsync(staff.Owner, new DateOnly(2026, 10, 24));
+        await CloseDayAsync(s, staff.Owner, new DateOnly(2026, 10, 24));
         await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(folioId, "deposit", "UPI", 50000, "UPI-DEP-106", null), Ct);
 
         async Task<long> ApprovedCreditAsync()

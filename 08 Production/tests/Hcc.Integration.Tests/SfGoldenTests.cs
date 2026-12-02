@@ -75,7 +75,7 @@ public sealed class SfGoldenTests
         for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1))
         {
             await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, d), Ct);
-            await EndToEndTests.CloseDayAsync(staff.Owner, d);
+            await EndToEndTests.CloseDayAsync(s, staff.Owner, d);
         }
 
         CheckoutStayResult? co = null;

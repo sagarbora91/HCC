@@ -167,7 +167,7 @@ public sealed class F8dSplitMoneyTests
         Assert.Equal(59000L, req.AmountPaise);
         await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(req.ApprovalId, true, "Known customer", req.ApprovalVersion), Ct);
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, new DateOnly(2026, 10, 24)), Ct);
-        await EndToEndTests.CloseDayAsync(staff.Owner, new DateOnly(2026, 10, 24));
+        await EndToEndTests.CloseDayAsync(s, staff.Owner, new DateOnly(2026, 10, 24));
         await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(stay.FolioId, "payment", "UPI", 315000, "UPI-H9-A", null), Ct);
         await Wire.CommandAsync<CheckoutStayResult>(staff.Reception, "CheckoutStay", new CheckoutStayRequest(stay.StayId, stay.StayVersion, CreditApprovalIds: [req.ApprovalId]), Ct);
 

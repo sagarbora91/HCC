@@ -1,10 +1,11 @@
 // F8-QW-NA · Night-audit checklist: one pure list of lines for Day closing › Preflight (SF-CONTRACT §13 row qw-nightaudit).
-// SHOW ONLY (owner question QWQ-1, default): a line carries `blocking:true` only when closingPreflight ALREADY blocks the close on the same
-// records; nothing here adds a blocker, and the measurement group never blocks (MEAS-CONTRACT §1.4). The lines are computed from the state,
-// so nothing in the BASE fixture changes. The same lines auto-tick the checklist HOVT-NA-PRE (na1…na5) through the existing HOV_ITEM command.
-import type {State,Booking} from '../types';
+// SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): every operational line blocks the close; the POS, key-card and backup lines may be passed by an Owner or
+// Manager with a written reason (closing-override.ts, DAY_CLOSE overrideReason). A line carries `blocking:true` exactly when closingPreflight blocks the
+// close on the same records. The measurement group never blocks here (MEAS-CONTRACT §1.4: only the separate measurement switch does). The lines are
+// computed from the state, so nothing in the BASE fixture changes. The same lines auto-tick the checklist HOVT-NA-PRE (na1…na5) through HOV_ITEM.
+import type {State} from '../types';
 import {closingPreflight,shiftStatus} from './closing';
-import {keyActiveCards} from './keys';
+import {naDepartedWithKeys,naBackupToday} from './closing-signals';
 import {measNightAuditLines} from '../reports/meas-daily/night-audit';
 import {hovSlice} from './handover';
 
@@ -16,15 +17,7 @@ const fromIssue=(s:State,id:string,key:string,label:string,okText:string,noun:st
   const n=issue(s,id)?.items.length??0;
   return {key,label,ok:n===0,detail:n===0?okText:`${plural(n,noun)} to resolve`,blocking:true,link,group:'operational'};
 };
-/** Departed today (or still marked checked-out on the business date) with a key card that is still active or manual. */
-export function naDepartedWithKeys(s:State):Booking[]{
-  return s.bookings.filter(b=>b.status==='Departed'&&b.departure===s.date&&keyActiveCards(s,b.id).length>0);
-}
-/** A successful backup taken on the business date (system health: lastOkBackupAt, else the last backup run when it succeeded). */
-export function naBackupToday(s:State):{ok:boolean;at?:string}{
-  const h=s.sysHealthX,at=h?.lastOkBackupAt??(h?.lastBackup?.ok?h.lastBackup.at:undefined);
-  return {ok:!!at&&at.slice(0,10)===s.date,at};
-}
+export {naDepartedWithKeys,naBackupToday};
 
 /** The night-audit lines in checklist order. Never throws on an old save (absent slices read as empty). */
 export function naChecklist(s:State):NALine[]{
@@ -37,8 +30,8 @@ export function naChecklist(s:State):NALine[]{
     {key:'na.approvals',label:'Pending approvals and expenses cleared',ok:ap+ex===0,detail:ap+ex===0?'Nothing waiting':`${plural(ap,'approval')} and ${plural(ex,'expense')} waiting`,blocking:true,link:'approvals',group:'operational'},
     fromIssue(s,'pos','na.pos','POS checks closed','No open restaurant check','open check','pos'),
     {key:'na.cash',label:'Cash count submitted',ok:st!=='Open',detail:st==='Open'?'The drawer is not counted yet':st==='Submitted'?'Counted · the difference awaits approval':'Counted and reconciled',blocking:true,link:'cashier',group:'operational'},
-    {key:'na.keys',label:'Key cards cancelled for departed rooms',ok:keys.length===0,detail:keys.length===0?'No active card on a departed room':`${plural(keys.length,'room')} still with an active card · ${keys.map(b=>b.room).join(', ')}`,blocking:false,link:'keys',group:'operational'},
-    {key:'na.backup',label:'Backup OK today',ok:bk.ok,detail:bk.ok?`Backup at ${bk.at!.slice(11,16)||bk.at}`:bk.at?`Last good backup ${bk.at.replace('T',' ')}`:'No backup recorded',blocking:false,link:'syshealth',group:'operational'},
+    {key:'na.keys',label:'Key cards cancelled for departed rooms',ok:keys.length===0,detail:keys.length===0?'No active card on a departed room':`${plural(keys.length,'room')} still with an active card · ${keys.map(b=>b.room).join(', ')}`,blocking:true,link:'keys',group:'operational'},
+    {key:'na.backup',label:'Backup OK today',ok:bk.ok,detail:bk.detail,blocking:true,link:'syshealth',group:'operational'},
   ];
   for(const m of measNightAuditLines(s))lines.push({key:m.key,label:m.label,ok:m.ok,detail:m.detail,blocking:false,group:'measurement'});
   return lines;

@@ -5,7 +5,10 @@ namespace Hcc.Domain.Reporting;
 
 /// <summary>Counts and totals of a closed day that the owner digest prints (F4-CONTRACT §3); the money comes from the daily pack and the revenue-by-category report.</summary>
 public sealed record DigestFacts(DateOnly Date, DailyReport Pack, RevenueByCategoryReport Revenue, int PendingApprovals, int TomorrowArrivals, int ReorderAlerts = 0, int OverdueComplaints = 0,
-    IReadOnlyList<RateReductionLine>? RateReductions = null, MeasDigestBlock? Measurement = null);
+    IReadOnlyList<RateReductionLine>? RateReductions = null, MeasDigestBlock? Measurement = null, IReadOnlyList<CloseOverrideLine>? CloseOverrides = null);
+
+/// <summary>SF2A-CLOSEBLOCK (QWQ-1): one day close that passed the overridable blockers: who, at what time (hotel local), what was open, the written reason.</summary>
+public sealed record CloseOverrideLine(string By, string At, string Open, string Reason);
 
 /// <summary>CTL-01: one rate change of the day that went more than the Owner's threshold below the stay's agreed rate (gst.stay_rate_change.over_threshold):
 /// what (room, booking, agreed → new, tariff), how much (basis points below the agreed rate, threshold in force), who (changed by, approved by), why.</summary>
@@ -39,6 +42,13 @@ public static class DigestBodies
         var cuts = f.RateReductions ?? [];
         lines.Add($"Rate reductions beyond the agreed-rate threshold: {cuts.Count}");
         lines.AddRange(cuts.Select(RateLine));
+        var overrides = f.CloseOverrides ?? [];
+        if (overrides.Count > 0)
+        {
+            lines.Add($"Day close overrides: {overrides.Count}"); // SF2A-CLOSEBLOCK: only when the Owner or Manager closed past a blocker
+            lines.AddRange(overrides.Select(OverrideLine));
+        }
+
         lines.Add($"Reorder alerts: {f.ReorderAlerts} · complaints / lost and found over SLA: {f.OverdueComplaints}");
         lines.Add($"Tomorrow: {f.TomorrowArrivals} arrival{(f.TomorrowArrivals == 1 ? "" : "s")}, 0 events");
         lines.AddRange(MeasurementDigest.EmailLines(f.Measurement)); // F12 MEAS: absent when there is no block
@@ -51,6 +61,7 @@ public static class DigestBodies
         var o = f.Pack.Occupancy;
         return string.Join('\n', (string[])[$"Digest {f.Date:yyyy-MM-dd}", $"Rooms sold {o.OccupiedRoomNights} of {o.SellableRoomNights}", $"Arrivals tomorrow {f.TomorrowArrivals}",
             $"Pending approvals {f.PendingApprovals}", $"Rate cuts beyond threshold {(f.RateReductions ?? []).Count}", $"Reorder alerts {f.ReorderAlerts}", $"Complaints over SLA {f.OverdueComplaints}",
+            .. ((f.CloseOverrides ?? []).Count > 0 ? [$"Day close overrides {f.CloseOverrides!.Count}"] : Array.Empty<string>()), // SF2A-CLOSEBLOCK: a count only
             .. MeasurementDigest.WhatsAppLines(f.Measurement)]); // F12 MEAS: a count only (DEC-202 #7)
     }
 
@@ -61,6 +72,13 @@ public static class DigestBodies
         ArgumentNullException.ThrowIfNull(r);
         return $"  Room {r.RoomNo} · {r.Booking} · agreed {M(r.AgreedPaise)} → {M(r.NewPaise)} ({Pct(r.ReductionBps)} below; threshold {Pct(r.ThresholdBps)}) · tariff {M(r.TariffPaise)}"
             + $" · by {r.ChangedBy} · {(r.ApprovedBy is { } a ? "approved by " + a : "applied directly")} · {r.Reason}";
+    }
+
+    /// <summary>"  Meera (Manager) at 23:40 · closed past key cards (Room 101 …), backup not OK · reason". Mirrors the prototype digest.ts <c>dgsOverrideLine</c>.</summary>
+    public static string OverrideLine(CloseOverrideLine o)
+    {
+        ArgumentNullException.ThrowIfNull(o);
+        return $"  {o.By} at {o.At} · closed past {o.Open} · reason: {o.Reason}";
     }
 
     private static string Pct(int bps) => (bps / 100m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";

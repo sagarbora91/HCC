@@ -53,6 +53,8 @@ public partial class RbacV2MatrixTests(AccessDatabase db) : IClassFixture<Access
         // F5-E1 (migration 4733, EGRESS-CONTRACT §1.1): internet switches change = Owner; egress read = Owner, Manager.
         ["PERM-NET-001"] = ["A", "—", "—", "—", "—", "—", "—", "—", "—", "—"],
         ["PERM-NET-002"] = ["A", "A", "—", "—", "—", "—", "—", "—", "—", "—"],
+        // SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026, migration 4942): close.override (close past open POS checks, key cards or backup with a written reason) = Owner, Manager.
+        ["PERM-CLS-005"] = ["A", "A", "—", "—", "—", "—", "—", "—", "—", "—"],
     };
 
     /// <summary>L cells: the Manager's limit in paise (DEC-063 G1 Rs 1,000; GRP-003 Rs 10,000 as seeded by 2201).</summary>

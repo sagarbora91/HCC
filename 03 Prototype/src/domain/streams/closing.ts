@@ -12,6 +12,7 @@ import {mnyIsDrawer,mnyIsCredit,mnySettlesTo,mnyNames} from './money-master';
 import {cxDeskMovements,cxPendingTransfers} from './cashout';
 import {expUdDeskMovements} from './udhaar-desk';
 import {expVendorPayCash} from './expenses-vendor'; // CU-TRN-FIX F14
+import {naDepartedWithKeys,naBackupToday} from './closing-signals'; // SF2A-CLOSEBLOCK (QWQ-1)
 
 // ── Limits (RBAC Matrix §6, demonstration defaults) ──
 /** Manager may accept a cash difference up to ₹200; above → Owner (PERM-SHF-002). */
@@ -52,11 +53,15 @@ export type ClosingRecord={
   outlet?:{byMethod:Record<string,number>;net:number;roomFolio:number;bills:number};
   nightAudit:{stays:number;resumed:boolean};
   exceptions:string[];
+  /** SF2A-CLOSEBLOCK (QWQ-1): the Owner / Manager override that let this close pass open POS checks, key cards or the backup (absent = none). */
+  overrides?:ClosingOverride[];
   /** DEC-077: every Owner reopen of this date, oldest first (the open one has no reclosedAt). */
   reopens?:ClosingReopen[];
   /** DEC-077: the earlier closing records of this date that a re-close replaced (kept unchanged as history, oldest first). */
   replaced?:ClosingRecord[];
 };
+/** SF2A-CLOSEBLOCK: who closed past which of the three overridable blockers, when, and the written reason. `open` = check ids (pos / keys / backup), `detail` = plain text. */
+export type ClosingOverride={by:string;at:string;open:string[];detail:string;reason:string};
 /** DEC-077 (resolves DEC-028): one reopen of a closed business day by the Owner, with a reason; open while reclosedAt is unset. */
 export type ClosingReopen={id:string;date:string;by:string;at:string;reason:string;
   /** The day's DEC-065 cash-book lock when reopened (a reopen never unlocks it). */cashBookLocked:boolean;
@@ -176,6 +181,12 @@ export function closingPreflight(s:State):PreflightIssue[]{
       items:s.expenses.filter(e=>e.status==='Pending').map(e=>({label:`${e.vendor||e.description||'—'} · ${money(e.amount)} · ${e.id}`,page:'expenses'}))},
     {id:'pos',title:'Restaurant checks settled',hint:'Settle each open check, charge it to the room, or void it (with approval above the limit).',page:'pos',
       items:posOpenOrders(s).map(o=>({label:`${posSpot(o)} · ${o.id}${o.guest?' · '+o.guest:''} · ${money(posOrderTotals(s,o).total)} open`,page:'pos'}))},
+    // SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): key cards of departed rooms and the backup block the close like the open POS checks above;
+    // an Owner or Manager may pass these three with a written reason (closing-override.ts). Server twin: CloseRules keys / backup.
+    {id:'keys',title:'Key cards cancelled for departed rooms',hint:'Cancel the key cards of the rooms listed (Room keys), then close again.',page:'keys',
+      items:naDepartedWithKeys(s).map(b=>({label:`Room ${b.room} · ${b.guest} · departed, key card still active`,booking:b.id}))},
+    {id:'backup',title:'Backup OK today',hint:'Check the backup (System health): run it again or fix its destination, then close again.',page:'syshealth',
+      items:(bk=>bk.ok?[]:[{label:bk.detail,page:'syshealth'}])(naBackupToday(s))},
     {id:'shift',title:'Cash shift reconciled',hint:st==='Submitted'?'The count awaits difference approval.':'Count the drawer and submit the shift.',page:'cashier',
       items:st==='Closed'?[]:[{label:st==='Submitted'?'Count submitted · difference awaiting approval':'Cash shift open · '+money(drawer(s))+' expected',page:'cashier'}]},
   ];

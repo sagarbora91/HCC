@@ -29,6 +29,9 @@ public static class ClosingPermissions
     /// </summary>
     public const string DayReopen = "PERM-CLS-004";
 
+    /// <summary>SF2A-CLOSEBLOCK (QWQ-1, migration 4942): close.override = close the day past open POS checks, key cards or backup with a written reason (Owner, Manager).</summary>
+    public const string CloseOverride = "PERM-CLS-005";
+
     public const string ReportOperations = "PERM-RPT-001";
     public const string ReportFinance = "PERM-RPT-002";
     public const string ReportExport = "PERM-RPT-003";
@@ -104,6 +107,9 @@ public sealed record NewSnapshot(int PropertyId, DateOnly BusinessDate, long Run
 /// <summary>One reopen of a closed business day (DEC-077, migration 3600 <c>cls.day_reopen</c>); open while <see cref="ReclosedUtc"/> is null.</summary>
 public sealed record DayReopenRow(long ReopenId, int PropertyId, DateOnly BusinessDate, int ReopenedBy, DateTime ReopenedUtc, string Reason, long PriorSnapshotId,
     bool CashBookLocked, bool TallyReexport, int? ReclosedBy, DateTime? ReclosedUtc, long? SnapshotId);
+
+/// <summary>SF2A-CLOSEBLOCK (migration 4943 <c>cls.close_override</c>): a close that passed overridable blockers. <see cref="OpenChecks"/> = comma list of check ids.</summary>
+public sealed record NewCloseOverride(int PropertyId, DateOnly BusinessDate, long RunId, int OverriddenBy, DateTime OverriddenUtc, string OpenChecks, string Detail, string Reason);
 
 public sealed record NewDayReopen(int PropertyId, DateOnly BusinessDate, int ReopenedBy, DateTime ReopenedUtc, string Reason, long PriorSnapshotId, bool CashBookLocked);
 
@@ -187,6 +193,9 @@ public interface IClosingStore
 
     /// <summary>The replaced (superseded) closing records of the dates in the range, oldest first.</summary>
     Task<IReadOnlyList<SnapshotRow>> ReadReplacedSnapshotsAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
+
+    /// <summary>SF2A-CLOSEBLOCK: records that this close passed overridable blockers (one per run).</summary>
+    Task InsertCloseOverrideAsync(ICommandTransaction tx, NewCloseOverride row, CancellationToken ct);
 
     /// <summary>Pending, unexpired correction requests whose target line is dated <paramref name="date"/> (the re-close check).</summary>
     Task<IReadOnlyList<PendingApproval>> PendingCorrectionsAsync(ICommandTransaction tx, int propertyId, DateOnly date, DateTime nowUtc, CancellationToken ct);
