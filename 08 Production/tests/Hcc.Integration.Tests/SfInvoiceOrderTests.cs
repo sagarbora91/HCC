@@ -65,7 +65,7 @@ public sealed class SfInvoiceOrderTests
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(b.FolioId, "Laundry", 50000, "laundry", ExplicitFolio: true), Ct);
         if (chargeA) await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(stay.FolioId, "Ironing", 20000, "laundry", ExplicitFolio: true), Ct);
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, new DateOnly(2026, 10, 24)), Ct);
-        await EndToEndTests.CloseDayAsync(staff.Owner, new DateOnly(2026, 10, 24));
+        await EndToEndTests.CloseDayAsync(s, staff.Owner, new DateOnly(2026, 10, 24));
         Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {c.FolioId} AND kind = 'room'", Ct));
 
         var summary = await Wire.GetAsync<List<FolioSummaryDto>>(staff.Owner, $"/folios/by-reservation/{booking.ReservationId}/summary", Ct);
