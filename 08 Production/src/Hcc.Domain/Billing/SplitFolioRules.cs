@@ -13,7 +13,9 @@ namespace Hcc.Domain.Billing;
 public static class SplitFolioRules
 {
     public const string FolioLimit = "SF_FOLIO_LIMIT", RouteTaken = "SF_ROUTE_TAKEN", CompanyFolio = "SF_COMPANY_FOLIO",
-        CompanyMismatch = "SF_COMPANY_MISMATCH", GroupMember = "SF_GROUP_MEMBER", PayerKindReason = "SF_PAYER_KIND",
+        CompanyMismatch = "SF_COMPANY_MISMATCH", // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): no longer raised; the booking's company may differ from a company folio's company
+        CompanyTwice = "SF_COMPANY_TWICE", CompanyInactive = "SF_COMPANY_INACTIVE", // SF2B-TWOCO: the same company twice on one stay; a retired company account
+        GroupMember = "SF_GROUP_MEMBER", PayerKindReason = "SF_PAYER_KIND",
         FolioNotEmpty = "SF_FOLIO_NOT_EMPTY", FolioInvoiced = "SF_FOLIO_INVOICED",
         DepositFolio = "SF_DEPOSIT_FOLIO", FolioUnknown = "SF_FOLIO_UNKNOWN",
         FolioNoInvoice = "SF_FOLIO_NO_INVOICE", NilInvoiceCorrection = "SF_NIL_INVOICE_CORRECTION", // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
@@ -51,9 +53,9 @@ public static class SplitFolioRules
     }
 
     /// <summary>Checks for OpenFolio (§4): stay Confirmed or InHouse, not a group member, ≤ 4 live folios, payer kind guest / company / udhaar,
-    /// one company folio, company = the booking's company (when it names one), exclusive routes. Returns the seq for the new folio
-    /// (the lowest never-used seq: a removed letter is not reused).</summary>
-    public static int EnsureCanOpen(FolioRoutingSnapshot snap, string status, bool groupMember, string payerKind, long? companyId, long? bookingCompanyId,
+    /// one live folio per company (SF2B-TWOCO, owner 2 Dec 2026, SFQ-14: two different companies may each pay a part of one stay; the booking's own company
+    /// is not compared), exclusive routes. Returns the seq for the new folio (the lowest never-used seq: a removed letter is not reused).</summary>
+    public static int EnsureCanOpen(FolioRoutingSnapshot snap, string status, bool groupMember, string payerKind, long? companyId,
         string? customerKey, IReadOnlyCollection<FolioRouteCategory> routes)
     {
         ArgumentNullException.ThrowIfNull(snap);
@@ -69,16 +71,17 @@ public static class SplitFolioRules
         if (payerKind == "company")
         {
             if (companyId is null) throw Refuse(HccErrorCode.VALIDATION, PayerKindReason, "Choose the company account that pays this folio.");
-            if (snap.Live.Any(f => f.PayerKind == "company"))
-                throw Refuse(HccErrorCode.INVALID_TRANSITION, CompanyFolio, "This stay already has a company folio.");
-            if (bookingCompanyId is { } bc && bc != companyId)
-                throw Refuse(HccErrorCode.INVALID_TRANSITION, CompanyMismatch, "The booking is billed to another company account.");
+            if (snap.Live.FirstOrDefault(f => f.PayerKind == "company" && f.CompanyId == companyId) is { } held)
+                throw Refuse(HccErrorCode.INVALID_TRANSITION, CompanyTwice, CompanyTwiceMessage(held.PayerName ?? "This company", held.Letter));
         }
         if (payerKind == "udhaar" && string.IsNullOrWhiteSpace(customerKey))
             throw Refuse(HccErrorCode.VALIDATION, PayerKindReason, "Choose the Udhaar credit guest who pays this folio.");
         EnsureRoutesFree(snap, routes, exceptSeq: null);
         return snap.Folios.Count == 0 ? 2 : snap.Folios.Max(f => f.Seq) + 1;
     }
+
+    /// <summary>Refusal text of a second folio for a company that already holds one on the stay (prototype <c>sfCompanyTwiceMsg</c>, same words).</summary>
+    public static string CompanyTwiceMessage(string company, string letter) => $"{company} already pays folio {letter} of this stay. A company holds one folio per stay.";
 
     /// <summary>Routes are exclusive across the split folios B–D (folio A takes every category no other folio holds).</summary>
     public static void EnsureRoutesFree(FolioRoutingSnapshot snap, IReadOnlyCollection<FolioRouteCategory> routes, int? exceptSeq)

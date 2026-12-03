@@ -34,7 +34,7 @@ import {folioIntoBooking,approvalFromServer,creditNoteRequestFromServer,cashDiff
   deskShiftRecord,deskShiftClose,cashbookFromServer,blockFromServer,companyFromServer,companyPaymentFromServer,limitRequestFromServer,type SrvCompanyBook,
   type SrvReservationFolio,type SrvInvoice,type SrvCreditNoteRequest,type SrvCashDesk,type SrvCashBookRange,type SrvGroupSummary,type SrvGroupStatement} from './money/wire';
 // F8C-SYNC · split folio (SF-CONTRACT): folios B–D are loaded and every folio-aware command addresses its folio (money-split.ts)
-import {sfIsSplit,sfFolio,sfView,sfCompanyFolio,sfRouteTarget,sfLineFolio,SF_PRIMARY} from '../../domain/streams/folio-split';
+import {sfIsSplit,sfFolio,sfView,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfLineFolio,SF_PRIMARY} from '../../domain/streams/folio-split';
 import {sfLoadSplit,sfLetter,sfFolioRef,sfInvoiceIds,sfIssueInvoices,sfFoliosToInvoice,sfKey as sfKeyOf,type SrvFolioSummary} from './money-split';
 // F8C-SYNC end
 
@@ -366,16 +366,19 @@ export const money:SyncArea={
       precheck:(cmd,s)=>{const b=s.bookings.find(x=>x.id===cmd.id);if(!b)return undefined;
         if(b.status!=='In house')return 'This stay is not in house.';
         // F8C-SYNC · split stay: the company folio's balance (prototype COMPANY_CREDIT_REQUEST {folio?})
-        if(sfIsSplit(b)){const cf=sfCompanyFolio(b),fol=String(cmd.folio||cf?.id||SF_PRIMARY);
-          if(!cf||fol!==cf.id)return 'Company credit goes on the company folio only. Open a company folio (Split bill) first.';
+        if(sfIsSplit(b)){const cfs=sfCompanyFolios(b),fol=String(cmd.folio||cfs[0]?.id||SF_PRIMARY);
+          if(cfs.length>1&&!cmd.folio)return sfCompanyFolioNamedMsg(cfs); // SF2B-TWOCO (SFQ-14): with two company folios the request names its folio (prototype wording)
+          if(!cfs.some(f=>f.id===fol))return 'Company credit goes on the company folio only. Open a company folio (Split bill) first.';
           return totals(sfView(b,fol)).balance<=0?'There is no outstanding balance to place on company credit.':undefined;}
         // F8C-SYNC end
         if(!b.company?.name?.trim()&&!grpAccountOf(s,b))return 'Add a company to this booking before requesting company credit.';
         if(totals(b).balance<=0)return 'There is no outstanding balance to place on company credit.';return undefined;},
       async send(c){const b=bookingOf(c,c.cmd.id);
         // F8C-SYNC · split stay: the request is on the company folio for exactly that folio's balance (the server checks it equals its balance)
-        if(sfIsSplit(b)){const cf=sfCompanyFolio(b);
-          if(!cf||sfLetter(b,c.cmd.folio,cf.id)!==cf.id)throw new HccClientError('VALIDATION','Company credit goes on the company folio only. Open a company folio (Split bill) first.',{reason:'SF_COMPANY_FOLIO'});
+        if(sfIsSplit(b)){const cfs=sfCompanyFolios(b);
+          if(cfs.length>1&&!c.cmd.folio)throw new HccClientError('VALIDATION',sfCompanyFolioNamedMsg(cfs),{reason:'SF_COMPANY_FOLIO'});
+          const cf=cfs.find(f=>f.id===sfLetter(b,c.cmd.folio,cfs[0]?.id??SF_PRIMARY));
+          if(!cf)throw new HccClientError('VALIDATION','Company credit goes on the company folio only. Open a company folio (Split bill) first.',{reason:'SF_COMPANY_FOLIO'});
           return {result:await requestAdjustment(c,'credit',b,totals(sfView(b,cf.id)).balance,text(c.cmd.reason)||('Company credit · '+cf.payer.name),null,cf.id)};}
         // F8C-SYNC end
         // Server rule: the credit equals the current balance — the folio's own figures, which the loader reconciled paise-exact with the server.

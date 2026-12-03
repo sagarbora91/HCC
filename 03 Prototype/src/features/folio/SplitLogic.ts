@@ -6,6 +6,7 @@ import type {Booking,Command,State} from '../../domain/types';
 import {totals} from '../../domain/selectors';
 import {money} from '../../domain/money';
 import {sfIsSplit,sfFolios,sfFolio,sfView,sfInvoiceDocs,SF_PRIMARY,SF_ROUTE_CATEGORIES,type SFFolio,type SFPayerKind,type SFRouteCategory} from '../../domain/streams/folio-split';
+import {grpCompany,grpCredit,sfFolioExposure} from '../../domain/streams/groups'; // SF2B-TWOCO
 import {folioApprovalExpired,folioCheckoutBlockers,folioKind} from '../../domain/streams/folio';
 
 export const SF_ROUTE_LABEL:Record<SFRouteCategory,string>={room:'Room nights, meal plans and discounts',extras:'Extras (laundry, food, services)'};
@@ -15,6 +16,14 @@ export const SF_PAYER_LABEL:Record<SFPayerKind,string>={guest:'Another guest in 
 export function sfFolioLabel(f:SFFolio,guest:string):string{
   const who=f.id===SF_PRIMARY?guest:f.payer.name;
   return `${f.id} · ${who}${f.payer.kind==='company'?' (company)':f.payer.kind==='udhaar'?' (Udhaar)':''}`;
+}
+/** SF2B-TWOCO (SFQ-14): the limit / exposure line of a company folio — its company's limit, what this folio counts toward it and what the company uses in all
+ *  (every stay, receivable included); '' for any other folio. Each company folio of a stay shows its own company's figures. */
+export function sfCompanyLimitLine(s:State,b:Booking,f:SFFolio):string{
+  if(f.payer.kind!=='company')return '';
+  const c=grpCompany(s,f.payer.ref);if(!c)return '';
+  const k=grpCredit(s,c);
+  return ` · limit ${money(c.creditLimit)} · this folio ${money(sfFolioExposure(s,b,f.id))} · company uses ${money(k.exposure)} in all`;
 }
 /** The switcher strip: empty for a single-folio stay (the stay looks exactly as today), else one tab per live folio with its balance. */
 export function sfSwitcher(b:Booking):{id:string;label:string;balance:number;text:string}[]{

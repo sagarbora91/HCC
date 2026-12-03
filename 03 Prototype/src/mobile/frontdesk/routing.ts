@@ -32,17 +32,12 @@ export function mfWantProblem(want:MfRouting):string{
   for(const c of SF_ROUTE_CATEGORIES){const p=mfPersonOf(want[c]);if(!p)continue;
     if(p.name.length<2||p.name.length>120)return 'Enter the name of the person who pays this folio (2 to 120 characters).';
     if(p.gstin&&!/^[0-9]{2}[A-Z0-9]{13}$/.test(p.gstin))return 'Enter a 15-character GSTIN or leave it blank.';}
-  const cos=new Set(SF_ROUTE_CATEGORIES.map(c=>want[c]).filter(k=>k.startsWith('company:')));
-  if(cos.size>1)return 'A stay has at most one company folio. Choose the same company for room and extras.';
+  // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): room and extras may be paid by two different companies (one folio per company); nothing to refuse here.
   return '';
 }
 export function mfRoutingProblem(b:Booking,want:MfRouting):string{
-  const w=mfWantProblem(want);if(w)return w;
-  const cos=new Set(SF_ROUTE_CATEGORIES.map(c=>want[c]).filter(k=>k.startsWith('company:')));
-  // The existing company folio stays when it has postings or still holds a category the clerk keeps on that company; an empty one is replaced.
-  const keep=sfFolios(b).find(f=>f.id!==SF_PRIMARY&&f.payer.kind==='company'&&(b.lines.some(l=>l.folio===f.id)||b.receipts.some(r=>r.folio===f.id)||f.routes.some(c=>want[c]===mfPayerKey(f))));
-  if(keep&&cos.size===1&&!cos.has(mfPayerKey(keep)))return 'This stay already has a company folio. A stay has at most one company folio.';
-  return '';
+  void b; // SF2B-TWOCO (SFQ-14): a second company folio is allowed, so the stay's existing company folios no longer limit the choice
+  return mfWantProblem(want);
 }
 /**
  * The commands that turn the current routing into `want`, in a safe order: give categories back (a category is held by one folio only), remove
@@ -56,8 +51,9 @@ export function mfRoutingPlan(b:Booking,want:MfRouting,key:string,reason='Set at
   // 1. give back
   for(const c of changed){const f=folios.find(x=>x.id!==SF_PRIMARY&&x.routes.includes(c));
     if(f){take(f,c);cmds.push({type:'SF_ROUTE_SET',id:b.id,folio:f.id,routes:[...f.routes],reason,key:`${key}:give:${f.id}:${c}`});}}
-  // 2. remove folios that are now empty and unrouted
-  for(const f of folios)if(f.id!==SF_PRIMARY&&f.existing&&!f.routes.length&&f.empty&&changed.length&&cmds.some(x=>x.folio===f.id))
+  // 2. remove folios that are now empty and unrouted (SF2B-TWOCO: not one that a wanted payer still names — a swap between two companies reuses the folios, a removed letter is never reused)
+  const wanted=new Set(SF_ROUTE_CATEGORIES.map(c=>want[c]));
+  for(const f of folios)if(f.id!==SF_PRIMARY&&f.existing&&!f.routes.length&&f.empty&&!wanted.has(f.key)&&changed.length&&cmds.some(x=>x.folio===f.id))
     cmds.push({type:'SF_FOLIO_REMOVE',id:b.id,folio:f.id,key:`${key}:rm:${f.id}`});
   const gone=new Set(cmds.filter(x=>x.type==='SF_FOLIO_REMOVE').map(x=>x.folio as string));
   // 3. add: group the changed categories by wanted payer

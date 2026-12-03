@@ -67,18 +67,35 @@ public class SplitFolioTests
     public void Open_rules_every_SF_reason()
     {
         var single = Single();
-        Assert.Equal(2, SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "company", 7, null, null, [FolioRouteCategory.Room]));
-        Assert.Equal("SF_GROUP_MEMBER", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", true, "guest", null, null, null, [])));
-        Assert.Equal("SF_PAYER_KIND", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "group", null, null, null, [])));
-        Assert.Equal("SF_COMPANY_MISMATCH", Reason(() => SplitFolioRules.EnsureCanOpen(single, "Confirmed", false, "company", 7, 8, null, [])));
-        Assert.Equal("SF_PAYER_KIND", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "udhaar", null, null, " ", [])));
-        Assert.Throws<HccException>(() => SplitFolioRules.EnsureCanOpen(single, "Departed", false, "guest", null, null, null, []));
+        Assert.Equal(2, SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "company", 7, null, [FolioRouteCategory.Room]));
+        Assert.Equal("SF_GROUP_MEMBER", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", true, "guest", null, null, [])));
+        Assert.Equal("SF_PAYER_KIND", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "group", null, null, [])));
+        Assert.Equal("SF_PAYER_KIND", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "udhaar", null, " ", [])));
+        Assert.Throws<HccException>(() => SplitFolioRules.EnsureCanOpen(single, "Departed", false, "guest", null, null, []));
         var split = Split((FolioRouteCategory.Room, 11));
-        Assert.Equal("SF_COMPANY_FOLIO", Reason(() => SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "company", 7, null, null, [])));
-        Assert.Equal("SF_ROUTE_TAKEN", Reason(() => SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "guest", null, null, null, [FolioRouteCategory.Room])));
-        Assert.Equal(3, SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "guest", null, null, null, [FolioRouteCategory.Extras]));
+        Assert.Equal("SF_ROUTE_TAKEN", Reason(() => SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "guest", null, null, [FolioRouteCategory.Room])));
+        Assert.Equal(3, SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "guest", null, null, [FolioRouteCategory.Extras]));
         var full = new FolioRoutingSnapshot([F(10, 1), F(11, 2), F(12, 3), F(13, 4, removed: true)], new Dictionary<FolioRouteCategory, long>());
-        Assert.Equal("SF_FOLIO_LIMIT", Reason(() => SplitFolioRules.EnsureCanOpen(full, "InHouse", false, "guest", null, null, null, [])));
+        Assert.Equal("SF_FOLIO_LIMIT", Reason(() => SplitFolioRules.EnsureCanOpen(full, "InHouse", false, "guest", null, null, [])));
+    }
+
+    [Fact]
+    public void Two_different_companies_may_each_hold_a_folio_the_same_company_twice_is_refused_SFQ_14()
+    {
+        // folio B is paid by company 7: a second company (8) may open folio C, the same company 7 may not hold a second live folio
+        var split = Split((FolioRouteCategory.Room, 11));
+        Assert.Equal(3, SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "company", 8, null, [FolioRouteCategory.Extras]));
+        Assert.Equal("SF_COMPANY_TWICE", Reason(() => SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "company", 7, null, [])));
+        var e = Assert.Throws<HccException>(() => SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "company", 7, null, []));
+        Assert.Equal("Payer already pays folio B of this stay. A company holds one folio per stay.", e.Message);
+        // with two company folios the third company still fits (A + B + C + D), the fifth folio does not
+        var two = new FolioRoutingSnapshot([F(10, 1), F(11, 2, "company", 7), F(12, 3, "company", 8)], new Dictionary<FolioRouteCategory, long>());
+        Assert.Equal(4, SplitFolioRules.EnsureCanOpen(two, "InHouse", false, "company", 9, null, []));
+        // a removed company folio frees that company: one LIVE folio per company
+        var freed = new FolioRoutingSnapshot([F(10, 1), F(11, 2, "company", 7, removed: true)], new Dictionary<FolioRouteCategory, long>());
+        Assert.Equal(3, SplitFolioRules.EnsureCanOpen(freed, "InHouse", false, "company", 7, null, []));
+        // a company folio still needs its company
+        Assert.Equal("SF_PAYER_KIND", Reason(() => SplitFolioRules.EnsureCanOpen(split, "InHouse", false, "company", null, null, [])));
     }
 
     [Fact]
@@ -91,6 +108,23 @@ public class SplitFolioTests
         Assert.Equal("SF_FOLIO_NOT_EMPTY", Reason(() => SplitFolioRules.EnsureCanRemove(split, 2, 1, 0, false)));
         Assert.Equal("SF_FOLIO_INVOICED", Reason(() => SplitFolioRules.EnsureCanRemove(split, 2, 0, 0, true)));
         Assert.Equal(11, SplitFolioRules.EnsureCanRemove(split, 2, 0, 0, false).FolioId);
+    }
+
+    [Fact]
+    public void Two_company_folios_each_refuse_cash_each_take_company_credit_and_the_guest_folio_takes_none_SFQ_14()
+    {
+        // A guest, B company 7, C company 8: the receipt table is per folio, so both company folios behave alike (DEC-076: no cash on any company folio)
+        var two = new FolioRoutingSnapshot([F(10, 1), F(11, 2, "company", 7), F(12, 3, "company", 8)], new Dictionary<FolioRouteCategory, long>());
+        foreach (var seq in new[] { 2, 3 })
+        {
+            Assert.Equal("SF_COMPANY_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(two, "payment", "Cash", seq)));
+            Assert.Equal("SF_COMPANY_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(two, "deposit", "Cash", seq)));
+            SplitFolioRules.EnsureReceiptFolio(two, "payment", "UPI", seq);
+            SplitFolioRules.EnsureReceiptFolio(two, "company-credit", "Company credit", seq);
+        }
+
+        Assert.Equal("SF_COMPANY_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(two, "company-credit", null, 1)));
+        Assert.Equal(["B", "C"], two.Live.Where(f => f.PayerKind == "company").Select(f => f.Letter));
     }
 
     [Fact]

@@ -14,7 +14,8 @@
 // Money is never computed here: per-folio figures are totals(sfView(b,f)) over the server's own lines, reconciled paise-exact per folio.
 import type {Booking,Line,Receipt,Approval,State,Command} from '../../services/mock';
 import {totals} from '../../services/mock';
-import {sfIsSplit,sfFolios,sfView,SF_PRIMARY,SF_FOLIO_IDS,SF_ROUTE_CATEGORIES,sfInvoiceOrder,sfStayInvoiceNo,sfFoliosToInvoice as sfFoliosToInvoiceDomain,
+import {grpCompany} from '../../domain/streams/groups'; // SF2B-TWOCO
+import {sfIsSplit,sfFolios,sfView,sfCompanyFolio,sfCompanyTwiceMsg,SF_PRIMARY,SF_FOLIO_IDS,SF_ROUTE_CATEGORIES,sfInvoiceOrder,sfStayInvoiceNo,sfFoliosToInvoice as sfFoliosToInvoiceDomain,
   type SFFolio,type SFFolioId,type SFPayer,type SFRouteCategory} from '../../domain/streams/folio-split';
 import {folioApprovalExpired,folioKind} from '../../domain/streams/folio';
 import {HccClientError} from '../errors';
@@ -197,6 +198,8 @@ function openPrecheck(cmd:Command,s:State):string|undefined{
   const routes=routesOf(cmd.routes);if(typeof routes==='string')return routes;
   if(text(cmd.reason).length>200)return 'Keep the reason to 200 characters.';
   if(p.kind==='company'&&!text(p.ref))return 'Choose the company account that pays this folio.';
+  // SF2B-TWOCO (SFQ-14): the same company twice on one stay (the server refuses with SF_COMPANY_TWICE; same words as the prototype)
+  if(p.kind==='company'){const twice=sfCompanyFolio(b,text(p.ref));if(twice)return sfCompanyTwiceMsg(grpCompany(s,text(p.ref))?.name??twice.payer.name,twice.id);}
   if(p.kind==='udhaar'){const g=udhaarGuest(s,text(p.ref));if(!text(p.ref))return 'Choose a guest with a credit account (Customers › Credit account) to pay this folio on Udhaar.';
     if(g&&!g.creditAccount!.active)return `${g.name}'s credit account is inactive.`;}
   if(p.kind==='guest'){const n=text(p.name);if(n.length<2||n.length>120)return 'Enter the name of the person who pays this folio.';

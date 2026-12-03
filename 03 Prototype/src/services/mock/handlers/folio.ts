@@ -28,7 +28,7 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).
-import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolio,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
+import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
 import {sfFail,sfMoveRun} from './folio-split'; // SF2B-MOVE: sfMoveRun
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
@@ -245,8 +245,11 @@ const COMPANY_CREDIT_REQUEST:Handler=k=>{
   assert(x.status==='In house','This stay is not in house.','INVALID_TRANSITION');
   // F8-SF-DOMAIN · COMPANY_CREDIT_REQUEST {folio?} on a split stay: the company folio's balance, D7 on that folio (SF-CONTRACT §4, §7)
   if(sfIsSplit(x)){
-    const cf=sfCompanyFolio(x),fol=cmdFolio(k,x,cf?.id??SF_PRIMARY);
-    if(!cf||fol!==cf.id)sfFail('VALIDATION','SF_COMPANY_FOLIO','Company credit goes on the company folio only. Open a company folio (Split bill) first.');
+    // SF2B-TWOCO (SFQ-14): a request names its company folio; with two company folios it must be named (never guessed) and each folio is checked on its own
+    const cfs=sfCompanyFolios(x);
+    if(cfs.length>1&&(cmd.folio===undefined||cmd.folio===null||cmd.folio===''))sfFail('VALIDATION','SF_COMPANY_FOLIO',sfCompanyFolioNamedMsg(cfs));
+    const fol=cmdFolio(k,x,cfs[0]?.id??SF_PRIMARY),cf=cfs.find(f=>f.id===fol);
+    if(!cf)sfFail('VALIDATION','SF_COMPANY_FOLIO','Company credit goes on the company folio only. Open a company folio (Split bill) first.');
     const bal=totals(sfView(x,fol)).balance;
     assert(bal>0,'There is no outstanding balance to place on company credit.','INVALID_TRANSITION');
     assert(!pendingOf(k,x,'company-credit',fol),'A company-credit request is already pending.','INVALID_TRANSITION');

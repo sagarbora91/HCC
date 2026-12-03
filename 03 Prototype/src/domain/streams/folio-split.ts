@@ -78,16 +78,35 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 
 // F8-SF-DOMAIN · helpers added by lane sf-domain (SF-CONTRACT §3, §7, §8 R8). Pure; single-folio stays keep today's answers.
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
-export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
+export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_COMPANY_TWICE','SF_COMPANY_INACTIVE','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION', // SF2B-INV: SF_FOLIO_NO_INVOICE, SF_NIL_INVOICE_CORRECTION; SF_SPLIT_BILL_CORRECTION is no longer raised
   'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
+// SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): SF_COMPANY_MISMATCH is no longer raised (the booking's company may differ from a company folio's company); SF_COMPANY_FOLIO is no longer raised for a second company folio
+// (it still means: company credit on a folio that is not a company folio, cash on a company folio, or a request that does not name which of two company folios); new: SF_COMPANY_TWICE, SF_COMPANY_INACTIVE.
 export type SFReason=typeof SF_REASONS[number];
 /** Commands that post room nights: never refused by D7 (SF-CONTRACT §7.3 — it would stop the day close). */
 export const SF_NIGHT_COMMANDS:readonly string[]=['POST_NIGHTS','NIGHT_POST','CLOSE_RUN','DAY_CLOSE','NEXT_DAY'];
-/** The live company folio of a split stay (at most one), optionally only when it names company account `companyId`. */
+/** The first live company folio of a split stay (in letter order), optionally only the one that names company account `companyId`. A stay may now have
+ *  several (SF2B-TWOCO, owner 2 Dec 2026, SFQ-14: one per company): code that means "every company folio" uses sfCompanyFolios. */
 export function sfCompanyFolio(b:Booking,companyId?:string):SFFolio|undefined{
   if(!sfIsSplit(b))return undefined;
   return live(b).find(f=>f.payer.kind==='company'&&(companyId===undefined||f.payer.ref===companyId));
+}
+/** Every live company folio of a split stay, in letter order (SF2B-TWOCO, SFQ-14: two different companies may each pay a part of one stay). */
+export function sfCompanyFolios(b:Booking):SFFolio[]{
+  if(!sfIsSplit(b))return [];
+  return live(b).filter(f=>f.payer.kind==='company');
+}
+/** Refusal text when a company-credit request on a stay with two or more company folios does not name its folio (prototype handler and sync client use the same words). */
+export const sfCompanyFolioNamedMsg=(cfs:readonly SFFolio[]):string=>`This stay has ${cfs.length} company folios (${cfs.map(f=>f.id).join(', ')}): name the folio that asks for company credit.`;
+/** Refusal text of a second folio for a company that already holds one on the stay (SF_COMPANY_TWICE; prototype handler and sync client share it). */
+export const sfCompanyTwiceMsg=(company:string,folio:string):string=>`${company} already pays folio ${folio} of this stay. A company holds one folio per stay.`;
+/** The company account a receipt of a stay is owed by: on a split stay the payer company of the receipt's company folio, else the booking's own
+ *  company account (SF2B-TWOCO: with two companies the receipt names ITS folio's company, never the booking's). */
+export function sfReceiptCompany(b:Booking,r:Receipt):string|undefined{
+  const f=sfIsSplit(b)?sfFolio(b,sfReceiptFolio(b,r)):undefined;
+  if(f?.payer.kind==='company')return f.payer.ref;
+  return b.company?.account;
 }
 /** True when a non-split stay is billed to company account `companyId` (its own link or a bill-to-company block it belongs to; as grpAccountOf). */
 function billedTo(s:State,b:Booking,companyId:string):boolean{
@@ -102,8 +121,8 @@ function billedTo(s:State,b:Booking,companyId:string):boolean{
  */
 export function sfCompanyLines(s:State,b:Booking,companyId:string):Line[]{
   if(sfIsSplit(b)){
-    const cf=sfCompanyFolio(b);
-    if(cf)return cf.payer.ref===companyId?sfView(b,cf.id).lines:[];
+    // SF2B-TWOCO (SFQ-14): each company is attributed only its own folio (a stay with two company folios is listed once per company, never twice for one)
+    if(sfCompanyFolios(b).length)return sfCompanyFolios(b).filter(f=>f.payer.ref===companyId).flatMap(f=>sfView(b,f.id).lines);
   }
   return billedTo(s,b,companyId)?b.lines:[];
 }

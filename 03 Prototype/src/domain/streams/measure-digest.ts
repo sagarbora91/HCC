@@ -9,6 +9,7 @@ import {reportOccupancyRange} from './closing';
 import {totals} from '../selectors';
 import {mdTurnaways} from './turnaway';
 import {grpCompany} from './groups';
+import {sfCompanyFolios,sfFolios,sfView} from './folio-split'; // SF2B-TWOCO
 
 export type MeasRedSeverity='red'|'amber';
 /** One exception line. `key` = the item switch (meas.<pack>.<item>), `reportId` = the drill target (rpt.…), `text` = one short line. */
@@ -42,7 +43,16 @@ export function measHighBalanceRows(s:State,date:string):MeasRedRow[]{
   const target=measTarget(s,'meas.target.highBalance')??500000,out:MeasRedRow[]=[];
   for(const b of s.bookings.filter(b=>b.status==='In house')){
     const t=totals(b);if(t.balance<=0)continue;
-    const acct=b.company?.account?grpCompany(s,b.company.account):undefined,limit=acct?.creditLimit??0,days=Math.max(0,nights(b.arrival,date));
+    const days=Math.max(0,nights(b.arrival,date)),cfs=sfCompanyFolios(b);
+    if(cfs.length){
+      // SF2B-TWOCO (SFQ-14): a split stay with company folios is tested per company folio against its own company's limit + that folio's deposit, as rpt.money.high-balance does
+      const over=cfs.find(f=>{const tt=totals(sfView(b,f.id));return tt.balance>(grpCompany(s,f.payer.ref)?.creditLimit??0)+tt.deposit;});
+      const guestBal=sfFolios(b).filter(f=>f.payer.kind!=='company'&&!f.removedAt).reduce((a,f)=>a+totals(sfView(b,f.id)).balance,0);
+      const why=over?'above deposit plus limit':guestBal>target?`guest folio above ${money(target)}`:days>MEAS_BALANCE_NIGHTS?`unpaid for ${days} nights`:'';
+      if(why)out.push({key:'meas.daily.high-balance',reportId:'rpt.money.high-balance',severity:'red',text:`Room ${b.room} owes ${money(t.balance)} (${why})`});
+      continue;
+    }
+    const acct=b.company?.account?grpCompany(s,b.company.account):undefined,limit=acct?.creditLimit??0;
     const why=acct&&t.balance>t.deposit+limit?'above deposit plus limit'
       :!b.company&&t.balance>target?`walk-in above ${money(target)}`
       :days>MEAS_BALANCE_NIGHTS?`unpaid for ${days} nights`:'';

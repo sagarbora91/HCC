@@ -49,11 +49,11 @@ export async function register({test,M,assert}){
     assert.equal(bk(s,id).lines.at(-1).folio,'B');
   });
 
-  test('[F8-SF-DOMAIN] refusals: SF_PAYER_KIND, SF_COMPANY_FOLIO, SF_ROUTE_TAKEN, SF_FOLIO_LIMIT, SF_FOLIO_UNKNOWN, SF_FOLIO_NOT_EMPTY, cash on a company folio (SFQ-12: deposits on any folio)',()=>{
+  test('[F8-SF-DOMAIN] refusals: SF_PAYER_KIND, SF_COMPANY_TWICE, SF_COMPANY_FOLIO (cash), SF_ROUTE_TAKEN, SF_FOLIO_LIMIT, SF_FOLIO_UNKNOWN, SF_FOLIO_NOT_EMPTY, cash on a company folio (SFQ-12: deposits on any folio)',()=>{
     let {s,id,co}=stay();
     assert.equal(reason(()=>execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'group',name:'X'},routes:[]})),'SF_PAYER_KIND');
     s=open(s,id,co);
-    assert.equal(reason(()=>open(s,id,co,[])),'SF_COMPANY_FOLIO');
+    assert.equal(reason(()=>open(s,id,co,[])),'SF_COMPANY_TWICE','the same company twice on one stay (owner 2 Dec 2026, SFQ-14: was SF_COMPANY_FOLIO, at most one company folio)');
     assert.equal(reason(()=>execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'guest',name:'Brother'},routes:['room']})),'SF_ROUTE_TAKEN');
     s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'guest',name:'Brother'},routes:['extras']});
     s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'guest',name:'Sister'},routes:[]});
@@ -77,13 +77,15 @@ export async function register({test,M,assert}){
     assert.equal(bk(s,id).lines.at(-1).folio,'A','routing applies to later postings');
   });
 
-  test('[F8-SF-DOMAIN] SF_COMPANY_MISMATCH and the bill-correction refusal on a split stay',()=>{
+  test('[F8-SF-DOMAIN] a company folio may name a company other than the booking company (owner 2 Dec 2026, SFQ-14: SF_COMPANY_MISMATCH is no longer raised)',()=>{
     let {s,id,co}=stay();
     s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Other Co (fictional)',city:'Latur',creditLimit:100000});
     const other=s.groupsX.companies.at(-1).id;
     const b=bk(s,id);
     const s2={...s,bookings:s.bookings.map(x=>x.id===id?{...b,company:{name:'Other Co (fictional)',account:other}}:x)};
-    assert.equal(reason(()=>open(s2,id,co)),'SF_COMPANY_MISMATCH');
+    const s3=open(s2,id,co);
+    assert.equal(bk(s3,id).folios[1].payer.ref,co,'folio B is paid by the company it names, not by the booking company');
+    assert.equal(bk(s3,id).company.account,other,'the booking keeps its own company');
   });
 
   test('[F8-SF-DOMAIN] D7: open refused over the limit; CHARGE onto B refused, onto A passes; night posting never refused',()=>{

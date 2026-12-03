@@ -109,6 +109,25 @@ public static class MeasDailyRules
     public static long HighBalanceSplitOverBy(long companyFolioBalance, long limit, long guestBalance, long threshold) =>
         Math.Max(0, Math.Max(companyFolioBalance - limit, guestBalance - threshold));
 
+    /// <summary>SF2B-TWOCO (SFQ-14): one company folio of a split stay as the high-balance rule sees it: its letter, its balance and what it may owe (its own company's limit plus its own deposit).</summary>
+    public sealed record CompanyFolioBalance(string Letter, long Balance, long Allowed);
+
+    /// <summary>SF2B-TWOCO (SFQ-14): high-balance reasons of a split stay with one or more company folios, each tested against its own company. The text is the one-folio text of
+    /// <see cref="HighBalanceSplitReasons"/>; with two or more company folios it names the folio letter (prototype twin: high-balance.ts).</summary>
+    public static IReadOnlyList<string> HighBalanceCompaniesReasons(IReadOnlyList<CompanyFolioBalance> companyFolios, long guestBalance, long threshold, int daysInHouse)
+    {
+        var r = new List<string>();
+        foreach (var f in companyFolios)
+            if (f.Balance > f.Allowed) r.Add(companyFolios.Count > 1 ? $"Company folio {f.Letter} above its credit limit" : "Company folio above its credit limit");
+        if (guestBalance > threshold) r.Add($"Guest folio balance above {Rupees(threshold)} rupees");
+        if (daysInHouse > HighBalanceDays) r.Add("Balance older than 2 nights");
+        return r;
+    }
+
+    /// <summary>SF2B-TWOCO (SFQ-14): over-by of a split stay with company folios = the largest excess of any company folio or of the guest folios.</summary>
+    public static long HighBalanceCompaniesOverBy(IReadOnlyList<CompanyFolioBalance> companyFolios, long guestBalance, long threshold) =>
+        Math.Max(0, Math.Max(companyFolios.Select(f => f.Balance - f.Allowed).DefaultIfEmpty(0).Max(), guestBalance - threshold));
+
     /// <summary>F12-MEAS2-A · L3: a paise amount as rupees for a rule text (en-IN grouping); paise are kept when there are any (500050 → "5,000.50").</summary>
     public static string Rupees(long paise) => (paise / 100m).ToString(paise % 100 == 0 ? "N0" : "N2", CultureInfo.GetCultureInfo("en-IN"));
 
