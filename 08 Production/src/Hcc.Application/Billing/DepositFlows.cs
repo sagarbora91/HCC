@@ -57,13 +57,21 @@ public sealed class DepositFlowsService(ICommandRunner runner, IBillingStore sto
             throw BillingService.Forbidden("Access denied: an advance carried in the opening balance is applied by a Manager or the Owner.");
         return await runner.RunAsync(new CommandContext(caller.PropertyId, caller.PrincipalId, OpApplyDeposit, idempotencyKey), req, async (tx, ct2) =>
         {
+            // Lock order stay -> folio (the same as MoveFolioCharge / DecideApproval): an unlocked peek finds the stay, then the stay is locked before the folio.
+            SplitFolioStay? lockedStay = null;
+            if (opening && split is not null)
+            {
+                var peek = await store.ReadFolioAsync(req.FolioId, ct2).ConfigureAwait(false);
+                if (peek is null || peek.Header.PropertyId != caller.PropertyId) throw BillingService.NotFound("Folio not found.");
+                lockedStay = await split.LockStayAsync(tx, caller.PropertyId, peek.Header.ReservationId, ct2).ConfigureAwait(false);
+            }
             var f = await FolioAsync(tx, caller, req.FolioId, ct2).ConfigureAwait(false);
             if (req.ExpectedVersion is not null) BillingService.EnsureVersion(f.Version, req.ExpectedVersion, "The folio");
             if (f.ReservationStatus != "InHouse") throw BillingService.Invalid("Apply the deposit to an in-house stay at check-out.");
             // SF2B-MOVE (SFQ-12): an advance carried in the opening balance belongs to the guest's folio A; on a split stay no other folio takes it (prototype DEPOSIT_APPLY).
             if (opening && split is not null)
             {
-                var stay = await split.LockStayAsync(tx, caller.PropertyId, f.ReservationId, ct2).ConfigureAwait(false);
+                var stay = lockedStay;
                 var seq = stay?.Snapshot.Folios.FirstOrDefault(x => x.FolioId == f.FolioId)?.Seq ?? FolioRouting.PrimarySeq;
                 if (stay is { Snapshot.IsSplit: true } && seq != FolioRouting.PrimarySeq)
                     throw SplitFolioRules.Refuse(HccErrorCode.VALIDATION, SplitFolioRules.FolioUnknown, "An advance carried in the opening balance is applied to folio A (the guest’s) only.");

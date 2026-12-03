@@ -25,11 +25,17 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
         string By(ChargeMoveLink m) => m.ApprovedByName is { Length: > 0 } n ? " · approved by " + n : "";
         var lines = snap.Lines.Select(l =>
         {
-            var m = moves.FirstOrDefault(x => x.OriginalChargeId == l.ChargeId || x.ReversalChargeId == l.ChargeId || x.NewChargeId == l.ChargeId);
-            var movedTo = m is not null && m.ReversalChargeId == l.ChargeId ? m.NewChargeId : (long?)null;
-            var movedFrom = m is not null && m.NewChargeId == l.ChargeId ? m.OriginalChargeId : (long?)null;
-            var note = m is null ? null : m.OriginalChargeId == l.ChargeId ? $"Moved to folio {m.ToLetter}{By(m)}"
-                : m.ReversalChargeId == l.ChargeId ? $"Reversal of the move to folio {m.ToLetter}{By(m)}" : $"Moved from folio {m.FromLetter}{By(m)}";
+            // The link is found by the line's ROLE (a line moved and moved back is the new line of one move and the original of the next): as original (moved away)
+            // first, then as reversal, then as new line, the same order as the prototype's sfMoveNote; moves are read in id order.
+            var asOriginal = moves.FirstOrDefault(x => x.OriginalChargeId == l.ChargeId);
+            var asReversal = moves.FirstOrDefault(x => x.ReversalChargeId == l.ChargeId);
+            var asNew = moves.FirstOrDefault(x => x.NewChargeId == l.ChargeId);
+            var m = asOriginal ?? asReversal ?? asNew;
+            var movedTo = asReversal?.NewChargeId;
+            var movedFrom = asNew?.OriginalChargeId;
+            var note = asOriginal is not null ? $"Moved to folio {asOriginal.ToLetter}{By(asOriginal)}"
+                : asReversal is not null ? $"Reversal of the move to folio {asReversal.ToLetter}{By(asReversal)}"
+                : asNew is not null ? $"Moved from folio {asNew.FromLetter}{By(asNew)}" : null;
             return new FolioLineView(l.ChargeId, BillingCodes.Code(l.Kind), l.ServiceDate, l.Label, l.Amount.Value, l.TaxBps, l.Tax.Value,
                 l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId), movedTo, movedFrom, note, m?.ApprovedBy);
         }).ToList();
@@ -41,7 +47,8 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
             var refundable = r.Kind == ReceiptKind.Payment ? RefundRules.Remainder(r.Amount, refunded, outstanding) : Paise.Zero;
             return new FolioReceiptView(r.ReceiptId, FolioTotals.KindCode(r.Kind), r.Tender, r.Amount.Value, r.BusinessDate, r.Reference, r.RefundOf, refunded.Value, refundable.Value);
         }).ToList();
-        var approvals = snap.Approvals.Select(a => ToView(a, now)).ToList();
+        var moveTargets = await store.MoveRequestTargetsAsync(folioId, ct).ConfigureAwait(false); // SF2B-MOVE
+        var approvals = snap.Approvals.Select(a => ToView(a, now) with { ToFolioLetter = moveTargets.TryGetValue(a.ApprovalId, out var tl) ? tl : null }).ToList();
         var h = snap.Header;
         return new FolioView(h.FolioId, h.ReservationId, h.ReservationStatus, h.BusinessDate, h.Version, lines, receipts, approvals,
             new FolioTotalsView(figures.Net.Value, figures.Tax.Value, figures.Total.Value, figures.Paid.Value, figures.Deposit.Value, figures.CompanyCredit.Value, figures.Balance.Value));

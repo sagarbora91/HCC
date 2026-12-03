@@ -19,7 +19,7 @@ public static class SplitFolioRules
         FolioNoInvoice = "SF_FOLIO_NO_INVOICE", NilInvoiceCorrection = "SF_NIL_INVOICE_CORRECTION", // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
         // SF2B-MOVE (SFQ-5): move a posted charge to another folio. DepositFolio now guards OTA credit only (SFQ-12: a deposit sits on the folio of whoever paid it).
         MoveSameFolio = "SF_MOVE_SAME_FOLIO", MoveLine = "SF_MOVE_LINE", MoveInvoiced = "SF_MOVE_INVOICED", MoveReason = "SF_MOVE_REASON",
-        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE";
+        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT";
 
     /// <summary>D7 refusal wording: <c>CompanyCreditRules.Message(..., what)</c>.</summary>
     public const string CreditWhat = "split folio";
@@ -156,6 +156,23 @@ public static class SplitFolioRules
         ArgumentNullException.ThrowIfNull(folioChargeIds);
         ArgumentNullException.ThrowIfNull(movePairChargeIds);
         return folioChargeIds.Any(id => !movePairChargeIds.Contains(id));
+    }
+
+    /// <summary>A live line of the source folio as the leaves-discount check sees it (amount = net, a discount is negative).</summary>
+    public sealed record LiveLine(long ChargeId, ChargeKind Kind, int TaxBps, long AmountPaise);
+
+    /// <summary>After <paramref name="movedChargeIds"/> leave the source folio, it must not hold a live discount without a live charge line at that discount's GST rate,
+    /// and its live net must stay at or above zero (SFQ-5 with SFQ-8). <paramref name="sourceLive"/> = the source folio's live lines before the move (no reversal, not reversed).
+    /// Checked at the request and again at the approval. Prototype twin: <c>sfMoveLeavesDiscount</c>.</summary>
+    public static void EnsureNotLeavingDiscount(IEnumerable<LiveLine> sourceLive, ISet<long> movedChargeIds)
+    {
+        ArgumentNullException.ThrowIfNull(sourceLive);
+        ArgumentNullException.ThrowIfNull(movedChargeIds);
+        var left = sourceLive.Where(l => !movedChargeIds.Contains(l.ChargeId)).ToList();
+        var stranded = left.Sum(l => l.AmountPaise) < 0
+            || left.Any(d => d.Kind == ChargeKind.Discount && !left.Any(c => c.Kind != ChargeKind.Discount && c.Kind != ChargeKind.Correction && c.TaxBps == d.TaxBps));
+        if (stranded)
+            throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLeavesDiscount, "This charge has a discount on the same folio. Move the discount with it (name it), or the folio would be left with a discount and nothing to reduce.");
     }
 
     public const int MoveMinReason = 10;

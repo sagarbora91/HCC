@@ -377,7 +377,65 @@ public class SplitFolioMoveSqlTests(BillingDb db) : IClassFixture<BillingDb>
         var flows = new DepositFlowsService(db.Runner, rig.BillingStore, db.Policy, new NoChannel(), db.Clock, null, rig.Store);
         var e = await Assert.ThrowsAsync<HccException>(() => flows.ApplyDepositAsync(db.As(Who.Owner), BillingDb.Key(), new ApplyDepositRequest(fb, 1_000, till, null, "opening"), Ct));
         Assert.Equal(HccErrorCode.VALIDATION, e.Code);
+        Assert.Equal("SF_FOLIO_UNKNOWN", e.Details!["reason"].GetString());
         Assert.Contains("folio A", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_a_charge_cannot_leave_its_discount_behind_unless_another_charge_at_the_rate_stays()
+    {
+        var rig = NewRig();
+        var (rid, fa, fb) = await StayWithGuestFolioAsync(rig);
+        var night = (await rig.Billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid, BillingDb.Day), Ct)).Value;
+        await LaundryAsync(rig, fa); // 18 %: does not cover a 5 % discount
+        var disc = (await rig.Billing.RequestAdjustmentAsync(db.As(Who.Reception), BillingDb.Key(), new RequestAdjustmentRequest("discount", fa, null, 20_000, "Loyalty", await db.FolioVersionAsync(fa)), Ct)).Value.ChargeId!.Value;
+        var e = await Assert.ThrowsAsync<HccException>(() => rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, night.ChargeId, 2, "Brother pays the night"), Ct));
+        Assert.Equal("SF_MOVE_LEAVES_DISCOUNT", e.Details!["reason"].GetString());
+        Assert.Equal(HccErrorCode.INVALID_TRANSITION, e.Code);
+        Assert.StartsWith("This charge has a discount on the same folio. Move the discount with it (name it)", e.Message, StringComparison.Ordinal);
+        Assert.Equal(0L, await db.LongAsync("SELECT COUNT(*) FROM bill.charge_move WHERE original_charge_id = @o", ("@o", SqlDbType.BigInt, night.ChargeId)));
+        // another live charge at the discount's rate (food, 5 %) stays and the net stays above zero: the night moves alone
+        await rig.Billing.PostChargeAsync(db.As(Who.Reception), BillingDb.Key(), new PostChargeRequest(fa, "Room service food", 120_000, "food", null, ExplicitFolio: true), Ct);
+        Assert.Equal("Moved", (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, night.ChargeId, 2, "Brother pays the night"), Ct)).Value.Status);
+        Assert.True((await FiguresAsync(rig, fa)).Net >= 0);
+        // and with the discount named, the night moves with it (a fresh stay)
+        var (rid2, fa2, fb2) = await StayWithGuestFolioAsync(rig);
+        var n2 = (await rig.Billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid2, BillingDb.Day), Ct)).Value;
+        var d2 = (await rig.Billing.RequestAdjustmentAsync(db.As(Who.Reception), BillingDb.Key(), new RequestAdjustmentRequest("discount", fa2, null, 20_000, "Loyalty", await db.FolioVersionAsync(fa2)), Ct)).Value.ChargeId!.Value;
+        Assert.Equal(2, (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid2, n2.ChargeId, 2, "Brother pays the night with discount", d2), Ct)).Value.Moves.Count);
+        Assert.True((await FiguresAsync(rig, fb2)).Net > 0 && (await FiguresAsync(rig, fa2)).Net == 0);
+        _ = (fb, disc);
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_a_charge_moved_and_moved_back_shows_the_right_note_by_role_and_a_pending_move_names_its_target_folio()
+    {
+        var rig = NewRig();
+        var (rid, fa, fb) = await StayWithGuestFolioAsync(rig);
+        var laundry = await LaundryAsync(rig, fa);
+        var m1 = (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, laundry, 2), Ct)).Value.Moves[0];
+        var m2 = (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, m1.NewChargeId, 1, "Moved back after a mistake"), Ct)).Value.Moves[0];
+        var queries = new BillingQueries(rig.BillingStore, db.Policy, db.Clock);
+        var b = await queries.GetFolioAsync(db.As(Who.Owner), fb, Ct);
+        // the line on B is the NEW line of move 1 and the ORIGINAL of move 2: moved away, but it keeps its link back (movedFrom)
+        var mid = b.Lines.Single(l => l.ChargeId == m1.NewChargeId);
+        Assert.StartsWith("Moved to folio A", mid.MoveNote, StringComparison.Ordinal);
+        Assert.Equal(laundry, mid.MovedFromChargeId);
+        Assert.Null(mid.MovedToChargeId);
+        var rev2 = b.Lines.Single(l => l.ChargeId == m2.ReversalChargeId);
+        Assert.Equal(m2.NewChargeId, rev2.MovedToChargeId);
+        Assert.StartsWith("Reversal of the move to folio A", rev2.MoveNote, StringComparison.Ordinal);
+        var a = await queries.GetFolioAsync(db.As(Who.Owner), fa, Ct);
+        var back = a.Lines.Single(l => l.ChargeId == m2.NewChargeId);
+        Assert.Equal(m1.NewChargeId, back.MovedFromChargeId);
+        Assert.StartsWith("Moved from folio B", back.MoveNote, StringComparison.Ordinal);
+        Assert.StartsWith("Moved to folio B", a.Lines.Single(l => l.ChargeId == laundry).MoveNote, StringComparison.Ordinal);
+        // a pending move names its target folio on the approval view (the sync carries it as meta.toFolio)
+        var l2 = await LaundryAsync(rig, fa);
+        var req = (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove, Who.Reception), Move(rid, l2, 2), Ct)).Value;
+        var pend = (await queries.GetFolioAsync(db.As(Who.Owner), fa, Ct)).Approvals.Single(x => x.ApprovalId == req.ApprovalId);
+        Assert.Equal("line-move", pend.Action);
+        Assert.Equal("B", pend.ToFolioLetter);
     }
 
     [Fact]

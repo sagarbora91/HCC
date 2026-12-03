@@ -58,6 +58,30 @@ public class SplitFolioMoveTests
         Assert.Equal("SF_MOVE_DISCOUNT_RATE", Reason(() => EnsureCanMove(Split(), "InHouse", false, Why, 2, [L(1) with { TaxBps = 1800 }, L(2, ChargeKind.Discount) with { TaxBps = 500 }])));
     }
 
+    private static LiveLine Live(long id, ChargeKind kind, int bps, long amount) => new(id, kind, bps, amount);
+
+    [Fact]
+    public void A_move_may_not_leave_a_discount_without_a_live_charge_at_its_rate_or_a_negative_net()
+    {
+        var night = Live(1, ChargeKind.Room, 500, 300_000);
+        var disc = Live(2, ChargeKind.Discount, 500, -20_000);
+        var words = "This charge has a discount on the same folio. Move the discount with it (name it), or the folio would be left with a discount and nothing to reduce.";
+        // the discount stays behind: refused, one typed reason, the plain words
+        var e = Assert.Throws<HccException>(() => EnsureNotLeavingDiscount([night, disc], new HashSet<long> { 1 }));
+        Assert.Equal("SF_MOVE_LEAVES_DISCOUNT", e.Details!["reason"].GetString());
+        Assert.Equal(words, e.Message);
+        // the discount is named (moves with the night): passes
+        EnsureNotLeavingDiscount([night, disc], new HashSet<long> { 1, 2 });
+        // another live charge at the same rate stays and the net stays >= 0: passes
+        EnsureNotLeavingDiscount([night, Live(3, ChargeKind.Room, 500, 300_000), disc], new HashSet<long> { 1 });
+        // a live charge at ANOTHER rate does not cover the discount
+        Assert.Equal("SF_MOVE_LEAVES_DISCOUNT", Reason(() => EnsureNotLeavingDiscount([night, Live(3, ChargeKind.Service, 1800, 50_000), disc], new HashSet<long> { 1 })));
+        // the net would go below zero (discount larger than what stays)
+        Assert.Equal("SF_MOVE_LEAVES_DISCOUNT", Reason(() => EnsureNotLeavingDiscount([night, Live(3, ChargeKind.Room, 500, 10_000), Live(4, ChargeKind.Discount, 500, -20_000)], new HashSet<long> { 1 })));
+        // a folio with no discount is never stranded
+        EnsureNotLeavingDiscount([night, Live(3, ChargeKind.Service, 1800, 50_000)], new HashSet<long> { 1 });
+    }
+
     [Fact]
     public void A_folio_emptied_by_moves_has_no_live_line()
     {

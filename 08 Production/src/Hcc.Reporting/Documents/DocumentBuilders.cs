@@ -76,7 +76,9 @@ public static class DocumentBuilders
         ArgumentNullException.ThrowIfNull(v);
         ArgumentNullException.ThrowIfNull(h);
         // SF2B-MOVE (SFQ-5): the pair of a moved charge (original, reversal, new line; net 0 together) is shown with its note "Moved to folio B · approved by X" / "Moved from folio A · …"
-        var live = v.Lines.Where(l => (!l.Reversed && l.ReversesChargeId is null) || l.MoveNote is not null).ToList();
+        // A moved-in line later reversed by a plain correction prints together with that reversal, so the rows add up to the Total row.
+        var noted = v.Lines.Where(l => l.MoveNote is not null).Select(l => l.ChargeId).ToHashSet();
+        var live = v.Lines.Where(l => (!l.Reversed && l.ReversesChargeId is null) || l.MoveNote is not null || (l.ReversesChargeId is { } rv && noted.Contains(rv))).ToList();
         var rows = live.Select(l => { var (cg, sg) = Split(l.TaxPaise); return Doc.Row(("desc", l.MoveNote is null ? l.Label : $"{l.Label} ({l.MoveNote})"), ("date", l.ServiceDate), ("net", l.AmountPaise), ("rate", l.TaxBps / 100.0), ("cgst", cg), ("sgst", sg), ("total", l.AmountPaise + l.TaxPaise)); }).ToList();
         var t = v.Totals;
         var (tcg, tsg) = Split(live.Sum(l => l.TaxPaise));

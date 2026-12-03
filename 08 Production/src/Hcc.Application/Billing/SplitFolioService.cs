@@ -241,6 +241,11 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             if (years is not null && await years.LockedFyAsync(tx, propertyId, d, ct).ConfigureAwait(false) is { } fy) throw SplitFolioRules.LockedPeriod(d, "financial year " + fy);
         }
 
+        var fromFolio = picked[0].Folio.FolioId;
+        SplitFolioRules.EnsureNotLeavingDiscount(
+            all.Where(x => x.Folio.FolioId == fromFolio && x.Line.ReversesChargeId is null && !reversed.Contains(x.Line.ChargeId)).Select(x => new SplitFolioRules.LiveLine(x.Line.ChargeId, x.Line.Kind, x.Line.TaxBps, x.Line.Amount.Value)),
+            picked.Select(x => x.Line.ChargeId).ToHashSet());
+
         return new Plan(picked, to, picked[0].Folio, (reason ?? "").Trim());
     }
 

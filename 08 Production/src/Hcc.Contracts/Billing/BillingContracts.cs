@@ -81,7 +81,7 @@ public sealed record FolioReceiptView(long ReceiptId, string Kind, string Tender
     long? RefundOf, long RefundedPaise, long RefundablePaise);
 
 public sealed record ApprovalView(long ApprovalId, string Action, string TargetKind, long TargetId, long AmountPaise, string Status, string Reason,
-    int RequestedBy, int? DecidedBy, DateTime ExpiresUtc, long? ResultId, string Version);
+    int RequestedBy, int? DecidedBy, DateTime ExpiresUtc, long? ResultId, string Version, string? ToFolioLetter = null); // ToFolioLetter: the target folio of a 'line-move' approval (SF2B-MOVE)
 
 public sealed record FolioTotalsView(long NetPaise, long TaxPaise, long TotalPaise, long PaidPaise, long DepositPaise, long CompanyCreditPaise,
     long BalancePaise);

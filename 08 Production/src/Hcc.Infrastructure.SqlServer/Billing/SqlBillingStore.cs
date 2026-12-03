@@ -183,7 +183,8 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
             SELECT m.original_charge_id, m.reversal_charge_id, m.new_charge_id, CHAR(64 + ff.folio_seq), CHAR(64 + tf.folio_seq), m.approved_by, u.display_name
               FROM bill.charge_move m JOIN bill.folio ff ON ff.folio_id = m.from_folio_id JOIN bill.folio tf ON tf.folio_id = m.to_folio_id
               LEFT JOIN plat.app_user u ON u.user_id = m.approved_by
-             WHERE m.from_folio_id = @f OR m.to_folio_id = @f;
+             WHERE m.from_folio_id = @f OR m.to_folio_id = @f
+             ORDER BY m.move_id;
             """, conn);
         cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
         var list = new List<ChargeMoveLink>();
@@ -191,6 +192,22 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         while (await rd.ReadAsync(ct).ConfigureAwait(false))
             list.Add(new ChargeMoveLink(rd.GetInt64(0), rd.GetInt64(1), rd.GetInt64(2), rd.GetString(3), rd.GetString(4), rd.GetInt32(5), rd.IsDBNull(6) ? null : rd.GetString(6)));
         return list;
+    }
+
+    // SF2B-MOVE (SFQ-5): the target folio letter of each 'line-move' approval filed on a folio
+    public async Task<IReadOnlyDictionary<long, string>> MoveRequestTargetsAsync(long folioId, CancellationToken ct)
+    {
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("""
+            SELECT r.approval_id, CHAR(64 + tf.folio_seq)
+              FROM bill.charge_move_request r JOIN bill.approval a ON a.approval_id = r.approval_id JOIN bill.folio tf ON tf.folio_id = r.to_folio_id
+             WHERE a.folio_id = @f;
+            """, conn);
+        cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
+        var map = new Dictionary<long, string>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) map[rd.GetInt64(0)] = rd.GetString(1);
+        return map;
     }
 
     public async Task<long> InsertChargeAsync(ICommandTransaction tx, NewCharge c, CancellationToken ct)

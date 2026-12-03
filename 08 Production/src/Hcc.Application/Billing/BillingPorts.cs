@@ -136,6 +136,9 @@ public interface IBillingStore
     /// <summary>SF2B-MOVE (SFQ-5): the moves that start or end on this folio (bill.charge_move, 4953); empty for a store without moves.</summary>
     Task<IReadOnlyList<ChargeMoveLink>> ChargeMovesAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyList<ChargeMoveLink>>([]);
 
+    /// <summary>SF2B-MOVE (SFQ-5): approval id -> letter of the target folio, for the 'line-move' approvals filed on this folio; empty for a store without moves.</summary>
+    Task<IReadOnlyDictionary<long, string>> MoveRequestTargetsAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyDictionary<long, string>>(new Dictionary<long, string>());
+
     /// <summary>SF2B-INV (SFQ-8 with SFQ-5): the ids of this folio's charges that belong to a moved-away pair (original or reversal in bill.charge_move), read in the command transaction; empty for a store without moves.</summary>
     Task<IReadOnlySet<long>> MovedAwayChargeIdsAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult<IReadOnlySet<long>>(new HashSet<long>());
 

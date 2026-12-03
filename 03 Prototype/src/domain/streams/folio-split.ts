@@ -80,7 +80,7 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION', // SF2B-INV: SF_FOLIO_NO_INVOICE, SF_NIL_INVOICE_CORRECTION; SF_SPLIT_BILL_CORRECTION is no longer raised
-  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
+  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
 export type SFReason=typeof SF_REASONS[number];
 /** Commands that post room nights: never refused by D7 (SF-CONTRACT §7.3 — it would stop the day close). */
 export const SF_NIGHT_COMMANDS:readonly string[]=['POST_NIGHTS','NIGHT_POST','CLOSE_RUN','DAY_CLOSE','NEXT_DAY'];
@@ -152,7 +152,7 @@ export function sfStayInvoiceNo(folios:readonly SFFolio[]):string|undefined{
 }
 // SF2A-INVORDER end
 // SF2B-INV · Rs 0 invoice, per-folio invoice number, "Issue invoice" visibility (owner 2 Dec 2026, SFQ-8; SF-CONTRACT §5.2). Mirrors the server SplitCheckoutPort.
-/** True when the folio has at least one posted line (any line, also a reversed one): there is a supply to document. A folio with no line gets no invoice. */
+/** True when the folio has at least one live posted line (a plain reversal or credit line counts; a charge moved away to another folio, original + move reversal, does not): there is a supply to document. A folio with no such line gets no invoice. */
 export const sfFolioHasLines=(b:Booking,id:string):boolean=>sfFolioHasLiveLine(b,id); // SF2B merge: a charge moved away to another folio (SFQ-5) is not a supply of this folio, so a folio emptied by moves gets no Rs 0 invoice
 /** Folios of a split stay that still need a tax invoice: live, no number, at least one posted line (SFQ-8: a folio ending at Rs 0 is invoiced too), in invoice order. */
 export const sfFoliosToInvoice=(b:Booking):SFFolio[]=>sfIsSplit(b)?sfInvoiceOrder(sfFolios(b)).filter(f=>!f.invoiceNo&&sfFolioHasLines(b,f.id)):[];
@@ -200,6 +200,16 @@ export function sfMoveNote(s:State,b:Booking,l:Line):{text:string;approver?:stri
  *  by moves has no live line. */
 export function sfFolioHasLiveLine(b:Booking,id:string):boolean{
   return b.lines.filter(l=>sfLineFolio(b,l)===id).some(l=>!((!!l.reversalOf&&!!l.movedTo)||b.lines.some(r=>r.reversalOf===l.id&&!!r.movedTo)));
+}
+/** The one refusal of a move that would strand a discount (SFQ-5 with SFQ-8): after `moved` leave the source folio, it must not hold a live discount without a live
+ *  charge line at that discount's taxBps, and its live net must stay >= 0. Null = fine. Server twin: SplitFolioRules.EnsureNotLeavingDiscount. */
+export const SF_MOVE_LEAVES_DISCOUNT_TEXT='This charge has a discount on the same folio. Move the discount with it (name it), or the folio would be left with a discount and nothing to reduce.';
+export function sfMoveLeavesDiscount(b:Booking,from:string,moved:Line[]):string|null{
+  const gone=new Set(moved.map(l=>l.id));
+  const live=b.lines.filter(l=>sfLineFolio(b,l)===from&&!l.reversalOf&&!gone.has(l.id)&&!b.lines.some(r=>r.reversalOf===l.id));
+  if(live.reduce((a,l)=>a+l.amount,0)<0)return SF_MOVE_LEAVES_DISCOUNT_TEXT;
+  const stranded=live.some(d=>d.kind==='discount'&&!live.some(c=>c.kind!=='discount'&&c.kind!=='adjustment'&&c.taxBps===d.taxBps));
+  return stranded?SF_MOVE_LEAVES_DISCOUNT_TEXT:null;
 }
 /** True when a folio holds nothing: no receipt and no live line (a moved-away pair counts as nothing posted). Used by SF_FOLIO_REMOVE (SFQ-17 with SFQ-5). */
 export function sfFolioEmpty(b:Booking,id:string):boolean{

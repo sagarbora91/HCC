@@ -21,4 +21,10 @@ export async function register({test,assert}){
     assert.match(W.sfMoveNote(s,b,orig).text,/Moved to folio B/);assert.match(W.sfMoveNote(s,b,nw).text,/Moved from folio A/);
     assert.equal(W.sfMoveNote(s,b,nw).approver,nw.moveApprover);
   });
+  test(T+'a line-move approval carries the target folio (meta.toFolio) so the list can say "Move charge to folio B"',()=>{
+    const row={approvalId:8,action:'line-move',targetKind:'charge',targetId:9102,amountPaise:300000,status:'Pending',reason:'Brother pays the night',requestedBy:3,decidedBy:null,expiresUtc:'2026-10-25T05:00:00Z',resultId:null,version:'v'};
+    assert.equal(W.approvalFromServer({...row,toFolioLetter:'B'},'1201').meta.toFolio,'B');
+    assert.equal(W.approvalFromServer(row,'1201').meta.toFolio,undefined,'an older server row without the letter still maps');
+    assert.equal(W.approvalFromServer({...row,action:'refund',toFolioLetter:'B'},'1201').meta.toFolio,undefined,'only a line-move carries it');
+  });
 }

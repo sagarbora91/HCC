@@ -243,19 +243,91 @@ export async function register({test,M,assert}){
     for(const k of ['roomChargePaise','fnbPaise','otherPaise','discountPaise','gstPaise','totalPaise'])assert.equal(b1[k],b0[k],k);
   });
 
-  test(T+'a discount rides only at the same GST rate; a line in a locked accounting day or GST month is refused (SF_MOVE_LOCKED_PERIOD); a closed unlocked day is allowed',()=>{
+  test(T+'a discount rides only at the same GST rate (SF_MOVE_DISCOUNT_RATE)',()=>{
     let {s,id}=stay();
     s=execute(s,'owner',{type:'DISCOUNT',id,amount:20000,reason:'Loyalty'});
     const lau=lineOf(s,id,'Laundry'),disc=bk(s,id).lines.find(l=>l.kind==='discount');
     assert.notEqual(lau.taxBps,disc.taxBps);
     assert.equal(reason(()=>execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,alsoMove:[disc.id],toFolio:'B',reason:'Laundry with a discount of another rate'})),'SF_MOVE_DISCOUNT_RATE');
-    // locked accounting day
-    const night=bk(s,id).lines.find(l=>l.kind==='room');
-    const locked={...s,accountingX:{...s.accountingX,locks:{...(s.accountingX?.locks??{}),[night.date]:{lockedBy:'owner',lockedAt:s.clock}}}};
-    assert.equal(reason(()=>execute(locked,'owner',{type:'SF_LINE_MOVE',id,lineId:night.id,toFolio:'B',reason:'Brother pays tonight'})),'SF_MOVE_LOCKED_PERIOD');
-    // a business day that is closed but not locked: the pair nets to zero there, so the move is allowed
-    const closedOnly={...s,closedDates:[...s.closedDates,night.date]};
-    assert.equal(reason(()=>execute(closedOnly,'owner',{type:'SF_LINE_MOVE',id,lineId:night.id,toFolio:'B',reason:'Brother pays tonight'})),'DAY_CLOSED','the current business day itself must be open (open())');
+  });
+
+  const MV=(id,lineId,more={})=>({type:'SF_LINE_MOVE',id,lineId,toFolio:'B',reason:'Brother pays this charge',...more});
+  const withRoomLock=(s,date)=>({...s,accountingX:{...s.accountingX,locks:{...(s.accountingX?.locks??{}),[date]:{lockedBy:'owner',lockedAt:s.clock}}}});
+  const WORDS='accounting day or GST month';
+
+  test(T+'a line dated in a locked accounting day is refused (SF_MOVE_LOCKED_PERIOD, same words as the server)',()=>{
+    const {s,id}=stay();const night=bk(s,id).lines.find(l=>l.kind==='room');
+    let msg='';try{execute(withRoomLock(s,night.date),'owner',MV(id,night.id));}catch(e){msg=e.message;assert.equal(e.details?.reason,'SF_MOVE_LOCKED_PERIOD');}
+    assert.ok(msg.includes('locked '+WORDS),msg);
+  });
+
+  test(T+'a line dated in a locked GST month is refused (SF_MOVE_LOCKED_PERIOD)',()=>{
+    const {s,id}=stay();const night=bk(s,id).lines.find(l=>l.kind==='room');
+    const locked={...s,accountingX:{...s.accountingX,monthLocks:{...(s.accountingX?.monthLocks??{}),[night.date.slice(0,7)]:{lockedBy:'owner',lockedAt:s.clock,unlocks:[]}}}};
+    assert.equal(M.accMonthLocked(locked,night.date),true);
+    assert.equal(reason(()=>execute(locked,'owner',MV(id,night.id))),'SF_MOVE_LOCKED_PERIOD');
+  });
+
+  test(T+'a line dated in a locked financial year is refused (SF_MOVE_LOCKED_PERIOD, names the year)',()=>{
+    const {s,id}=stay();const night=bk(s,id).lines.find(l=>l.kind==='room');
+    const fy=M.accFyOfDate(night.date);
+    const locked={...s,accYearX:{years:[{fy,status:'locked'}],carryForwards:[]}};
+    assert.equal(M.accYearLockedOn(locked,night.date),true);
+    let msg='';try{execute(locked,'owner',MV(id,night.id));}catch(e){msg=e.message;assert.equal(e.details?.reason,'SF_MOVE_LOCKED_PERIOD');}
+    assert.ok(msg.includes('locked financial year '+fy),msg);
+  });
+
+  test(T+'a past business day that is closed but not locked still allows the move (the pair nets to zero there)',()=>{
+    const {s:s0,id}=stay();
+    const past=addDays(s0.date,-1);
+    let s={...s0,closedDates:[...s0.closedDates,past],bookings:s0.bookings.map(b=>b.id!==id?b:{...b,lines:b.lines.map(l=>l.label==='Laundry'?{...l,date:past}:l)})};
+    const lau=lineOf(s,id,'Laundry');assert.equal(lau.date,past);
+    s=execute(s,'owner',MV(id,lau.id));
+    const rev=bk(s,id).lines.find(l=>l.reversalOf===lau.id);
+    assert.equal(rev.date,past,'the pair keeps the date of supply');
+  });
+
+  test(T+"today's business day not open refuses with its own reason (DAY_CLOSED), not a lock reason",()=>{
+    const {s,id}=stay();const night=bk(s,id).lines.find(l=>l.kind==='room');
+    const closedToday={...s,closedDates:[...s.closedDates,s.date]};
+    assert.equal(reason(()=>execute(closedToday,'owner',MV(id,night.id))),'DAY_CLOSED');
+  });
+
+  /** The live charge lines of folio A at the discount's GST rate (nights, and any other line at that rate). */
+  const sameRate=(s,id,disc)=>bk(s,id).lines.filter(l=>l.kind!=='discount'&&!l.reversalOf&&!bk(s,id).lines.some(r=>r.reversalOf===l.id)&&l.taxBps===disc.taxBps);
+  test(T+'SF_MOVE_LEAVES_DISCOUNT: refused when the discount stays behind; passes when it is named; passes while another live charge at the same rate stays',()=>{
+    let {s,id}=stay();
+    s=execute(s,'owner',{type:'DISCOUNT',id,amount:20000,reason:'Loyalty'});
+    const disc=bk(s,id).lines.find(l=>l.kind==='discount');
+    const same=sameRate(s,id,disc);
+    assert.ok(same.length>=3,'three nights at the discount rate');
+    // other charges at the same rate remain, the net stays >= 0: passes
+    const ok=execute(s,'owner',MV(id,same[0].id));
+    assert.equal(bk(ok,id).lines.filter(l=>l.movedFrom).length,1);
+    // move every same-rate line but the last; the last one would strand the discount
+    let u=s;for(const l of same.slice(0,-1))u=execute(u,'owner',MV(id,l.id));
+    const last=same.at(-1);
+    let msg='';try{execute(u,'owner',MV(id,last.id));}catch(e){msg=e.message;assert.equal(e.details?.reason,'SF_MOVE_LEAVES_DISCOUNT');assert.equal(e.code,'INVALID_TRANSITION');}
+    assert.equal(msg,'This charge has a discount on the same folio. Move the discount with it (name it), or the folio would be left with a discount and nothing to reduce.');
+    // named: the last charge moves with its discount
+    const done=execute(u,'owner',MV(id,last.id,{alsoMove:[disc.id]}));
+    assert.equal(M.sfMoveLeavesDiscount(bk(done,id),'B',[]),null,'B holds charges and the discount');
+    assert.equal(bk(done,id).lines.filter(l=>l.movedFrom===disc.id).length,1);
+  });
+
+  test(T+'SF_MOVE_LEAVES_DISCOUNT is checked again at the approval (a discount posted after the request strands the source)',()=>{
+    let {s,id}=stay();
+    const probe=execute(s,'owner',{type:'DISCOUNT',id,amount:20000,reason:'Loyalty'});
+    const same=sameRate(probe,id,bk(probe,id).lines.find(l=>l.kind==='discount'));
+    for(const l of same.slice(0,-1))s=execute(s,'owner',MV(id,s.bookings.find(b=>b.id===id).lines.find(y=>y.label===l.label&&y.date===l.date&&!y.reversalOf&&!y.movedFrom&&!s.bookings.find(b=>b.id===id).lines.some(r=>r.reversalOf===y.id)).id));
+    const lastLine=bk(s,id).lines.find(y=>y.label===same.at(-1).label&&y.date===same.at(-1).date&&!y.reversalOf&&!y.movedFrom&&!bk(s,id).lines.some(r=>r.reversalOf===y.id));
+    s=execute(s,'reception',MV(id,lastLine.id));
+    const apr=s.approvals.find(a=>a.kind==='line-move'&&a.status==='Pending');
+    assert.ok(apr,'a pending move');
+    s=execute(s,'owner',{type:'DISCOUNT',id,amount:20000,reason:'Loyalty'});
+    // the stay's version moved on, so the plain approval is stale; refresh the request's version to reach the re-check inside the move itself
+    s={...s,approvals:s.approvals.map(x=>x.id===apr.id?{...x,version:bk(s,id).version}:x)};
+    assert.equal(reason(()=>execute(s,'manager',{type:'APPROVAL',id:apr.id,approve:true})),'SF_MOVE_LEAVES_DISCOUNT');
   });
 
   test(T+'sfFolioHasLiveLine ignores moved-away pairs (a folio emptied by moves has no live line); other lines count',()=>{

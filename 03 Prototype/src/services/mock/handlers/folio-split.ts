@@ -6,11 +6,11 @@ import type {Handler,Kit} from '../commands';
 import {HccError,type ErrorCode} from '../../../domain/errors';
 import type {Booking,State,Command,Line} from '../../../domain/types';
 import {totals} from '../../../domain/selectors'; // F8D-LOW (L9)
-import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
+import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty,sfMoveLeavesDiscount} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
 import {money} from '../../../domain/money'; // SF2B-MOVE
 import {accLockOf} from '../../../domain/streams/accounting'; // SF2B-MOVE
 import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-MOVE
-import {accYearLockedOn} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
+import {accYearLockedOn,accFyOfDate} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
 import {folioExpiresAt,folioApprovalExpired} from '../../../domain/streams/folio'; // SF2B-MOVE
 import {grpCompany,grpSlice,grpExposure,grpCreditRefusal,sfFolioExposure} from '../../../domain/streams/groups';
 import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfNewLineFolio,sfNewReceiptFolio,
@@ -159,9 +159,11 @@ function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:un
   // The pair keeps the date of supply: a line dated in a locked accounting day, a locked GST month or a locked financial year is refused (a closed but not locked day is allowed:
   // the pair nets to zero there). One typed reason; unlock first.
   for(const d of new Set(lines.map(l=>l.date))){
-    const what=accLockOf(k.s,d)?'accounting day':accMonthLocked(k.s,d)?'GST month':accYearLockedOn(k.s,d)?'financial year':'';
+    const what=(accLockOf(k.s,d)||accMonthLocked(k.s,d))?'accounting day or GST month':accYearLockedOn(k.s,d)?`financial year ${accFyOfDate(d)}`:''; // the server's words (SplitFolioService.PlanAsync)
     if(what)sfFail('INVALID_TRANSITION','SF_MOVE_LOCKED_PERIOD',`A charge dated ${d} cannot be moved: that day is in a locked ${what}. Unlock it first (Owner), then move the charge.`);
   }
+  const stranded=sfMoveLeavesDiscount(x,from,lines);
+  if(stranded)sfFail('INVALID_TRANSITION','SF_MOVE_LEAVES_DISCOUNT',stranded);
   return {lines,from,to,reason};
 }
 /** Posts the reversal + the new line of each line in `ids` (validated again: an approval may be decided later) and bumps the stay's version once. */
