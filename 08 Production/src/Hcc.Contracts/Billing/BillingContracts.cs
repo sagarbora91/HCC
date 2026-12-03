@@ -72,7 +72,10 @@ public sealed record ShiftResult(long ShiftId, int TillId, DateOnly BusinessDate
 // ── Queries ──
 
 public sealed record FolioLineView(long ChargeId, string Kind, DateOnly ServiceDate, string Label, long AmountPaise, int TaxBps, long TaxPaise,
-    long? ReversesChargeId, bool Reversed);
+    long? ReversesChargeId, bool Reversed,
+    // SF2B-MOVE (SFQ-5): the three rows of a moved charge (bill.charge_move). MovedTo on the reversal = the new line; MovedFrom on the new line = the original;
+    // MoveNote on all three ("Moved to folio B · approved by X", "Reversal of the move to folio B · …", "Moved from folio A · …"); MoveApprovedBy = the approver's user id.
+    long? MovedToChargeId = null, long? MovedFromChargeId = null, string? MoveNote = null, int? MoveApprovedBy = null);
 
 public sealed record FolioReceiptView(long ReceiptId, string Kind, string Tender, long AmountPaise, DateOnly BusinessDate, string Reference,
     long? RefundOf, long RefundedPaise, long RefundablePaise);

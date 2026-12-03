@@ -161,6 +161,24 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         return (await ReadListAsync(cmd, ReadLine, ct).ConfigureAwait(false)).SingleOrDefault();
     }
 
+    // SF2B-MOVE (SFQ-5): the moves that start or end on a folio, for the folio read (statement, sync)
+    public async Task<IReadOnlyList<ChargeMoveLink>> ChargeMovesAsync(long folioId, CancellationToken ct)
+    {
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("""
+            SELECT m.original_charge_id, m.reversal_charge_id, m.new_charge_id, CHAR(64 + ff.folio_seq), CHAR(64 + tf.folio_seq), m.approved_by, u.display_name
+              FROM bill.charge_move m JOIN bill.folio ff ON ff.folio_id = m.from_folio_id JOIN bill.folio tf ON tf.folio_id = m.to_folio_id
+              LEFT JOIN plat.app_user u ON u.user_id = m.approved_by
+             WHERE m.from_folio_id = @f OR m.to_folio_id = @f;
+            """, conn);
+        cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
+        var list = new List<ChargeMoveLink>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(new ChargeMoveLink(rd.GetInt64(0), rd.GetInt64(1), rd.GetInt64(2), rd.GetString(3), rd.GetString(4), rd.GetInt32(5), rd.IsDBNull(6) ? null : rd.GetString(6)));
+        return list;
+    }
+
     public async Task<long> InsertChargeAsync(ICommandTransaction tx, NewCharge c, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(c);

@@ -58,8 +58,11 @@ public sealed class F8IntSplitGoldenTests
         Assert.Equal(("B", 2), (opened.Letter, opened.Seq));
         var folioB = opened.FolioId;
         await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(folioA, "payment", "UPI", 100000, "UPI-GOLD-1", null), Ct);
-        // Money review H4: the receipt table of SF-CONTRACT §3 — a deposit is held on A only.
-        await Wire.CommandFailsAsync(staff.Reception, "RecordReceipt", new RecordReceiptRequest(folioB, "deposit", "UPI", 50000, "UPI-DEP-B", null), System.Net.HttpStatusCode.UnprocessableEntity, "VALIDATION", Ct);
+        // Money review H4 (receipt table of SF-CONTRACT §3) said "a deposit is held on A only"; SF2B move lane (owner 2 Dec 2026, SFQ-12) replaced it: a deposit sits on
+        // the folio of whoever paid it, so this refusal is gone (SplitFolioMoveSqlTests covers deposit, return and apply per folio; the golden stay holds no deposit).
+        // Over the wire: a (non-cash) deposit on folio B is accepted and returned from B in full, so no amount of the golden moves.
+        await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(folioB, "deposit", "UPI", 50000, "UPI-DEP-B", null), Ct);
+        await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(folioB, "deposit-return", "UPI", 50000, "UPI-RET-B", null), Ct);
 
         // Extras on A (category extras: the primary folio), the three nights routed to B by the store; each day closed.
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(folioA, "Laundry", 50000, "laundry"), Ct);

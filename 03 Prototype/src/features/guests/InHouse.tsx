@@ -23,7 +23,7 @@ export function StayDetail({b}:{b:Booking;inModal?:boolean}){
     {!g&&<p className="muted">No guest profile linked.</p>}
     <h3 className="gs-sub">Folio summary</h3>
     <div className="folio-totals"><div><span>Charges + tax</span><strong>{money(t.total)}</strong></div><div><span>Net paid</span><strong>{money(t.paid)}</strong></div><div><span>Deposit held</span><strong>{money(t.deposit)}</strong></div><div className={t.balance>0?'balance-due':'balance-clear'}><span>{t.balance<0?'Credit balance':'Balance due'}</span><strong>{money(t.balance)}</strong></div></div>
-    <p className="muted">Agreed tariff {money(b.rate)}/night · {b.lines.filter(l=>l.kind==='room').length} room night{b.lines.filter(l=>l.kind==='room').length===1?'':'s'} posted</p>
+    <p className="muted">Agreed tariff {money(b.rate)}/night · {b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id)).length} room night{b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id)).length===1?'':'s'} posted</p>
     {b.status==='In house'&&<div className="inline gs-actions">
       {permission('reservations')?<><button className="btn" onClick={()=>open({type:'stay-move',id:b.id,room:'move'})}><MoveRight size={15}/>Move room</button><button className="btn" onClick={()=>open({type:'stay-move',id:b.id,room:'dates'})}><CalendarPlus size={15}/>Extend / shorten</button>{b.departure>s.date&&<button className="btn" onClick={()=>open({type:'stay-move',id:b.id,room:'today'})}><LogOut size={15}/>Leaves today</button>}</>:<span className="muted">Moves need reservations permission.</span>}
       {permission('billing')&&<button className="btn" onClick={()=>open({type:'charge',id:b.id})}>Add charge</button>}

@@ -94,10 +94,14 @@ public class SplitFolioTests
     }
 
     [Fact]
-    public void Receipt_table_deposits_on_A_company_credit_on_the_company_folio_no_cash_on_it()
+    public void Receipt_table_deposits_on_any_folio_OTA_credit_on_A_company_credit_on_the_company_folio_no_cash_on_it()
     {
         var split = Split();
-        Assert.Equal("SF_DEPOSIT_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(split, "deposit", "UPI", 2)));
+        // SF2B-MOVE (SFQ-12, owner 2 Dec 2026): a deposit, its return and its application sit on the folio of whoever paid it; only OTA credit stays on A
+        SplitFolioRules.EnsureReceiptFolio(split, "deposit", "UPI", 2);
+        SplitFolioRules.EnsureReceiptFolio(split, "deposit-return", "UPI", 2);
+        SplitFolioRules.EnsureReceiptFolio(split, "deposit-apply", "Deposit applied", 2);
+        Assert.Equal("SF_COMPANY_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(split, "deposit", "Cash", 2))); // no cash deposit on a company folio (DEC-076)
         Assert.Equal("SF_DEPOSIT_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(split, "ota-credit", null, 2)));
         Assert.Equal("SF_COMPANY_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(split, "company-credit", null, 1)));
         Assert.Equal("SF_COMPANY_FOLIO", Reason(() => SplitFolioRules.EnsureReceiptFolio(split, "payment", "Cash", 2)));

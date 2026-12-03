@@ -380,12 +380,13 @@ public sealed class HighBalanceReport(SqlPlatform platform, ISettingsReader? set
     private static readonly string Sql = $$"""
         SELECT rm.room_no, COALESCE(g.full_name, r.guest_name), COALESCE(cco.name, co.name, N''), CASE WHEN r.company_id IS NULL THEN 0 ELSE 1 END,
                DATEDIFF(DAY, r.arrival, @bd), {{GuestsSql.BalanceExpr}},
-               ISNULL((SELECT SUM(CASE WHEN x.kind = 'deposit' THEN x.amount_paise WHEN x.kind = 'deposit-return' THEN -x.amount_paise ELSE 0 END) FROM pay.receipt x WHERE x.folio_id = f.folio_id), 0),
+               ISNULL((SELECT SUM(CASE WHEN x.kind = 'deposit' THEN x.amount_paise WHEN x.kind = 'deposit-return' THEN -x.amount_paise ELSE 0 END) FROM pay.receipt x WHERE x.folio_id IN (SELECT y.folio_id FROM bill.folio y WHERE y.reservation_id = r.reservation_id)), 0), -- SF2B-MOVE (SFQ-12): a deposit sits on the folio of whoever paid it, so every folio of the stay
                ISNULL(COALESCE(cco.credit_limit_paise, co.credit_limit_paise), 0),
                cf.folio_id,
                ISNULL((SELECT SUM(c.amount_paise + c.tax_paise) FROM bill.charge c WHERE c.folio_id = cf.folio_id), 0)
                - ISNULL((SELECT SUM(CASE WHEN x.kind IN ('payment','deposit-apply','company-credit','ota-credit','guest-credit') THEN x.amount_paise WHEN x.kind = 'refund' THEN -x.amount_paise ELSE 0 END)
-                           FROM pay.receipt x WHERE x.folio_id = cf.folio_id), 0)
+                           FROM pay.receipt x WHERE x.folio_id = cf.folio_id), 0),
+               ISNULL((SELECT SUM(CASE WHEN x.kind = 'deposit' THEN x.amount_paise WHEN x.kind = 'deposit-return' THEN -x.amount_paise ELSE 0 END) FROM pay.receipt x WHERE x.folio_id = cf.folio_id), 0) -- SF2B-MOVE (SFQ-12): the company folio's own deposit
           FROM inv.reservation r
           JOIN bill.folio f ON f.reservation_id = r.reservation_id AND f.folio_seq = 1 -- F8-SF-SERVER: one row per reservation
           JOIN gst.stay s ON s.reservation_id = r.reservation_id AND s.status = 'InHouse'
@@ -426,8 +427,9 @@ public sealed class HighBalanceReport(SqlPlatform platform, ISettingsReader? set
             // F8-INT · R6: a split stay with a company folio tests that folio against the limit and the rest (guest folios) against the threshold.
             var split = !rd.IsDBNull(8);
             var cfBalance = split ? rd.GetInt64(9) : 0;
-            var overBy = split ? MeasDailyRules.HighBalanceSplitOverBy(cfBalance, limit, balance - cfBalance, threshold) : Math.Max(0, balance - allowed);
-            var reasons = split ? MeasDailyRules.HighBalanceSplitReasons(cfBalance, limit, balance - cfBalance, threshold, days) : MeasDailyRules.HighBalanceReasons(hasCo, balance, deposit, limit, threshold, days);
+            var cfAllowed = split ? limit + rd.GetInt64(10) : limit; // SF2B-MOVE (SFQ-12): the company folio's own deposit counts on top of the limit, as on a single stay
+            var overBy = split ? MeasDailyRules.HighBalanceSplitOverBy(cfBalance, cfAllowed, balance - cfBalance, threshold) : Math.Max(0, balance - allowed);
+            var reasons = split ? MeasDailyRules.HighBalanceSplitReasons(cfBalance, cfAllowed, balance - cfBalance, threshold, days) : MeasDailyRules.HighBalanceReasons(hasCo, balance, deposit, limit, threshold, days);
             rows.Add(Row(new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["room"] = rd.GetString(0), ["guest"] = GuestsSql.Str(rd, 1), ["company"] = GuestsSql.Str(rd, 2), ["daysInHouse"] = (long)days, ["balance"] = balance, ["deposit"] = deposit, ["limit"] = limit,

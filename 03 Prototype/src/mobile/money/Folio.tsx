@@ -11,7 +11,7 @@ import {FolioApprovalRow} from '../../features/folio/modals';
 import {bookingActionSlots} from '../../app/registry';
 import {mmBalanceHero} from './logic';
 // F8-SF-UI
-import {sfIsSplit,sfView,sfIssueInvoiceDue} from '../../services/mock';
+import {sfIsSplit,sfView,sfIssueInvoiceDue,sfMoveNote,sfMoveRefusal} from '../../services/mock';
 import {SfSwitcher,SfFolioBar} from '../../features/folio/Split';
 import {sfCurrent,sfOpen} from '../../features/folio/SplitLogic';
 // F8-SF-UI end
@@ -79,9 +79,10 @@ export function MmFolioSheet({id}:{id?:string}){
         <button key={k} role="tab" type="button" aria-selected={tab===k} className={tab===k?'on':''} onClick={()=>setTab(k)}>{l}<b>{c}</b></button>)}
     </div>
     <div role="tabpanel" className="mm-tabpanel">
-      {tab==='charges'&&(b.lines.length?b.lines.map(l=>{const reversed=folioLineReversed(b,l.id),tax=lineTax(l);
+      {tab==='charges'&&(b.lines.length?b.lines.map(l=>{const reversed=folioLineReversed(b,l.id),tax=lineTax(l),mv=sfIsSplit(b0)?sfMoveNote(s,b0,l):undefined; // SF2B-MOVE
         return <div key={l.id} className={'mm-row'+(reversed||l.reversalOf?' mm-muted':'')}>
-          <div className="mm-row-main"><strong>{l.label}</strong><small>{shortDate(l.date)} · {l.kind}{l.reversalOf?' · reversal':''}{reversed?' · reversed':''}{s.closedDates.includes(l.date)?' · closed date':''}</small>
+          <div className="mm-row-main"><strong>{l.label}</strong><small>{shortDate(l.date)} · {l.kind}{l.reversalOf&&!l.movedTo?' · reversal':''}{reversed&&!mv?' · reversed':''}{s.closedDates.includes(l.date)?' · closed date':''}{mv?` · ${mv.text}${mv.approver?' · approved by '+userName(mv.approver):''}`:''}</small>
+            {b0.status==='In house'&&sfIsSplit(b0)&&permission('billing')&&!sfMoveRefusal(b0,l)&&<button type="button" className="text-btn mm-inline-btn" disabled={busy} onClick={()=>open({type:'sf-move',id:b0.id,room:l.id})}>Move to another folio</button>}{/* SF2B-MOVE */}
             {active&&rbacCanRequestCorrection(s,uid)&&!reversed&&folioLineCorrectable(s,b,l)&&<button type="button" className="text-btn mm-inline-btn" disabled={busy} onClick={()=>open({type:'correction',id:b.id,room:l.id})}><PencilLine size={14}/> Request correction</button>}</div>
           <div className="mm-row-amt"><strong className="number">{money(l.amount)}</strong><small className="number">tax {money(tax)}</small></div></div>;})
         :<Empty title="No charges yet" body="Room nights are posted by the nightly audit."/>)}

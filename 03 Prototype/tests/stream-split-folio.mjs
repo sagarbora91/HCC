@@ -49,7 +49,7 @@ export async function register({test,M,assert}){
     assert.equal(bk(s,id).lines.at(-1).folio,'B');
   });
 
-  test('[F8-SF-DOMAIN] refusals: SF_PAYER_KIND, SF_COMPANY_FOLIO, SF_ROUTE_TAKEN, SF_FOLIO_LIMIT, SF_FOLIO_UNKNOWN, SF_FOLIO_NOT_EMPTY, SF_DEPOSIT_FOLIO, cash on a company folio',()=>{
+  test('[F8-SF-DOMAIN] refusals: SF_PAYER_KIND, SF_COMPANY_FOLIO, SF_ROUTE_TAKEN, SF_FOLIO_LIMIT, SF_FOLIO_UNKNOWN, SF_FOLIO_NOT_EMPTY, cash on a company folio (SFQ-12: deposits on any folio)',()=>{
     let {s,id,co}=stay();
     assert.equal(reason(()=>execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'group',name:'X'},routes:[]})),'SF_PAYER_KIND');
     s=open(s,id,co);
@@ -65,7 +65,10 @@ export async function register({test,M,assert}){
     assert.equal(reason(()=>execute(s,'owner',{type:'SF_FOLIO_REMOVE',id,folio:'C'})),'SF_FOLIO_NOT_EMPTY');
     s=execute(s,'owner',{type:'SF_FOLIO_REMOVE',id,folio:'D'});
     assert.equal(reason(()=>execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'guest',name:'Cousin'},routes:[]})),'SF_FOLIO_LIMIT','a removed letter is not reused');
-    assert.equal(reason(()=>execute(s,'owner',{type:'PAYMENT',id,kind:'deposit',amount:100000,method:'UPI',reference:'UPI-1',folio:'B'})),'SF_DEPOSIT_FOLIO');
+    // SF2B-MOVE (owner 2 Dec 2026, SFQ-12): a deposit sits on the folio of whoever paid it, so folio B takes a (non-cash) deposit; the old SF_DEPOSIT_FOLIO refusal is gone
+    s=execute(s,'owner',{type:'PAYMENT',id,kind:'deposit',amount:100000,method:'UPI',reference:'UPI-1',folio:'B'});
+    assert.equal(bk(s,id).receipts.at(-1).folio,'B');
+    assert.equal(reason(()=>execute(s,'owner',{type:'PAYMENT',id,kind:'deposit',amount:100000,method:'Cash',folio:'B'})),'SF_COMPANY_FOLIO','no cash deposit on a company folio');
     assert.equal(reason(()=>execute(s,'owner',{type:'PAYMENT',id,amount:100000,method:'Cash',folio:'B'})),'SF_COMPANY_FOLIO');
     s=execute(s,'owner',{type:'PAYMENT',id,amount:100000,method:'UPI',reference:'UPI-2',folio:'B'});
     assert.equal(bk(s,id).receipts.at(-1).folio,'B');

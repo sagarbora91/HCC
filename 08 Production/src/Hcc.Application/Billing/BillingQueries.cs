@@ -21,8 +21,18 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
         if (snap is null || snap.Header.PropertyId != caller.PropertyId) throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
         var now = clock.GetUtcNow().UtcDateTime;
         var figures = FolioStatement.Compute(snap.Lines, snap.Receipts);
-        var lines = snap.Lines.Select(l => new FolioLineView(l.ChargeId, BillingCodes.Code(l.Kind), l.ServiceDate, l.Label, l.Amount.Value, l.TaxBps, l.Tax.Value,
-            l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId))).ToList();
+        var moves = await store.ChargeMovesAsync(folioId, ct).ConfigureAwait(false); // SF2B-MOVE
+        string By(ChargeMoveLink m) => m.ApprovedByName is { Length: > 0 } n ? " · approved by " + n : "";
+        var lines = snap.Lines.Select(l =>
+        {
+            var m = moves.FirstOrDefault(x => x.OriginalChargeId == l.ChargeId || x.ReversalChargeId == l.ChargeId || x.NewChargeId == l.ChargeId);
+            var movedTo = m is not null && m.ReversalChargeId == l.ChargeId ? m.NewChargeId : (long?)null;
+            var movedFrom = m is not null && m.NewChargeId == l.ChargeId ? m.OriginalChargeId : (long?)null;
+            var note = m is null ? null : m.OriginalChargeId == l.ChargeId ? $"Moved to folio {m.ToLetter}{By(m)}"
+                : m.ReversalChargeId == l.ChargeId ? $"Reversal of the move to folio {m.ToLetter}{By(m)}" : $"Moved from folio {m.FromLetter}{By(m)}";
+            return new FolioLineView(l.ChargeId, BillingCodes.Code(l.Kind), l.ServiceDate, l.Label, l.Amount.Value, l.TaxBps, l.Tax.Value,
+                l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId), movedTo, movedFrom, note, m?.ApprovedBy);
+        }).ToList();
         var receipts = snap.Receipts.Select(r =>
         {
             var refunded = FolioStatement.RefundedAgainst(snap.Receipts, r.ReceiptId);

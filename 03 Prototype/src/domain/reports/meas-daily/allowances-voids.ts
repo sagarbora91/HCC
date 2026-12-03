@@ -23,6 +23,7 @@ export function allowanceEntries(s:State):Entry[]{
   for(const b of s.bookings){
     const bill=bookingNo(b);
     for(const l of b.lines){
+      if(l.movedFrom||l.movedTo)continue; // SF2B-MOVE (SFQ-5): a charge moved to another folio is a reversal + identical line, not a void, correction or second discount
       if(l.kind==='discount'&&!l.reversalOf){
         const low=l.label.toLowerCase(),reason=tail(l.label);
         const ap=s.approvals.find(a=>a.booking===b.id&&a.kind===undefined&&(a.status==='Executed'||a.status==='Approved')&&a.reason===reason&&a.amount===-l.amount);

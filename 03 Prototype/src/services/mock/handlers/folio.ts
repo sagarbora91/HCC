@@ -29,7 +29,7 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).
 import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolio,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
-import {sfFail} from './folio-split';
+import {sfFail,sfMoveRun} from './folio-split'; // SF2B-MOVE: sfMoveRun
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
 /** The folio a command names (`cmd.folio`), else `fallback`; refused SF_FOLIO_UNKNOWN when it is not an open folio of the stay. */
@@ -136,16 +136,17 @@ const PAYMENT:Handler=k=>{
   const sum=tenders.reduce((a,t)=>a+t.amount,0);
   assert(sum===cmd.amount,`Tender rows total ${money(sum)} but the payment amount is ${money(cmd.amount)}. They must be equal.`);
   if(kind==='deposit-return'){const ld=x.receipts.find(r=>r.kind==='deposit'&&cbIsLocked(s,r.date));assert(!ld,cbLockedMessage(ld?.date??'','returning a deposit taken on that day'),'DAY_CLOSED');} // DEC-065
-  if(kind==='deposit-return')assert(cmd.amount<=totals(x).deposit,'Return cannot exceed the deposit held.');
+  // SF2B-MOVE (owner 2 Dec 2026, SFQ-12): a deposit is returned from the folio of whoever paid it, up to that folio's own deposit (below, after the folio is known)
   // ACC-2 flows (contract §7, rulebook B9): cash from the guest at or above ₹2,00,000 on a day or for the booking is refused (CASH_LIMIT).
   if(kind!=='deposit-return'){const cash=tenders.filter(t=>mnyIsDrawer(s,t.method)).reduce((a,t)=>a+t.amount,0);if(cash)accCashEnforce(s,{kind:'receipt',party:'booking:'+x.id,scope:'booking:'+x.id,amount:cash});}
   // AF-PAY08: after the hard cash cap (ACC-2 B9, a refusal of its own) so a cap test keeps its own message; before anything is written
   // F8-SF-DOMAIN · PAYMENT {folio?}: receipt table (SF-CONTRACT §3) and the duplicate guard per folio
   const fol=cmdFolio(k,x);
   if(sfIsSplit(x)){
-    if(fol!==SF_PRIMARY&&(kind==='deposit'||kind==='deposit-return'))sfFail('VALIDATION','SF_DEPOSIT_FOLIO','Deposits are held on folio A only.');
+    // SF2B-MOVE (SFQ-12): deposit and deposit-return are allowed on any folio (the payer's); no cash deposit on a company folio (DEC-076, the rule below)
     if(sfFolio(x,fol)?.payer.kind==='company'&&tenders.some(t=>mnyIsDrawer(s,t.method)))sfFail('VALIDATION','SF_COMPANY_FOLIO','A company folio is not paid in cash (DEC-076): use bank transfer, UPI or card.');
   }
+  if(kind==='deposit-return')assert(cmd.amount<=totals(sfView(x,fol)).deposit,'Return cannot exceed the deposit held.'+(sfIsSplit(x)?` (folio ${fol} holds ${money(totals(sfView(x,fol)).deposit)})`:'')); // SF2B-MOVE: that folio's own deposit
   dupGuard(k,sfView(x,fol),kind,tenders);
   // F8-SF-DOMAIN end
   const group=tenders.length>1?id('TND'):undefined;
@@ -347,6 +348,13 @@ const APPROVAL:Handler=k=>{
       const on=l!.date<s.date&&closingReopened(s)?.date===l!.date?l!.date:s.date;
       x!.lines.push({id:lid,label:'Reversal · '+l!.label+' · '+a!.reason,amount:-l!.amount,date:on,kind:'adjustment',taxBps:l!.taxBps,reversalOf:l!.id,approvalId:a!.id});
       x!.version++;a!.status='Executed';extra=' · reversal '+lid+' posted'+(on!==s.date?' on reopened day '+on:'');
+    }else if(kind==='line-move'){
+      // SF2B-MOVE (owner 2 Dec 2026, SFQ-5): a Manager or the Owner decides a move of a posted charge to another folio; the move itself is atomic
+      assert(user.role==='Owner'||user.role==='Manager','A move of a charge to another folio is approved by a Manager or the Owner.','FORBIDDEN');
+      assert(x,'Booking not found.','NOT_FOUND');financial(x!);stale();
+      const m=(a!.meta??{}) as Record<string,unknown>;
+      extra=' · '+sfMoveRun(k,x!,[String(a!.target),...(Array.isArray(m.alsoMove)?(m.alsoMove as unknown[]).map(String):[])],String(m.toFolio),a!.reason,a!.id);
+      a!.status='Executed';
     }else if(kind==='credit-note'){
       assert(x&&x.status==='Departed','A credit note applies only to a departed stay.','INVALID_TRANSITION');stale();
       const fol=sfIsSplit(x!)?metaFolio(a!):SF_PRIMARY,xv=sfView(x!,fol); // F8-SF-DOMAIN: the credited folio (SF-CONTRACT §6); identity on a single-folio stay
@@ -425,7 +433,7 @@ const CHECKOUT:Handler=k=>{
       detail+=gcrCheckout(k,x,f.id);
       assert(totals(sfView(x,f.id)).balance===0,`Settle folio ${f.id} (${f.payer.name}) exactly before checkout. Refund any excess receipt.`,'INVALID_TRANSITION');
     }
-    assert(totals(x).deposit===0,'Return the refundable deposit before checkout.','INVALID_TRANSITION');
+    for(const f of sfFolios(x))assert(totals(sfView(x,f.id)).deposit===0,`Return or apply the refundable deposit held on folio ${f.id} (${f.payer.name}) before checkout.`,'INVALID_TRANSITION'); // SF2B-MOVE (SFQ-12): each folio's own deposit
     const pending=s.approvals.filter(a=>a.booking===x.id&&a.status==='Pending'&&!folioApprovalExpired(s,a));
     assert(!pending.some(a=>folioKind(a)==='discount'),'Resolve the pending discount request before checkout.','INVALID_TRANSITION');
     assert(!pending.length,'Resolve the pending approval request on this folio before checkout.','INVALID_TRANSITION');

@@ -45,6 +45,23 @@ public interface ISplitFolioStore
 
     /// <summary>D7 figures of the reservation's company folio (exposure query of SqlCompanyCreditStore, F8 block).</summary>
     Task<SplitFolioCredit> CompanyFolioCreditAsync(ICommandTransaction tx, int propertyId, long companyId, long reservationId, long folioId, CancellationToken ct);
+
+    // SF2B-MOVE (SFQ-5): the link table bill.charge_move (4953). Default bodies keep a store without moves compiling; the SQL adapter overrides them.
+    /// <summary>The approval id of a posted charge (a moved discount keeps its own approver), or null.</summary>
+    Task<long?> ChargeApprovalIdAsync(ICommandTransaction tx, long chargeId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
+
+    /// <summary>Appends the bill.charge_move row of one moved charge: original, its reversal and the identical new line.</summary>
+    Task InsertMoveAsync(ICommandTransaction tx, int propertyId, long reservationId, long originalChargeId, long reversalChargeId, long newChargeId, long fromFolioId, long toFolioId,
+        long approvalId, string reason, int movedBy, int approvedBy, DateTime utc, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
+
+    /// <summary>Files what a pending 'line-move' approval will do (folio to move to, discount lines that move with the charge).</summary>
+    Task InsertMoveRequestAsync(ICommandTransaction tx, long approvalId, long toFolioId, IReadOnlyList<long> alsoChargeIds, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
+
+    /// <summary>Copies the bill.charge_catalogue link (extra item / meal plan / discount reason, quantity) of the original to the new line.</summary>
+    Task CopyChargeCatalogueAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
+
+    Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
+    // /SF2B-MOVE
 }
 
 /// <summary>
@@ -173,3 +190,174 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
         SplitFolioRules.EnsureCompanyCredit(companyId, cr.Company, cr.Limit, cr.UsedWithoutFolio, cr.FolioEstimate);
     }
 }
+
+// SF2B-MOVE · MoveFolioCharge (SFQ-5, owner 2 Dec 2026; SF-CONTRACT deviation 6 rewritten). A posted charge never changes its folio (bill.charge is append-only),
+// so a move is a reversal on the source folio plus an identical new line on the target, in ONE transaction, linked in bill.charge_move (4953). Both rows keep
+// the original's kind, date of supply, net, tax_bps snapshot and tax (the reversal is the exact negative) and their GST snapshot: the stay's totals, revenue by
+// kind and date, GST and the accounting vouchers (ChargePosted carries the original's kind, so the ledgers net out) do not change, only the folio split does.
+// A caller who holds PERM-APR-001 (Manager, Owner) approves in the same step; anyone else files a 'line-move' approval (bill.approval) that a Manager or the
+// Owner decides through DecideApproval (this class is the ILfApprovalHandler). The pair is not a correction or a void: reports skip it through bill.charge_move.
+/// <summary>MoveFolioCharge and the decision of its 'line-move' approval.</summary>
+public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy policy, ISplitFolioStore split, IBillingStore billing, TimeProvider clock,
+    Hcc.Application.Tax.IGstChargeSnapshots? gstSnapshots = null, Hcc.Application.Closing.IBusinessDayGuard? days = null,
+    Hcc.Application.Accounting.IAccountingDayHooks? dayHooks = null, Hcc.Application.Accounting.IYearLockGuard? years = null) : ILfApprovalHandler
+{
+    public const string OpMove = "MoveFolioCharge";
+
+    public AdjustmentAction Action => AdjustmentAction.LineMove;
+
+    private DateTime Now => clock.GetUtcNow().UtcDateTime;
+
+    private static string N(long v) => v.ToString(CultureInfo.InvariantCulture);
+
+    private static string Clip(string s) => s.Length <= 200 ? s : s[..200];
+
+    private sealed record Plan(IReadOnlyList<(PostedLine Line, FolioRef Folio)> Lines, FolioRef To, FolioRef From, string Reason);
+
+    private async Task<Plan> PlanAsync(ICommandTransaction tx, int propertyId, SplitFolioStay stay, IReadOnlyList<long> chargeIds, int toSeq, string? reason, CancellationToken ct)
+    {
+        if (days is not null) await days.EnsureBusinessDayOpenAsync(tx, propertyId, ct).ConfigureAwait(false); // the current business day must be open (the prototype's open())
+        var all = new List<(PostedLine Line, FolioRef Folio)>();
+        foreach (var f in stay.Snapshot.Folios.OrderBy(x => x.Seq))
+            foreach (var l in await billing.LinesAsync(tx, f.FolioId, ct).ConfigureAwait(false)) all.Add((l, f));
+        var reversed = all.Where(x => x.Line.ReversesChargeId is not null).Select(x => x.Line.ReversesChargeId!.Value).ToHashSet();
+        var picked = new List<(PostedLine Line, FolioRef Folio)>();
+        foreach (var id in chargeIds)
+        {
+            var hit = all.FirstOrDefault(x => x.Line.ChargeId == id);
+            if (hit.Line is null) throw SplitFolioRules.Refuse(HccErrorCode.NOT_FOUND, SplitFolioRules.MoveLine, "The posted line to move was not found on this stay.");
+            picked.Add(hit);
+        }
+
+        var anyInvoiced = false;
+        foreach (var f in stay.Snapshot.Live)
+            if ((await split.FolioUseAsync(tx, f.FolioId, ct).ConfigureAwait(false)).Invoiced) anyInvoiced = true;
+        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps)).ToList();
+        var to = SplitFolioRules.EnsureCanMove(stay.Snapshot, stay.Status, anyInvoiced, reason, toSeq, movable);
+        // The pair keeps the date of supply, so a line dated in a locked accounting day (a locked GST month locks every day of it) or a locked financial year is refused.
+        foreach (var d in picked.Select(x => x.Line.ServiceDate).Distinct())
+        {
+            if (dayHooks is not null && await dayHooks.IsLockedAsync(tx, propertyId, d, ct).ConfigureAwait(false)) throw SplitFolioRules.LockedPeriod(d, "accounting day or GST month");
+            if (years is not null && await years.LockedFyAsync(tx, propertyId, d, ct).ConfigureAwait(false) is { } fy) throw SplitFolioRules.LockedPeriod(d, "financial year " + fy);
+        }
+
+        return new Plan(picked, to, picked[0].Folio, (reason ?? "").Trim());
+    }
+
+    /// <summary>Posts the reversal and the identical new line of every planned charge, links them, bumps both folios, re-checks D7 on the company folio.</summary>
+    private async Task<IReadOnlyList<ChargeMoved>> ApplyAsync(ICommandTransaction tx, int propertyId, SplitFolioStay stay, Plan plan, long approvalId, int requestedBy, int approvedBy, CancellationToken ct)
+    {
+        var now = Now;
+        var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, stay.ReservationId, ct).ConfigureAwait(false);
+        var moved = new List<ChargeMoved>();
+        foreach (var (l, from) in plan.Lines)
+        {
+            var reversal = new NewCharge(from.FolioId, l.Kind, l.ServiceDate, Clip($"Moved to folio {plan.To.Letter} · {l.Label}"), -l.Amount, l.TaxBps, -l.Tax, l.ChargeId, approvalId, requestedBy, now, ExplicitFolio: true);
+            var reversalId = await billing.InsertChargeAsync(tx, reversal, ct).ConfigureAwait(false);
+            var ownApproval = await split.ChargeApprovalIdAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
+            var copy = new NewCharge(plan.To.FolioId, l.Kind, l.ServiceDate, l.Label, l.Amount, l.TaxBps, l.Tax, null, ownApproval, requestedBy, now, ExplicitFolio: true);
+            var newId = await billing.InsertChargeAsync(tx, copy, ct).ConfigureAwait(false);
+            await split.CopyChargeCatalogueAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // the extra item / meal plan / quantity of the original
+            if (gstSnapshots is not null)
+            {
+                var o = await gstSnapshots.FindAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
+                if (o is not null)
+                {
+                    await gstSnapshots.RecordAsync(tx, new Hcc.Application.Tax.GstChargeSnapshot(reversalId, o.Category, o.Bps, o.Itc, -o.Tax, -o.Cgst, -o.Sgst, "Moved to folio " + plan.To.Letter + " · reversal of charge " + N(l.ChargeId)), ct).ConfigureAwait(false);
+                    await gstSnapshots.RecordAsync(tx, new Hcc.Application.Tax.GstChargeSnapshot(newId, o.Category, o.Bps, o.Itc, o.Tax, o.Cgst, o.Sgst, o.Rule), ct).ConfigureAwait(false);
+                }
+            }
+
+            await split.InsertMoveAsync(tx, propertyId, stay.ReservationId, l.ChargeId, reversalId, newId, from.FolioId, plan.To.FolioId, approvalId, plan.Reason, requestedBy, approvedBy, now, ct).ConfigureAwait(false);
+            // The accounting projector books each ChargePosted by its kind: the reversal carries the ORIGINAL's kind with a negative amount, so every ledger nets out.
+            await tx.PublishAsync("ChargePosted", from.FolioId, new { folioId = from.FolioId, chargeId = reversalId, kind = BillingCodes.Code(l.Kind), serviceDate = l.ServiceDate, amountPaise = -l.Amount.Value, taxPaise = -l.Tax.Value }, ct).ConfigureAwait(false);
+            await tx.PublishAsync("ChargePosted", plan.To.FolioId, new { folioId = plan.To.FolioId, chargeId = newId, kind = BillingCodes.Code(l.Kind), serviceDate = l.ServiceDate, amountPaise = l.Amount.Value, taxPaise = l.Tax.Value }, ct).ConfigureAwait(false);
+            moved.Add(new ChargeMoved(l.ChargeId, reversalId, newId, from.Seq, plan.To.Seq));
+        }
+
+        foreach (var fid in plan.Lines.Select(x => x.Folio.FolioId).Append(plan.To.FolioId).Distinct()) await billing.TouchFolioAsync(tx, fid, ct).ConfigureAwait(false);
+        await CompanyFolioPostingGuard.AfterAsync(split, tx, propertyId, d7, ct).ConfigureAwait(false); // D7: a move onto a company folio over its limit is refused, no override
+        await tx.AuditAsync("CHARGE_MOVED", "reservation-" + N(stay.ReservationId),
+            $"{string.Join(" + ", plan.Lines.Select(x => $"{x.Line.Label} {x.Line.Amount}"))} · folio {plan.From.Letter} → {plan.To.Letter} · approval {N(approvalId)} · requested by {requestedBy}, approved by {approvedBy} · {plan.Reason}", ct).ConfigureAwait(false);
+        return moved;
+    }
+
+    public async Task<CommandResult<MoveFolioChargeResult>> MoveAsync(CommandContext ctx, MoveFolioChargeRequest req, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(req);
+        await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, BillingPermissions.ChargePost, ct: ct).ConfigureAwait(false);
+        // The decision right is PERM-APR-001 (Manager, Owner): holding it, the requester approves in the same step; Reception, Cashier and the rest only file the request.
+        var approves = await policy.HasAsync(ctx.PropertyId, ctx.PrincipalId, BillingPermissions.ApprovalDecide, null, ct).ConfigureAwait(false);
+        return await runner.RunAsync(ctx with { Operation = OpMove }, req, async (tx, c) =>
+        {
+            var stay = await split.LockStayAsync(tx, ctx.PropertyId, req.ReservationId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
+            var ids = new List<long> { req.ChargeId };
+            ids.AddRange((req.AlsoMoveChargeIds ?? []).Where(x => x != req.ChargeId));
+            var plan = await PlanAsync(tx, ctx.PropertyId, stay, ids, req.ToFolioSeq, req.Reason, c).ConfigureAwait(false);
+            var first = plan.Lines[0].Line;
+            var amount = new Paise(plan.Lines.Sum(x => Math.Abs(x.Line.Amount.Value)));
+            var now = Now;
+            var header = await billing.LockFolioAsync(tx, plan.From.FolioId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
+            var existing = await billing.ApprovalsForFolioAsync(tx, plan.From.FolioId, c).ConfigureAwait(false);
+            if (existing.Any(a => a.Action == AdjustmentAction.LineMove && a.TargetId == first.ChargeId && a.Status == ApprovalStatus.Pending && !ApprovalRules.IsExpired(a.Status, a.Action, a.ExpiresUtc, now)))
+                throw new HccException(HccErrorCode.INVALID_TRANSITION, "A move of this charge is already waiting for approval.");
+            var (approvalId, approvalVersion) = await billing.InsertApprovalAsync(tx, new NewApproval(ctx.PropertyId, AdjustmentAction.LineMove, plan.From.FolioId, null, "charge", first.ChargeId,
+                amount, header.Version, null, null, plan.Reason, ctx.PrincipalId, now, now + ApprovalRules.TimeToLive), c).ConfigureAwait(false);
+            await split.InsertMoveRequestAsync(tx, approvalId, plan.To.FolioId, ids.Skip(1).ToList(), c).ConfigureAwait(false);
+            if (!approves)
+            {
+                await tx.AuditAsync("CHARGE_MOVE_REQUESTED", "approval-" + N(approvalId), $"{first.Label} {first.Amount} · folio {plan.From.Letter} → {plan.To.Letter} · {plan.Reason}", c).ConfigureAwait(false);
+                await tx.PublishAsync("ApprovalRequested", approvalId, new { approvalId, action = "line-move", folioId = plan.From.FolioId, amountPaise = amount.Value }, c).ConfigureAwait(false);
+                return new MoveFolioChargeResult("PendingApproval", approvalId, []);
+            }
+
+            var moved = await ApplyAsync(tx, ctx.PropertyId, stay, plan, approvalId, ctx.PrincipalId, ctx.PrincipalId, c).ConfigureAwait(false);
+            // Same-step approval by the requester: the table forbids deciding one's own request (CK_approval_sod_decide), so decided_by stays empty and the move is
+            // recorded as executed by the Manager / Owner (bill.charge_move.approved_by = the caller; the audit line says so).
+            await billing.UpdateApprovalAsync(tx, approvalId, approvalVersion, new ApprovalChange(ApprovalStatus.Executed, null, now, "Approved in the same step by the requester (Manager / Owner)", ctx.PrincipalId, now, moved[0].NewChargeId), c).ConfigureAwait(false);
+            return new MoveFolioChargeResult("Moved", approvalId, moved);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Decides a pending 'line-move' approval inside the DecideApproval transaction (<see cref="ILfApprovalDecisions"/>).</summary>
+    public async Task<ApprovalResult> DecideAsync(ICommandTransaction tx, Caller caller, ApprovalRow peek, bool approve, string reason, string expectedVersion, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(tx);
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(peek);
+        // Lock order as MoveAsync: the stay (its folios) first, then the folio, then the approval.
+        var folioPeek = await billing.ReadFolioAsync(peek.FolioId!.Value, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
+        var stay = await split.LockStayAsync(tx, caller.PropertyId, folioPeek.Header.ReservationId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
+        var f = await billing.LockFolioAsync(tx, peek.FolioId!.Value, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
+        var a = (await billing.LockApprovalAsync(tx, peek.ApprovalId, ct).ConfigureAwait(false))!;
+        BillingService.EnsureVersion(a.Version, expectedVersion, "The approval request");
+        var now = Now;
+        var expired = ApprovalRules.IsExpired(a.Status, a.Action, a.ExpiresUtc, now);
+        if (a.Status != ApprovalStatus.Pending) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This request is no longer pending.");
+        if (a.RequestedBy == caller.PrincipalId) throw new HccException(HccErrorCode.FORBIDDEN, "You cannot decide your own request (PERM-SOD-001).");
+        await policy.RequireAsync(caller.PropertyId, caller.PrincipalId, BillingPermissions.ApprovalDecide, ct: ct).ConfigureAwait(false);
+        if (!approve || expired)
+        {
+            if (approve) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This request expired (24 hours). Dismiss it and request again.");
+            var status = expired ? ApprovalStatus.Expired : ApprovalStatus.Rejected;
+            var v = await billing.UpdateApprovalAsync(tx, a.ApprovalId, a.Version, new ApprovalChange(status, caller.PrincipalId, now, reason, null, null, null), ct).ConfigureAwait(false);
+            await tx.AuditAsync("APPROVAL_DECIDED", "approval-" + N(a.ApprovalId), $"line-move · {status}" + (reason.Length > 0 ? " · " + reason : ""), ct).ConfigureAwait(false);
+            return new ApprovalResult(a.ApprovalId, "line-move", status.ToString(), a.Amount.Value, v, null, f.Version, null);
+        }
+
+        if (a.TargetVersion != f.Version) throw new HccException(HccErrorCode.STALE_VERSION, "The folio changed after this request. Reject it and request again.");
+        var req = await split.MoveRequestAsync(tx, a.ApprovalId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "The move request is missing.");
+        var toSeq = stay.Snapshot.Folios.FirstOrDefault(x => x.FolioId == req.ToFolioId)?.Seq ?? throw SplitFolioRules.Refuse(HccErrorCode.NOT_FOUND, SplitFolioRules.FolioUnknown, "The folio to move to is no longer on this stay.");
+        var ids = new List<long> { a.TargetId };
+        ids.AddRange(req.AlsoChargeIds);
+        var plan = await PlanAsync(tx, caller.PropertyId, stay, ids, toSeq, a.Reason, ct).ConfigureAwait(false); // every rule again: the stay may have changed since the request
+        var moved = await ApplyAsync(tx, caller.PropertyId, stay, plan, a.ApprovalId, a.RequestedBy, caller.PrincipalId, ct).ConfigureAwait(false);
+        var newVersion = await billing.UpdateApprovalAsync(tx, a.ApprovalId, a.Version, new ApprovalChange(ApprovalStatus.Executed, caller.PrincipalId, now, reason, caller.PrincipalId, now, moved[0].NewChargeId), ct).ConfigureAwait(false);
+        await tx.AuditAsync("APPROVAL_DECIDED", "approval-" + N(a.ApprovalId), $"line-move · approved · moved {moved.Count} charge(s)", ct).ConfigureAwait(false);
+        await tx.PublishAsync("ApprovalDecided", a.ApprovalId, new { approvalId = a.ApprovalId, action = "line-move", status = "Executed", folioId = f.FolioId }, ct).ConfigureAwait(false);
+        var fv = (await billing.LockFolioAsync(tx, f.FolioId, ct).ConfigureAwait(false))!.Version;
+        return new ApprovalResult(a.ApprovalId, "line-move", nameof(ApprovalStatus.Executed), a.Amount.Value, newVersion, moved[0].NewChargeId, fv, null);
+    }
+}
+// /SF2B-MOVE

@@ -17,11 +17,11 @@ import {ApplyDepositPanel,useOtaCredit} from './deposit'; // ACC-2
 import {useCashBlock} from '../../clients/sync/cashier-ui';
 import {recentEqualReceipt,onFolioDuplicate} from '../../domain/streams/folio'; // AF-PAY08
 // F8-SF-UI
-import {sfIsSplit,sfView,sfFolio,sfIssueInvoiceDue} from '../../services/mock';
+import {sfIsSplit,sfView,sfFolio,sfIssueInvoiceDue,sfMoveNote,sfMoveRefusal} from '../../services/mock';
 import type {Booking} from '../../domain/types'; // SF2B-INV
 import {gstAdjustmentMixed,GST_ADJUSTMENT_MIXED_MSG} from '../../domain/gst'; // F8C
-import {SfSwitcher,SfFolioBar,SfCheckoutSheet,SfInvoiceList} from './Split';
-import {sfCurrent,sfFolioOfModal,sfOpen,sfWithFolio,sfSettleSheet,sfFolioPayer,sfDocBooking} from './SplitLogic';
+import {SfSwitcher,SfFolioBar,SfCheckoutSheet,SfInvoiceList,SfApplyDeposits} from './Split';
+import {sfCurrent,sfFolioOfModal,sfOpen,sfWithFolio,sfSettleSheet,sfFolioPayer,sfDocBooking,sfDepositFolio} from './SplitLogic';
 // F8-SF-UI end
 const useBooking=(id:string)=>{const c=useHcc();return {...c,b:c.s.bookings.find(b=>b.id===id)};};
 /** Production only (W4 D1): issue the tax invoice for a departed stay that has none — the step after checkout was refused (e.g. no hotel
@@ -45,7 +45,7 @@ export function FolioApprovalRow({a,showGuest=false}:{a:Approval;showGuest?:bool
   const ownerOnly=RBAC_OWNER_DECIDES.includes(kind)&&user.role!=='Owner';
   const overLimit=kind==='company-credit'&&a.amount>FOLIO_MANAGER_CREDIT_LIMIT&&user.role!=='Owner'||aprLimit!==undefined&&a.amount>aprLimit||ownerOnly;
   const target=kind==='refund'?` · receipt ${a.target}`:kind==='correction'?` · line ${b?.lines.find(l=>l.id===a.target)?.label??a.target}`:kind==='credit-note'&&a.target?` · invoice ${a.target}`:'';
-  const okMsg:Record<string,string>={discount:'Discount approved and posted',refund:'Refund approved — a cashier can now execute it','company-credit':'Company credit approved — it is applied at checkout',correction:'Correction approved — reversal line posted','credit-note':'Credit note approved and issued'};
+  const okMsg:Record<string,string>={'line-move':'Move approved — the charge is now on the other folio',discount:'Discount approved and posted',refund:'Refund approved — a cashier can now execute it','company-credit':'Company credit approved — it is applied at checkout',correction:'Correction approved — reversal line posted','credit-note':'Credit note approved and issued'};
   return <div className="request folio-request">
     <div><strong>{folioKindLabel[kind]??kind} · {money(a.amount)}{showGuest&&b?` · ${b.guest}`:''}</strong>
       <p>{a.id}{showGuest&&b?` · ${bookingRef(b)}`:''}{target} · {a.reason} · requested by {userName(s,a.actor)}{a.approver?` · decided by ${userName(s,a.approver)}`:''}{a.expiresAt&&status==='Pending'?` · expires ${shortDate(a.expiresAt.slice(0,10))} ${a.expiresAt.slice(11)}`:''}</p>
@@ -92,8 +92,9 @@ export function BookingModal({id}:{id:string}){
     <div className="folio-totals"><div><span>Charges + tax</span><strong>{money(t.total)}</strong></div><div><span>Net paid / advance</span><strong>{money(t.paid)}</strong></div><div><span>Deposit held</span><strong>{money(t.deposit)}</strong></div><div className={t.balance>0?'balance-due':'balance-clear'}><span>{t.balance<0?'Credit balance':'Balance due'}</span><strong>{money(t.balance)}</strong></div></div>
     <div className="section-title compact"><h3>{sfIsSplit(b)?`Folio ${fol}`:'Guest folio'}</h3><div className="inline">{active&&act('billing',()=>open(sfOpen(b,'charge',fol)),'Add charge','text-btn')}{active&&rbacCanDiscount(s,uid)&&<button className="text-btn" disabled={busy} onClick={()=>open(sfOpen(b,'discount',fol))}>Discount</button>}{!['Held','Expired','Cancelled','No show'].includes(resStatus(s,b))&&act('payments',()=>open(sfOpen(b,'payment',fol)),'Record payment','btn small-btn')}</div></div>
     <div className="table-wrap folio-table"><table><thead><tr><th>Description</th><th>Service date</th><th>Net amount</th><th>GST</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{v.lines.map(l=>{const reversed=folioLineReversed(b,l.id);
-      return <tr key={l.id} className={reversed||l.reversalOf?'folio-line-muted':''}><td><strong>{l.label}</strong><small>{l.kind}{l.reversalOf?' · reverses '+l.reversalOf:''}{reversed?' · reversed':''}{closed(l.date)?' · closed date (read-only)':''}</small></td><td data-label="Service date">{shortDate(l.date)}</td><td className="number" data-label="Net amount">{money(l.amount)}</td><td className="number" data-label="GST">{money(lineTax(l))}<small>{gstPct(l.taxBps)}</small></td>
-        <td>{reversed?<Pill>Reversed</Pill>:l.reversalOf?<Pill tone="blue">Reversal</Pill>:active&&canCorrect&&folioLineCorrectable(s,b,l)?<button className="text-btn" disabled={busy} onClick={()=>open({type:'correction',id:b.id,room:l.id})}>Correct</button>:null}</td></tr>;})}</tbody></table>{!v.lines.length&&<Empty title="No charges yet" body="Room nights are posted by the nightly audit. Add a service charge if needed."/>}</div>
+      const mv=sfIsSplit(b)?sfMoveNote(s,b,l):undefined; // SF2B-MOVE
+      return <tr key={l.id} className={reversed||l.reversalOf?'folio-line-muted':''}><td><strong>{l.label}</strong><small>{l.kind}{l.reversalOf&&!l.movedTo?' · reverses '+l.reversalOf:''}{reversed&&!mv?' · reversed':''}{closed(l.date)?' · closed date (read-only)':''}{mv?` · ${mv.text}${mv.approver?' · approved by '+userName(s,mv.approver):''}`:''}</small></td><td data-label="Service date">{shortDate(l.date)}</td><td className="number" data-label="Net amount">{money(l.amount)}</td><td className="number" data-label="GST">{money(lineTax(l))}<small>{gstPct(l.taxBps)}</small></td>
+        <td>{reversed?<Pill>{mv?'Moved':'Reversed'}</Pill>:l.reversalOf?<Pill tone="blue">{l.movedTo?'Move':'Reversal'}</Pill>:<>{active&&canCorrect&&folioLineCorrectable(s,b,l)?<button className="text-btn" disabled={busy} onClick={()=>open({type:'correction',id:b.id,room:l.id})}>Correct</button>:null}{b.status==='In house'&&sfIsSplit(b)&&permission('billing')&&!sfMoveRefusal(b,l)&&!folioApprovalsFor(s,b.id).some(a=>a.kind==='line-move'&&a.status==='Pending'&&a.target===l.id)?<button className="text-btn" disabled={busy} onClick={()=>open({type:'sf-move',id:b.id,room:l.id})}>Move</button>:null}</>}</td></tr>;})}</tbody></table>{!v.lines.length&&<Empty title="No charges yet" body="Room nights are posted by the nightly audit. Add a service charge if needed."/>}</div>
     <div className="section-title compact"><h3>Receipts & deposits</h3><span className="muted">Manual demonstration records</span></div>
     <div className="receipt-list">{v.receipts.map(r=>{const refundable=r.kind==='payment'?folioRefundable(s,b,r.id):0,refunded=r.kind==='payment'?folioRefunded(b,r.id):0;
       return <div key={r.id}><span className="receipt-icon"><Receipt size={16}/></span><div><strong>{folioReceiptLabel[r.kind]??r.kind} · {r.method}</strong><small>{r.id} · {shortDate(r.date)} · {r.reference}{r.refundOf?' · refund of '+r.refundOf:''}{r.tenderGroup?' · mixed tender '+r.tenderGroup:''}{refunded?' · refunded '+money(refunded):''}{r.actor?` · by ${userName(s,r.actor)}`:''}</small></div>
@@ -206,7 +207,7 @@ export function CheckoutModal({id}:{id:string}){
   return <><div className="modal-heading"><h2>Ready to say goodbye?</h2><p>Review {b.guest}’s folio before releasing Room {b.room}.</p></div>
     <div className="summary-list co-summary"><div><span>Room nights posted / agreed</span><strong>{n.posted} of {n.agreed}</strong></div><div><span>Total charges including GST</span><strong>{money(t.total)}</strong></div><div><span>Net payments</span><strong>{money(t.paid)}</strong></div><div><span>Outstanding balance</span><strong>{money(t.balance)}</strong></div><div><span>Deposit to return</span><strong>{money(t.deposit)}</strong></div><div><span>Pending approvals</span><strong>{pending.length?pending.map(a=>a.id).join(', '):'None'}</strong></div></div>
     <div className="co-grid"><div className="co-main">{/* F8D-FOLIO: two columns so the task fits without a body scroll */}
-    {split?<><SfCheckoutSheet b={b}/><ApplyDepositPanel b={sfView(b,'A')}/></>:<><ApplyDepositPanel b={b}/>
+    {split?<><SfCheckoutSheet b={b}/><SfApplyDeposits b={b}/></>:<><ApplyDepositPanel b={b}/>
     {ota.node}
     <CompanyCreditPanel b={b}/>{blockers.length>0&&<div className="info-note folio-blockers" role="status"><AlertTriangle size={17}/><div><strong>Checkout is blocked until:</strong><ul>{blockers.map(x=><li key={x}>{x}</li>)}</ul></div></div>}{/* F8E-FIT: the blockers sit in the left column of a plain stay (the right one holds the feedback sheet) */}</>}{/* F8-SF-UI */}
     </div><div className="co-side">
@@ -214,7 +215,7 @@ export function CheckoutModal({id}:{id:string}){
     <FeedbackSheet booking={b.id}/>{/* F4-T3 */}
     </div></div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Review folio</button>
-      {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button className="btn subtle" disabled={busy} onClick={()=>open(sfOpen(b,'payment','A'))}>{split?'Return deposit':'Settle / return deposit'}</button>}
+      {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button className="btn subtle" disabled={busy} onClick={()=>open(sfOpen(b,'payment',sfDepositFolio(b)))}>{split?'Return deposit':'Settle / return deposit'}</button>}
       <button className="btn primary" disabled={busy} onClick={()=>run({type:'CHECKOUT',id:b.id,...(ota.on&&!split?{otaCredit:true}:{}),key:'checkout:'+b.id+(ota.on&&!split?':ota':'')},'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>Confirm checkout <ArrowRight size={16}/></button></div></>;
 }
 export function InvoiceModal({id}:{id:string}){

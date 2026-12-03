@@ -327,7 +327,7 @@ export function adminImpactPreview(s:State,change:
   if(change.kind==='tariff'){
     const rooms=new Set(s.rooms.filter(r=>r.type===change.type).map(r=>r.id));
     const list=s.bookings.filter(b=>isOpen(b)&&rooms.has(b.room)&&b.departure>change.effectiveFrom);
-    const posted=list.reduce((n,b)=>n+b.lines.filter(l=>l.kind==='room').length,0);
+    const posted=list.reduce((n,b)=>n+b.lines.filter(l=>l.kind==='room'&&l.amount>0&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id)).length,0); // SF2B-MOVE: live room lines
     return {openStays:list.length,postedLines:posted,stays:list.map(b=>({id:b.id,guest:b.guest,room:b.room,note:`keeps agreed ${money(b.rate)}/night`})),
       notes:[`${list.length} open stay${list.length===1?'':'s'} in ${change.type} rooms overlap ${change.effectiveFrom} — existing bookings keep their agreed rates`,`${posted} posted room line${posted===1?'':'s'} unchanged`,`New ${change.type} bookings arriving on or after ${change.effectiveFrom} are priced at ${money(change.rate)}/night`]};
   }

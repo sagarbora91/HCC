@@ -2,6 +2,7 @@ using System.Globalization;
 using Hcc.Application.Access;
 using Hcc.Application.Commands;
 using Hcc.Application.Payments;
+using Hcc.Contracts;
 using Hcc.Contracts.Accounting;
 using Hcc.Domain.Accounting;
 using Hcc.Domain.Billing;
@@ -30,7 +31,7 @@ public interface IFolioChannelSource
 /// Journal Dr 1115/&lt;channel code&gt; · Cr 1100 and settled later by RecordOtaPayout.
 /// </summary>
 public sealed class DepositFlowsService(ICommandRunner runner, IBillingStore store, IAccessPolicy policy, IFolioChannelSource channels, TimeProvider clock,
-    Accounting.IAccountingStore? accounting = null)
+    Accounting.IAccountingStore? accounting = null, ISplitFolioStore? split = null)
 {
     /// <summary>Coordinator ruling (28 Oct): <c>Source</c> opening is applied by a Manager / the Owner — PERM-PAY-001 and the opening-balance permission.</summary>
     public const string OpeningPermission = "PERM-ACC-008";
@@ -59,6 +60,14 @@ public sealed class DepositFlowsService(ICommandRunner runner, IBillingStore sto
             var f = await FolioAsync(tx, caller, req.FolioId, ct2).ConfigureAwait(false);
             if (req.ExpectedVersion is not null) BillingService.EnsureVersion(f.Version, req.ExpectedVersion, "The folio");
             if (f.ReservationStatus != "InHouse") throw BillingService.Invalid("Apply the deposit to an in-house stay at check-out.");
+            // SF2B-MOVE (SFQ-12): an advance carried in the opening balance belongs to the guest's folio A; on a split stay no other folio takes it (prototype DEPOSIT_APPLY).
+            if (opening && split is not null)
+            {
+                var stay = await split.LockStayAsync(tx, caller.PropertyId, f.ReservationId, ct2).ConfigureAwait(false);
+                var seq = stay?.Snapshot.Folios.FirstOrDefault(x => x.FolioId == f.FolioId)?.Seq ?? FolioRouting.PrimarySeq;
+                if (stay is { Snapshot.IsSplit: true } && seq != FolioRouting.PrimarySeq)
+                    throw SplitFolioRules.Refuse(HccErrorCode.VALIDATION, SplitFolioRules.FolioUnknown, "An advance carried in the opening balance is applied to folio A (the guest’s) only.");
+            }
             var t = FolioStatement.Compute(await store.LinesAsync(tx, f.FolioId, ct2).ConfigureAwait(false), await store.ReceiptsAsync(tx, f.FolioId, ct2).ConfigureAwait(false));
             if (!opening)
             {

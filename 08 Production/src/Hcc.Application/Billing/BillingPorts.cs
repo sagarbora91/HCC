@@ -120,6 +120,9 @@ public interface ISplitFolioReader
 }
 // F8-SF-SERVER end
 
+/// <summary>SF2B-MOVE: one bill.charge_move row as the folio read needs it (folio letters, approver id and name).</summary>
+public sealed record ChargeMoveLink(long OriginalChargeId, long ReversalChargeId, long NewChargeId, string FromLetter, string ToLetter, int ApprovedBy, string? ApprovedByName);
+
 public sealed record FolioSnapshot(FolioHeader Header, IReadOnlyList<PostedLine> Lines, IReadOnlyList<PostedReceipt> Receipts, IReadOnlyList<ApprovalRow> Approvals);
 
 /// <summary>
@@ -129,6 +132,9 @@ public sealed record FolioSnapshot(FolioHeader Header, IReadOnlyList<PostedLine>
 public interface IBillingStore
 {
     Task<FolioHeader?> LockFolioAsync(ICommandTransaction tx, long folioId, CancellationToken ct);
+
+    /// <summary>SF2B-MOVE (SFQ-5): the moves that start or end on this folio (bill.charge_move, 4953); empty for a store without moves.</summary>
+    Task<IReadOnlyList<ChargeMoveLink>> ChargeMovesAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyList<ChargeMoveLink>>([]);
 
     /// <summary>The reservation's folio id, creating the folio (UPDLOCK + HOLDLOCK on the business key) when none exists yet.</summary>
     Task<long> EnsureFolioAsync(ICommandTransaction tx, long reservationId, CancellationToken ct);
