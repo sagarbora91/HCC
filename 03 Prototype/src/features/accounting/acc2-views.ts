@@ -59,7 +59,7 @@ export const chnPayoutList=(s:State):CHNPayout[]=>[...chnPayouts(s)].sort(newest
 export const chnOpenReceivable=(s:State,channel:string):number=>Math.max(0,accPartyBalance(s,'1115/'+channel));
 export type ChnPayoutCmd={type:'CHN_PAYOUT';channel:string;date:string;statementRef:string;gross:number;commission:number;commissionGst:number;tcs:number;net:number;bank:string;bookings:string[];key?:string};
 /** Ruling 4: `source:'opening'` takes an advance carried in the opening balance (Manager / Owner); default = the stay's own deposit receipts. */
-export type DepositApply={type:'DEPOSIT_APPLY';booking:string;amount:number;source?:'receipts'|'opening';key?:string};
+export type DepositApply={type:'DEPOSIT_APPLY';booking:string;amount:number;source?:'receipts'|'opening';key?:string;folio?:string}; // SF2B-MOVE: folio (SFQ-12)
 /** Why a party (e.g. `1110/<company>`) cannot be retired: its ledger balance (accPartyRetireBlocker). '' = it can. */
 export const accPartyRetireReason=(s:State,partyLedger:string):string=>accIsParty(partyLedger)?accPartyRetireBlocker(s,accControlOf(partyLedger),accPartyIdOf(partyLedger)):'';
 

@@ -4,9 +4,11 @@
 // sfAfterCommand is the routing hook called by services/mock/commands.ts (F8-SF-DOMAIN block) after every handler, before the result is committed.
 import type {Handler,Kit} from '../commands';
 import {HccError,type ErrorCode} from '../../../domain/errors';
-import type {Booking,State,Command} from '../../../domain/types';
+import type {Booking,State,Command,Line} from '../../../domain/types';
 import {totals} from '../../../domain/selectors'; // F8D-LOW (L9)
-import {sfView} from '../../../domain/streams/folio-split'; // F8D-LOW (L9)
+import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
+import {money} from '../../../domain/money'; // SF2B-MOVE
+import {folioExpiresAt,folioApprovalExpired} from '../../../domain/streams/folio'; // SF2B-MOVE
 import {grpCompany,grpSlice,grpExposure,grpCreditRefusal,sfFolioExposure} from '../../../domain/streams/groups';
 import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfNewLineFolio,sfNewReceiptFolio,
   type SFFolio,type SFFolioId,type SFPayer,type SFReason,type SFRouteCategory} from '../../../domain/streams/folio-split';
@@ -113,12 +115,84 @@ const SF_FOLIO_REMOVE:Handler=k=>{
   const f=(x.folios??[]).find(f=>f.id===id&&!f.removedAt);
   if(!f)sfFail('NOT_FOUND','SF_FOLIO_UNKNOWN',`This stay has no open folio ${id||'(none chosen)'}.`);
   if(f!.invoiceNo)sfFail('INVALID_TRANSITION','SF_FOLIO_INVOICED',`Folio ${f!.id} is invoiced (${f!.invoiceNo}).`);
-  if(x.lines.some(l=>l.folio===id)||x.receipts.some(r=>r.folio===id))sfFail('INVALID_TRANSITION','SF_FOLIO_NOT_EMPTY',`Folio ${id} has lines or receipts: only an empty folio is removed.`);
+  if(!sfFolioEmpty(x,id))sfFail('INVALID_TRANSITION','SF_FOLIO_NOT_EMPTY',`Folio ${id} has lines or receipts: only an empty folio is removed (a charge moved away to another folio counts as nothing posted).`); // SF2B-MOVE (SFQ-17 with SFQ-5)
   f!.removedAt=s.clock;syncPrimary(x);x.version++;
   return `${x.id} · folio ${id} (${f!.payer.name}) removed`;
 };
 
-export const handlers:Record<string,Handler>={SF_FOLIO_OPEN,SF_ROUTE_SET,SF_FOLIO_REMOVE};
+// SF2B-MOVE · SF_LINE_MOVE {id, lineId, toFolio, reason, alsoMove?} (owner 2 Dec 2026, SFQ-5; SF-CONTRACT deviation 6 rewritten, §4).
+// A posted line never changes its folio (I6): a move is a REVERSAL on the source folio plus an IDENTICAL new line on the target folio, linked
+// (`movedTo` on the reversal, `movedFrom` on the new line), in one atomic command. Both new rows keep the original's kind, label, date of supply,
+// net amount, taxBps snapshot and so tax to the paisa (the reversal is the exact negative), so stay totals, revenue by kind and date, GST and the
+// accounting vouchers do not change; only the folio split does. Requested by anyone with billing; a Manager or the Owner who requests it approves
+// in the same step, anyone else files a 'line-move' approval that only a Manager or the Owner can decide (Reception alone cannot complete it).
+// A discount line that reduces the moved line is named in `alsoMove` and moves with it. The pair is not a correction or a void in any report.
+export const SF_MOVE_MIN_REASON=10;
+/** Everything SF_LINE_MOVE (and the approval that executes it) checks; returns the lines to move, in order (the named line first). */
+function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:unknown):{lines:Line[];from:string;to:string;reason:string}{
+  const {assert}=k;
+  const reason=txt(reasonRaw);
+  if(x.status==='Departed'||(x.folios??[]).some(f=>f.invoiceNo)||x.invoiceNo)sfFail('INVALID_TRANSITION','SF_MOVE_INVOICED','A charge is moved before check-out only: this stay is departed or already has a tax invoice (use a credit note).');
+  assert(x.status==='In house','A charge is moved while the guest is in house.','INVALID_TRANSITION');
+  if(reason.length<SF_MOVE_MIN_REASON)sfFail('VALIDATION','SF_MOVE_REASON',`Give the reason for moving the charge (at least ${SF_MOVE_MIN_REASON} characters).`);
+  assert(reason.length<=200,'Keep the reason to 200 characters.');
+  const to=txt(toRaw);
+  if(!sfIsSplit(x)||!sfFolios(x).some(f=>f.id===to))sfFail('NOT_FOUND','SF_FOLIO_UNKNOWN',`This stay has no open folio ${to||'(none chosen)'}. Open the folio first (Split bill).`);
+  const lines:Line[]=[];
+  let from='';
+  lineIds.forEach((id,i)=>{
+    const l=x.lines.find(y=>y.id===id);
+    if(!l)sfFail('NOT_FOUND','SF_MOVE_LINE','The posted line to move was not found.');
+    const bad=sfMoveRefusal(x,l!,i>0);
+    if(bad)sfFail('INVALID_TRANSITION','SF_MOVE_LINE',bad);
+    if(i>0&&l!.kind!=='discount')sfFail('INVALID_TRANSITION','SF_MOVE_LINE','Only a discount line moves with the charge it reduces.');
+    const f=sfLineFolio(x,l!);
+    if(i===0)from=f;else if(f!==from)sfFail('INVALID_TRANSITION','SF_MOVE_LINE','A discount moves with its charge only when both are on the same folio.');
+    if(lines.some(y=>y.id===l!.id))sfFail('VALIDATION','SF_MOVE_LINE','A line is named twice.');
+    lines.push(l!);
+  });
+  if(from===to)sfFail('VALIDATION','SF_MOVE_SAME_FOLIO',`The charge is already on folio ${to}.`);
+  return {lines,from,to,reason};
+}
+/** Posts the reversal + the new line of each line in `ids` (validated again: an approval may be decided later) and bumps the stay's version once. */
+export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,approvalId:string):string{
+  const {id}=k;
+  const plan=sfMoveCheck(k,x,ids,to,reason);
+  const done:string[]=[];
+  for(const l of plan.lines){
+    const rid=id('move'),nid=id('line');
+    const {id:_i,reversalOf:_r,folio:_f,movedFrom:_mf,movedTo:_mt,approvalId:origApproval,...rest}=l;void _i;void _r;void _f;void _mf;void _mt;
+    x.lines.push({...rest,id:rid,label:`Moved to folio ${plan.to} · ${l.label}`,amount:-l.amount,reversalOf:l.id,movedTo:nid,approvalId,folio:plan.from});
+    x.lines.push({...rest,id:nid,movedFrom:l.id,...(origApproval?{approvalId:origApproval}:{}),folio:plan.to}); // the new line keeps its own approval (a discount's approver stays the discount's); the move's approver is on the reversal
+    done.push(`${l.label} ${money(l.amount)}`);
+  }
+  x.version++;
+  return `${x.id} · ${done.join(' + ')} moved from folio ${plan.from} to folio ${plan.to} (reversal + identical line, approval ${approvalId})`;
+}
+const SF_LINE_MOVE:Handler=k=>{
+  const {s,cmd,req,b,open,assert,uid,user,id}=k;
+  req('billing');const x=b();open(); // the stay's status is checked by sfMoveCheck (typed reasons)
+  const also=Array.isArray(cmd.alsoMove)?(cmd.alsoMove as unknown[]).map(v=>String(v)):[];
+  const ids=[String(cmd.lineId??''),...also];
+  const plan=sfMoveCheck(k,x,ids,cmd.toFolio,cmd.reason);
+  const first=plan.lines[0];
+  const amount=plan.lines.reduce((a,l)=>a+Math.abs(l.amount),0);
+  const pendingTwin=s.approvals.some(a=>a.booking===x.id&&a.kind==='line-move'&&a.status==='Pending'&&!folioApprovalExpired(s,a)&&(a.target===first.id||((a.meta as Record<string,unknown>|undefined)?.alsoMove as string[]|undefined)?.includes(first.id)));
+  assert(!pendingTwin,'A move of this charge is already waiting for approval.','INVALID_TRANSITION');
+  const aid=id('APR');
+  const base={id:aid,booking:x.id,amount,reason:plan.reason,actor:uid,version:x.version,kind:'line-move',target:first.id,
+    meta:{command:'APPROVAL',folio:plan.from,toFolio:plan.to,...(also.length?{alsoMove:also}:{})}};
+  if(user.role==='Owner'||user.role==='Manager'){
+    // A Manager / Owner who requests the move approves it in the same step: the approval record is written already Executed.
+    s.approvals.push({...base,status:'Executed',approver:uid,decidedAt:s.clock});
+    return sfMoveRun(k,x,ids,plan.to,plan.reason,aid);
+  }
+  s.approvals.push({...base,status:'Pending',expiresAt:folioExpiresAt(s.clock)});
+  return `${x.id} · move of ${first.label} ${money(first.amount)} from folio ${plan.from} to folio ${plan.to} requested · ${aid} · a Manager or the Owner approves it`;
+};
+// /SF2B-MOVE
+
+export const handlers:Record<string,Handler>={SF_FOLIO_OPEN,SF_ROUTE_SET,SF_FOLIO_REMOVE,SF_LINE_MOVE}; // SF2B-MOVE: SF_LINE_MOVE
 
 /**
  * Routing hook (SF-CONTRACT §3 "Prototype mechanism"): runs inside execute() after the handler, on the draft. Only when the command touched

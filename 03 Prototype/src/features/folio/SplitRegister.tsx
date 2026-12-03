@@ -6,6 +6,7 @@ import type {FeatureRegistration} from '../../app/registry';
 import {HccContext,useHcc} from '../../app/context';
 import {MmPayment} from '../../mobile/money/Payment';
 import {SplitBillModal} from './Split';
+import {SfMoveModal} from './SplitMove'; // SF2B-MOVE
 import {sfFolioOfModal} from './SplitLogic';
 import {sfView} from '../../services/mock';
 
@@ -17,6 +18,6 @@ export function SfMmPayment({id}:{id?:string}){
   return <HccContext.Provider value={value}><MmPayment id={id}/></HccContext.Provider>;
 }
 export const registration:FeatureRegistration={
-  modals:{'sf-split':SplitBillModal},
+  modals:{'sf-split':SplitBillModal,'sf-move':SfMoveModal}, // SF2B-MOVE: 'sf-move' = move a posted charge to another folio (SFQ-5)
   mobile:{modals:{payment:p=><SfMmPayment id={p.id}/>}},
 };

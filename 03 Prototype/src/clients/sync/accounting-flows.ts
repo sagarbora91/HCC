@@ -57,7 +57,7 @@ export const accountingFlows:SyncArea={
     {type:'DEPOSIT_APPLY',reload:['bookings'],
       precheck:cmd=>Number.isSafeInteger(cmd.amount)&&(cmd.amount as number)>0?undefined:'Enter an amount greater than zero.',
       async send(c){
-        const id=txt(c.cmd.booking??c.cmd.id),folioId=c.ids.server('folio',id);
+        const id0=txt(c.cmd.booking??c.cmd.id),letter=txt(c.cmd.folio)||'A',id=letter==='A'?id0:`${id0}#${letter}`,folioId=c.ids.server('folio',id); // SF2B-MOVE (SFQ-12): the folio that holds the deposit (B–D are keyed '<booking>#<letter>' as in money-split.ts)
         if(folioId===undefined)throw new HccClientError('INVALID_TRANSITION','This booking has no folio on the server yet — it opens at check-in. Refresh and try again.');
         const tillId=c.ids.server('till','desk');if(tillId===undefined)throw new HccClientError('INVALID_TRANSITION','The cash shift is closed. Open a cashier shift first.');
         const source=txt(c.cmd.source)==='opening'?'opening':null; // coordinator ruling 28 Oct: receipts (default) | opening

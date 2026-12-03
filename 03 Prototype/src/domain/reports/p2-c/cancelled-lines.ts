@@ -18,7 +18,7 @@ export const cancelledLines=registerReport({
     cap92(p);
     const list:{date:string;id:string;booking:string;room:string;item:string;amount:number;by:string;reason:string}[]=[];
     for(const b of s.bookings)for(const r of b.lines){
-      if(!r.reversalOf||r.date<p.from!||r.date>p.to!)continue;
+      if(!r.reversalOf||r.movedTo||r.date<p.from!||r.date>p.to!)continue; // SF2B-MOVE (SFQ-5): the reversal of a move is not a cancelled line
       const orig=b.lines.find(x=>x.id===r.reversalOf);if(!orig)continue;
       const a=r.approvalId?s.approvals.find(x=>x.id===r.approvalId):undefined;
       list.push({date:r.date,id:r.id,booking:b.id,room:b.room,item:orig.label,amount:Math.abs(orig.amount),by:a?userName(s,a.actor):'',reason:a?.reason??''});}

@@ -244,5 +244,16 @@ export const moneySplit:SyncArea={
         const letter=sfLetter(b,c.cmd.folio,'');
         return {result:await c.api.command<SrvFolioCommandResult>('RemoveFolio',{reservationId:serverId(b.id,'Booking'),folioSeq:sfSeq(letter)})};
       }},
+    // SF2B-MOVE (owner 2 Dec 2026, SFQ-5): SF_LINE_MOVE → MoveFolioCharge (a reversal on the source folio + an identical line on the target, atomic;
+    // a Manager / Owner approves in the same step, anyone else files a 'line-move' approval that DecideApproval executes).
+    {type:'SF_LINE_MOVE',reload:FOLIO_SLICES,
+      precheck:cmd=>!text(cmd.lineId)?'Select the posted line to move.':text(cmd.reason).length<10?'Give the reason for moving the charge (at least 10 characters).':undefined,
+      async send(c){
+        const b=bookingOf(c.state,c.cmd.id);if(!b)throw new HccClientError('NOT_FOUND','Booking not found.');
+        const l=b.lines.find(x=>x.id===c.cmd.lineId);if(!l)throw new HccClientError('NOT_FOUND','The posted line to move was not found.');
+        const letter=sfLetter(b,c.cmd.toFolio,''),also=Array.isArray(c.cmd.alsoMove)?(c.cmd.alsoMove as unknown[]).map(v=>serverId(String(v),'Folio line')):[];
+        return {result:await c.api.command('MoveFolioCharge',{reservationId:serverId(b.id,'Booking'),chargeId:serverId(l.id,'Folio line'),toFolioSeq:sfSeq(letter),reason:text(c.cmd.reason),alsoMoveChargeIds:also})};
+      }},
+    // /SF2B-MOVE
   ],
 };

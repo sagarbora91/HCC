@@ -29,13 +29,13 @@ export function highBalanceRows(s:State,threshold:number):RptRow[]{
     // not counted) and the other folios' balance against the threshold; red if either is over. One row per stay, no column change.
     const cf=sfCompanyFolio(b);
     if(cf){
-      const co=grpSlice(s).companies.find(c=>c.id===cf.payer.ref),cl=co?.creditLimit??0,cfBal=totals(sfView(b,cf.id)).balance;
+      const co=grpSlice(s).companies.find(c=>c.id===cf.payer.ref),cl=co?.creditLimit??0,cfTotals=totals(sfView(b,cf.id)),cfBal=cfTotals.balance,cfAllowed=cl+cfTotals.deposit; // SF2B-MOVE (SFQ-12): a deposit sits on the folio of whoever paid it, so the company folio's own deposit is allowed on top of the limit (as on a single stay)
       const guestBal=sfFolios(b).filter(f=>f.id!==cf.id&&!f.removedAt).reduce((a,f)=>a+totals(sfView(b,f.id)).balance,0);
       const why:string[]=[];
-      if(cfBal>cl)why.push('Company folio above its credit limit');
+      if(cfBal>cfAllowed)why.push('Company folio above its credit limit');
       if(guestBal>threshold)why.push(`Guest folio balance above ${rupeesText(threshold)} rupees`);
       if(days>HIGH_BALANCE_DAYS)why.push('Balance older than 2 nights');
-      return {kind:'row' as const,cells:{room:b.room,guest:guestNameOf(s,b),company:co?.name??cf.payer.name,daysInHouse:days,balance:t.balance,deposit:t.deposit,limit:cl,overBy:Math.max(0,cfBal-cl,guestBal-threshold),exception:why.join('; ')}};
+      return {kind:'row' as const,cells:{room:b.room,guest:guestNameOf(s,b),company:co?.name??cf.payer.name,daysInHouse:days,balance:t.balance,deposit:t.deposit,limit:cl,overBy:Math.max(0,cfBal-cfAllowed,guestBal-threshold),exception:why.join('; ')}};
     }
     const allowed=hasCo?t.deposit+limit:threshold;
     const reasons:string[]=[];

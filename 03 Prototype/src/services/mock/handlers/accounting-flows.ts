@@ -21,6 +21,8 @@ import {cxCashBlocked} from '../../../domain/streams/cashout';
 import {mnyIsDrawer} from '../../../domain/streams/money-master';
 import {expSlice,expUdOut,type EXPState} from '../../../domain/streams/expenses-scc';
 import {accLedgerBalanceMap} from '../../../domain/streams/accounting';
+import {sfCmdFolio,sfView,SF_PRIMARY} from '../../../domain/streams/folio-split'; // SF2B-MOVE (SFQ-12)
+import {sfFail} from './folio-split'; // SF2B-MOVE (SFQ-12)
 
 const txt=(v:unknown)=>typeof v==='string'?v.trim():'';
 const bookingOf=(k:Kit):Booking=>{const id=String(k.cmd.booking??k.cmd.id??'');const x=k.s.bookings.find(b=>b.id===id);k.assert(x,'Booking not found.','NOT_FOUND');return x!;};
@@ -36,7 +38,13 @@ export const handlers:Record<string,Handler>={
     open();const x=bookingOf(k);
     assert(x.status==='In house','Apply the deposit to an in-house stay at check-out.','INVALID_TRANSITION');
     positive(cmd.amount);
-    const t=totals(x);
+    // SF2B-MOVE (owner 2 Dec 2026, SFQ-12): on a split stay the deposit is applied to the balance of the folio that holds it (`folio`, default A), never across
+    // folios: the deposit held, the balance due and the receipt are all that folio's. An opening-balance advance belongs to folio A (the guest's) only.
+    const fol=sfCmdFolio(x,cmd.folio);
+    if(fol===false)sfFail('NOT_FOUND','SF_FOLIO_UNKNOWN',`This stay has no open folio ${String(cmd.folio)}.`);
+    const folio=fol||SF_PRIMARY;
+    if(src==='opening'&&folio!==SF_PRIMARY)sfFail('VALIDATION','SF_FOLIO_UNKNOWN','An advance carried in the opening balance is applied to folio A (the guest’s) only.');
+    const t=totals(sfView(x,folio));
     if(src==='receipts'){
       assert(t.deposit>0,'This folio holds no refundable deposit.','INVALID_TRANSITION');
       assert(cmd.amount<=t.deposit,`Apply at most the deposit held (${money(t.deposit)}).`);
@@ -52,9 +60,9 @@ export const handlers:Record<string,Handler>={
     {const own=cxCashBlocked(s,uid);if(own)fail('FORBIDDEN',own.replace('Cash needs','Applying a deposit needs'));}
     const opening=src==='opening';
     const r={id:id('RCPT'),amount:cmd.amount as number,method:opening?'Opening advance applied':'Deposit applied',date:s.date,kind:'deposit-apply' as const,
-      reference:opening?'Advance from the opening balance applied at check-out':'Deposit applied at check-out',actor:uid,...(opening?{depositSource:'opening' as const}:{})};
+      reference:opening?'Advance from the opening balance applied at check-out':'Deposit applied at check-out',actor:uid,...(opening?{depositSource:'opening' as const}:{}),...(x.folios?.length?{folio}:{})};
     x.receipts.push(r);x.version++;
-    const after=totals(x);
+    const after=totals(sfView(x,folio));
     return `${x.id} · ${opening?'opening-balance advance':'deposit'} ${money(r.amount)} applied to the folio (Dr advance deposits · Cr guest ledger) · deposit held ${money(after.deposit)} · balance ${money(after.balance)}`;
   },
   EXP_UD_PAY_REVERSE:k=>{

@@ -13,8 +13,8 @@ import {CompanyCreditPanel} from '../../features/groups/credit';
 import {ApplyDepositPanel,useOtaCredit} from '../../features/folio/deposit'; // ACC-2
 // F8-SF-UI
 import {sfIsSplit,sfView} from '../../services/mock';
-import {SfSwitcher,SfCheckoutSheet,SfInvoiceList} from '../../features/folio/Split';
-import {sfSettleSheet,sfOpen,sfFolioOfModal,sfCurrent} from '../../features/folio/SplitLogic';
+import {SfSwitcher,SfCheckoutSheet,SfInvoiceList,SfApplyDeposits} from '../../features/folio/Split';
+import {sfSettleSheet,sfOpen,sfFolioOfModal,sfCurrent,sfDepositFolio} from '../../features/folio/SplitLogic';
 // F8-SF-UI end
 
 export function MmCheckout({id}:{id?:string}){
@@ -39,14 +39,14 @@ export function MmCheckout({id}:{id?:string}){
       <div className="mm-row"><div className="mm-row-main"><strong>Outstanding</strong></div><div className="mm-row-amt"><strong className="number">{money(t.balance)}</strong></div></div>
       <div className="mm-row"><div className="mm-row-main"><strong>Deposit to return</strong></div><div className="mm-row-amt"><strong className="number">{money(t.deposit)}</strong></div></div>
     </div>
-    {split?<><SfCheckoutSheet b={b} mobile/><ApplyDepositPanel b={sfView(b,'A')} mobile/></>:<><ApplyDepositPanel b={b} mobile/>
+    {split?<><SfCheckoutSheet b={b} mobile/><SfApplyDeposits b={b} mobile/></>:<><ApplyDepositPanel b={b} mobile/>
     {ota.node}
     <CompanyCreditPanel b={b} mobile/></>}{/* F8-SF-UI */}
     {c.clear?<div className="info-note"><Info size={17}/>All clear. Checkout marks the room dirty, creates one housekeeping task and allocates a sample invoice number once.</div>
       :<p className="mm-why" role="status">Confirm is available when every item shows Done.{!canCheckout?' Your role cannot check guests out — reception or a manager does.':''}</p>}
     {!canCheckout&&c.clear&&<p className="mm-why">Your role cannot check guests out — reception or a manager does.</p>}
     <div className="mm-sheet-links">
-      {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button type="button" className="btn" disabled={busy} onClick={()=>open(sfOpen(b,'payment','A'))}><Receipt size={18}/>{t.balance>0&&!split?'Settle balance':'Return deposit'}</button>}
+      {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button type="button" className="btn" disabled={busy} onClick={()=>open(sfOpen(b,'payment',sfDepositFolio(b)))}><Receipt size={18}/>{t.balance>0&&!split?'Settle balance':'Return deposit'}</button>}
       <button type="button" className="btn" onClick={()=>open(sfOpen(b,'invoice','A'))}><Printer size={18}/>Invoice preview</button>
     </div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Folio</button>

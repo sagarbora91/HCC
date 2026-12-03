@@ -210,7 +210,7 @@ function closingRecordExceptions(s:State,d:string,reversals=false):string[]{
   const corrections=s.bookings.flatMap(b=>b.lines.filter(l=>l.date===d&&l.kind==='adjustment'&&(l as Line&{correctionOf?:string}).correctionOf).map(l=>({b,l})));
   corrections.forEach(({b,l})=>out.push(`Correction ${money(l.amount)} on ${bookingRef(b)} for closed date ${(l as Line&{correctionOf?:string}).correctionOf}`));
   // DEC-077 re-close: reversals posted on the reopened day are listed as well (the server lists every correction line of the day).
-  if(reversals)s.bookings.forEach(b=>b.lines.filter(l=>l.date===d&&l.reversalOf).forEach(l=>out.push(`Reversal ${money(l.amount)} on ${bookingRef(b)} · ${l.label}`)));
+  if(reversals)s.bookings.forEach(b=>b.lines.filter(l=>l.date===d&&l.reversalOf&&!l.movedTo).forEach(l=>out.push(`Reversal ${money(l.amount)} on ${bookingRef(b)} · ${l.label}`)));
   s.expenses.filter(e=>e.reversalOf&&e.date===d).forEach(e=>out.push(`Expense ${e.reversalOf} reversed (${money(e.amount)})`));
   s.expenses.filter(e=>e.status==='Rejected'&&e.date===d).forEach(e=>out.push(`Expense ${e.id} rejected${e.reason?' · '+e.reason:''}`));
   return out;

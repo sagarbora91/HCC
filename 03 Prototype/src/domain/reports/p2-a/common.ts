@@ -36,5 +36,5 @@ export function serviceGroup(l:Pick<Line,'label'|'extraId'>):ServiceGroup{
   if(/ · bill /.test(l.label))return 'food';
   const c=gstCategoryOfLabel(l.label);return c==='food'?'food':c==='laundry'?'laundry':'other';
 }
-export const isServiceLine=(b:Booking,l:Line)=>(l.kind==='service'||l.kind==='food')&&!b.lines.some(x=>x.reversalOf===l.id);
+export const isServiceLine=(b:Booking,l:Line)=>(l.kind==='service'||l.kind==='food')&&!l.reversalOf&&!b.lines.some(x=>x.reversalOf===l.id); // SF2B-MOVE: the reversal row of a move carries its original's kind
 export const natural=(a:string,b:string)=>a.localeCompare(b,undefined,{numeric:true});

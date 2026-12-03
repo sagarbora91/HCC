@@ -7,6 +7,7 @@ import {money,totals,grpActiveCompanies,grpCredit,sfIsSplit,sfFolios,sfView,SF_P
 import type {Booking,SFRouteCategory,SFPayerKind} from '../../services/mock';
 import {useHcc} from '../../app/context';
 import {Empty,Pill} from '../../components/ui';
+import {ApplyDepositPanel} from './deposit'; // SF2B-MOVE
 import {ChipFilter} from '../../app/mobile/components';
 import {sfSwitcher,sfFolioLabel,sfSettleSheet,sfInvoiceRows,sfFreeRoutes,sfOpenCommand,sfRouteCommand,sfRemoveCommand,sfOpen,SF_ROUTE_LABEL,SF_PAYER_LABEL} from './SplitLogic';
 
@@ -100,4 +101,10 @@ export function SfInvoiceList({b}:{b:Booking}){
   if(!sfIsSplit(b))return null;
   const rows=sfInvoiceRows(b);
   return <div className="summary-list sf-invoices" aria-label="Invoices per folio">{rows.map(r=><div key={r.folio}><span>{r.label}</span><strong>{r.no} · {money(r.total)}</strong></div>)}</div>;
+}
+
+/** SF2B-MOVE (SFQ-12): one "Apply the deposit" panel per folio that holds a deposit (each applies to its own folio's balance, never across folios). */
+export function SfApplyDeposits({b,mobile}:{b:Booking;mobile?:boolean}){
+  if(!sfIsSplit(b))return null;
+  return <>{sfFolios(b).map(f=><ApplyDepositPanel key={f.id} b={sfView(b,f.id)} folio={f.id} mobile={mobile}/>)}</>;
 }

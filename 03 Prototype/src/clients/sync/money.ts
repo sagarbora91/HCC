@@ -232,7 +232,7 @@ function paymentPrecheck(cmd:Command,s:State,me?:SyncMe){
   if(b&&sfIsSplit(b)){
     const fol=String(cmd.folio||SF_PRIMARY),f=sfFolio(b,fol);
     if(!f)return `This stay has no open folio ${fol}.`;
-    if(fol!==SF_PRIMARY&&(kind==='deposit'||kind==='deposit-return'))return 'Deposits are held on folio A only.';
+    // SF2B-MOVE (owner 2 Dec 2026, SFQ-12): a deposit sits on the folio of whoever paid it (any folio); the cash rule below covers a company folio
     if(f.payer.kind==='company'&&tenders.some(t=>folioIsDrawer(s,t.method)))return 'A company folio is not paid in cash (DEC-076): use bank transfer, UPI or card.';
   }
   // F8C-SYNC end

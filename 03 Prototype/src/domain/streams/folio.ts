@@ -13,7 +13,7 @@ export const FOLIO_MANAGER_CREDIT_LIMIT=1000000;
 /** Approvals expire after 24 simulated hours (RBAC §7). */
 export const FOLIO_APPROVAL_TTL_MINUTES=24*60;
 /** Approval kinds decided by the APPROVAL command and shown on the folio. `undefined` = discount (M1). */
-export const FOLIO_APPROVAL_KINDS=['discount','refund','company-credit','correction','credit-note'];
+export const FOLIO_APPROVAL_KINDS=['discount','refund','company-credit','correction','credit-note','line-move']; // SF2B-MOVE: 'line-move' (SFQ-5, Manager or Owner decides)
 export const FOLIO_INVOICE_SERIES='DEMO/2026-27/';
 export const FOLIO_CREDIT_NOTE_SERIES='DEMO-CN/2026-27/';
 
@@ -24,7 +24,7 @@ export const folioExpiresAt=(clock:string)=>addMinutes(clock,FOLIO_APPROVAL_TTL_
 
 /** Approval kind, normalising the M1 discount (no kind). */
 export const folioKind=(a:Approval)=>a.kind??'discount';
-export const folioKindLabel:Record<string,string>={discount:'Discount','refund':'Refund','company-credit':'Company credit','correction':'Correction','credit-note':'Credit note'};
+export const folioKindLabel:Record<string,string>={discount:'Discount','refund':'Refund','company-credit':'Company credit','correction':'Correction','credit-note':'Credit note','line-move':'Move charge to folio'}; // SF2B-MOVE
 /** Discounts post at approval; their completed decision never expires. Refund/credit authorizations still expire before execution. */
 export function folioApprovalExpired(s:State,a:Approval){return !!a.expiresAt&&s.clock>a.expiresAt&&(a.status==='Pending'||(a.status==='Approved'&&folioKind(a)!=='discount'));}
 /** Status as shown to users: a request past its expiry reads "Expired" even before anyone touches it. */

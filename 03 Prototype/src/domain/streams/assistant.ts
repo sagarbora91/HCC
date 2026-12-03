@@ -170,7 +170,7 @@ export function aiFlags(s:State,uid?:string):AIFlag[]{
   const out:AIFlag[]=[];const limit=s.settings.discountLimit;const N=aiDirtyHours(s);
   // Large discounts in the last 7 days
   const from=addDays(s.date,-6);
-  for(const b of s.bookings)for(const l of b.lines)if(l.kind==='discount'&&l.date>=from&&l.date<=s.date&&-l.amount>limit)
+  for(const b of s.bookings)for(const l of b.lines)if(l.kind==='discount'&&!l.movedFrom&&l.date>=from&&l.date<=s.date&&-l.amount>limit)
     out.push({id:'disc:'+l.id,severity:-l.amount>2*limit?'High':'Medium',title:`Large discount · ${b.guest} (${bookingRef(b)})`,
       detail:`${money(-l.amount)} discount on ${l.date} is above the ${money(limit)} limit. “${l.label}”.`,page:'folios',money:true});
   // Cash difference / formula mismatch

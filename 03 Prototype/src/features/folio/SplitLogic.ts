@@ -84,3 +84,9 @@ export const sfRemoveCommand=(b:Booking,folio:string,key:string):Command=>({type
 export const sfFolioPayer=(b:Booking,folio:string):string=>sfFolio(b,folio)?.payer.name&&folio!==SF_PRIMARY?sfFolio(b,folio)!.payer.name:b.guest;
 /** `booking` parameter of doc.folio / doc.invoice for one folio: "<id>#<letter>" on a split stay (folioDocument reads the suffix), else the id. */
 export const sfDocBooking=(b:Booking,folio:string):string=>sfIsSplit(b)?`${b.id}#${folio}`:b.id;
+// SF2B-MOVE · deposits per folio (owner 2 Dec 2026, SFQ-12): a deposit sits on the folio of whoever paid it.
+/** The folios of a stay that hold a refundable deposit, with the amount (letter order). Single-folio stay: folio A when it holds one. */
+export const sfDepositFolios=(b:Booking):{id:string;label:string;deposit:number}[]=>sfFolios(b).map(f=>({id:f.id,label:sfFolioLabel(f,b.guest),deposit:totals(sfIsSplit(b)?sfView(b,f.id):b).deposit})).filter(r=>r.deposit>0);
+/** The folio the check-out sheet's "Return deposit" opens: the first folio that holds a deposit, else A. */
+export const sfDepositFolio=(b:Booking):string=>sfDepositFolios(b)[0]?.id??SF_PRIMARY;
+// /SF2B-MOVE

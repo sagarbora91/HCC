@@ -20,7 +20,7 @@ export function AdvancesHeld(){
       <span className="muted">Red: cancelled, no-show or departed with money held, or an advance older than {ADV_RED_DAYS} days.</span>
       <button className="btn" aria-label="Download advances held as CSV" onClick={()=>{void saveCsv(`advances-held_${s.date}.csv`,advCsv(rows));}}><Download size={14}/> CSV</button></div>
     <div className="table-wrap"><table><thead><tr><th>Booking</th><th>Status</th><th>Stay</th><th className="number">Advance</th><th className="number">Deposit</th><th className="number">Refunded</th><th className="number">Held</th><th className="number">Age</th><th>Folio</th><th>Actions</th></tr></thead><tbody>
-      {pg.shown.map(r=><tr key={r.booking} className={r.red?'adv-red':undefined}>
+      {pg.shown.map(r=><tr key={r.booking+(r.folio??'')} className={r.red?'adv-red':undefined}>
         <td><button className="text-btn" onClick={()=>booking(r.booking)}>{r.guest} · {r.ref}</button></td>
         <td><Pill tone={r.red?'red':'neutral'}>{r.status}</Pill>{r.red&&<small className="f-why">{r.redReason}</small>}</td>
         <td>{dateLabel(r.arrival)} → {dateLabel(r.departure)}</td>
@@ -29,7 +29,7 @@ export function AdvancesHeld(){
         <td className="number">{r.ageDays} d</td><td>{r.folios}</td>
         <td>{permission('payments')&&<div className="inline">
           {r.refundable.map(f=><button key={f.receiptId} className="text-btn" disabled={busy} onClick={()=>open({type:'refund',id:r.booking,room:f.receiptId})}><RotateCcw size={13}/> Request refund · {f.receiptId} ({money(f.remaining)})</button>)}
-          {r.deposit>0&&<button className="text-btn" disabled={busy} onClick={()=>open({type:'payment',id:r.booking})}>Return deposit</button>}
+          {r.deposit>0&&<button className="text-btn" disabled={busy} onClick={()=>open(r.folio?{type:'payment',id:r.booking,room:r.folio}:{type:'payment',id:r.booking})}>Return deposit</button>}
           {r.pending.map(p=>p.status==='Approved'
             ?(p.requestedBy===uid?<small key={p.id} className="muted">{p.id} approved · another user executes it</small>:<button key={p.id} className="text-btn" disabled={busy} onClick={()=>open({type:'refund-execute',id:p.id})}>Execute refund {p.id} ({money(p.amount)})</button>)
             :<small key={p.id} className="muted">{p.id} · {money(p.amount)} awaiting approval ({who(p.requestedBy)})</small>)}
