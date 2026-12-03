@@ -200,6 +200,7 @@ public sealed class Sf2bMeals20Tests
         Assert.Equal(LineAdjustmentRules.PickLineText, e.Message);
         Assert.Contains("pick the line", e.Message, StringComparison.Ordinal);
         // the reasoned-discount command (catalogue) says the same
+        await Wire.CommandAsync<object>(staff.Owner, "SaveDiscountReason", new SaveDiscountReasonRequest(null, "GOODWILL", "Goodwill (test)", 10000, null, [], null, null), Ct);
         var v = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{g.Run.FolioA}", Ct);
         var e2 = await Wire.CommandFailsAsync(staff.Owner, "RequestReasonedDiscount", new RequestReasonedDiscountRequest(g.Run.FolioA, 10000, "GOODWILL", null, v.Version), HttpStatusCode.UnprocessableEntity, "VALIDATION", Ct);
         Assert.Equal((LineAdjustmentRules.PickLine, LineAdjustmentRules.PickLineText), (ReasonOf(e2), e2.Message));

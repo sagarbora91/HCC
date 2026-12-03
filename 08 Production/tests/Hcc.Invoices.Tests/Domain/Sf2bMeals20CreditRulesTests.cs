@@ -59,9 +59,10 @@ public class Sf2bMeals20CreditRulesTests
         CreditNoteRules.Plan(Fresh(Laundry, Food), CreditMode.Lines, null, [new RequestedCreditLine(1, P(40000))], false, ctx);
         var e = Assert.Throws<HccException>(() => CreditNoteRules.Plan(Fresh(Laundry, Food), CreditMode.Lines, null, [new RequestedCreditLine(1, P(40001))], false, ctx));
         Assert.Equal((LineAdjustmentRules.Cap, LineAdjustmentRules.CapText), (e.Details!["reason"].GetString(), e.Message));
-        // after an earlier credit of 30,000 on the line only 10,000 is left
+        // after an earlier credit of 30,000 on the 50,000 line only 20,000 is left
         var credited = new[] { new CreditableLine(Laundry, P(30000), P(5400), P(2700), P(2700)), new CreditableLine(Food, Paise.Zero, Paise.Zero, Paise.Zero, Paise.Zero) };
-        Assert.Equal(LineAdjustmentRules.Cap, Reason(() => CreditNoteRules.Plan(credited, CreditMode.Lines, null, [new RequestedCreditLine(1, P(10001))], false, Ctx(true))));
+        Assert.Equal(LineAdjustmentRules.Cap, Reason(() => CreditNoteRules.Plan(credited, CreditMode.Lines, null, [new RequestedCreditLine(1, P(20001))], false, Ctx(true))));
+        CreditNoteRules.Plan(credited, CreditMode.Lines, null, [new RequestedCreditLine(1, P(20000))], false, Ctx(true)); // exactly what is left is fine
         // the same lines with no context (another source) keep today's message and no typed reason
         var old = Assert.Throws<HccException>(() => CreditNoteRules.Plan(credited, CreditMode.Lines, null, [new RequestedCreditLine(1, P(20001))], false));
         Assert.Contains("has only", old.Message, StringComparison.Ordinal);
