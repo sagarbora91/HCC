@@ -1,4 +1,5 @@
 using Hcc.Application.Access;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Hcc.Application.Billing;
 using Hcc.Contracts;
 using Hcc.Contracts.Billing;
@@ -22,6 +23,7 @@ public static class SplitFolioEndpoints
         services.AddSingleton<ISplitFolioStore>(sp => sp.GetRequiredService<SqlSplitFolioStore>());
         services.AddSingleton<ISplitFolioReader>(sp => sp.GetRequiredService<SqlSplitFolioStore>());
         services.AddSingleton<SplitFolioService>();
+        services.TryAddSingleton<Hcc.Application.Accounting.IYearLockGuard>(_ => new Hcc.Infrastructure.SqlServer.Accounting.SqlYearLockGuard()); // SF2B-MOVE: the moved line's date must not be in a locked year
         services.AddSingleton<FolioChargeMoveService>(); // SF2B-MOVE (SFQ-5): MoveFolioCharge; also decides its 'line-move' approvals through DecideApproval
         services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<FolioChargeMoveService>()); // SF2B-MOVE
         return services;

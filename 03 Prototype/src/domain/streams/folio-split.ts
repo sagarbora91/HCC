@@ -79,7 +79,7 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN',
-  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_COMPANY'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
+  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
 export type SFReason=typeof SF_REASONS[number];
 /** Commands that post room nights: never refused by D7 (SF-CONTRACT §7.3 — it would stop the day close). */
 export const SF_NIGHT_COMMANDS:readonly string[]=['POST_NIGHTS','NIGHT_POST','CLOSE_RUN','DAY_CLOSE','NEXT_DAY'];
@@ -171,18 +171,21 @@ export function sfMoveRefusal(b:Booking,l:Line,companion=false):string|null{
  *  when the line was never part of a move. */
 export function sfMoveNote(s:State,b:Booking,l:Line):{text:string;approver?:string}|undefined{
   const folioOf=(id:string|undefined)=>{const x=id?b.lines.find(y=>y.id===id):undefined;return x?sfLineFolio(b,x):'?';};
-  const approver=(rev:Line|undefined)=>rev?.approvalId?s.approvals.find(a=>a.id===rev.approvalId)?.approver:undefined;
+  const approver=(rev:Line|undefined)=>rev?.moveApprover??(rev?.approvalId?s.approvals.find(a=>a.id===rev.approvalId)?.approver:undefined);
   if(l.movedTo)return {text:`Reversal of the move to folio ${folioOf(l.movedTo)}`,approver:approver(l)};
   const away=b.lines.find(r=>r.reversalOf===l.id&&r.movedTo);
   if(away)return {text:`Moved to folio ${folioOf(away.movedTo)}`,approver:approver(away)};
   if(l.movedFrom){const rev=b.lines.find(r=>r.reversalOf===l.movedFrom&&r.movedTo===l.id);return {text:`Moved from folio ${folioOf(l.movedFrom)}`,approver:approver(rev)};}
   return undefined;
 }
-/** True when a folio holds nothing: no receipt, and every line on it is either an original that was moved away or the reversal of that move (each
- *  such pair nets to 0 net and 0 tax by construction, so a moved-away charge counts as "nothing posted"). Any live line, plain reversal or credit
- *  line keeps the folio non-empty. Used by SF_FOLIO_REMOVE (SFQ-17 together with SFQ-5). */
+/** Does this folio hold a live posted line, ignoring moved-away pairs? A charge that was moved to another folio (the original that has a move reversal, and the
+ *  move reversal itself) counts as nothing posted; every other line (live, a plain reversal, a credit line) counts. Receipts are not lines. A folio emptied
+ *  by moves has no live line. */
+export function sfFolioHasLiveLine(b:Booking,id:string):boolean{
+  return b.lines.filter(l=>sfLineFolio(b,l)===id).some(l=>!((!!l.reversalOf&&!!l.movedTo)||b.lines.some(r=>r.reversalOf===l.id&&!!r.movedTo)));
+}
+/** True when a folio holds nothing: no receipt and no live line (a moved-away pair counts as nothing posted). Used by SF_FOLIO_REMOVE (SFQ-17 with SFQ-5). */
 export function sfFolioEmpty(b:Booking,id:string):boolean{
-  if(b.receipts.some(r=>(r.folio??SF_PRIMARY)===id))return false;
-  return b.lines.filter(l=>sfLineFolio(b,l)===id).every(l=>(!!l.reversalOf&&!!l.movedTo)||b.lines.some(r=>r.reversalOf===l.id&&!!r.movedTo));
+  return !b.receipts.some(r=>(r.folio??SF_PRIMARY)===id)&&!sfFolioHasLiveLine(b,id);
 }
 // /SF2B-MOVE

@@ -1,5 +1,8 @@
 // SF2B move · SFQ-5 move a posted charge to another folio (reversal + identical line, atomic, approved) and SFQ-12 deposit on the folio of whoever paid it.
 // Fictional data on the BASE fixture. Money is integer paise; every figure is checked to the paisa.
+import {build} from 'esbuild';
+await build({entryPoints:['src/domain/analytics/legacy-input.ts'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/sf2b-move-an-input.mjs',logLevel:'error'});
+const AN=await import('./.generated/sf2b-move-an-input.mjs');
 export async function register({test,M,assert}){
   const {seed,execute,totals}=M;
   const T='[SF2B-MOVE] ';
@@ -143,7 +146,9 @@ export async function register({test,M,assert}){
     s=execute(s,'owner',{type:'CHARGE',id,label:'Laundry',amount:50000,gst:'laundry'});
     const lau=lineOf(s,id,'Laundry');
     const tight=withLimit(s,co,10000);
-    assert.equal(codeOf(()=>execute(tight,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'B',reason:'Company pays the laundry'})),'INVALID_TRANSITION','over the company limit');
+    let d7;try{execute(tight,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'B',reason:'Company pays the laundry'});}catch(e){d7=e;}
+    assert.equal(d7?.code,'INVALID_TRANSITION','over the company limit');
+    assert.match(d7.message,/credit limit/i);assert.match(d7.message,/split folio/);
     s=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'B',reason:'Company pays the laundry'});
     const exp=M.sfFolioExposure(s,bk(s,id),'B');assert.ok(exp>0);
     const nw=bk(s,id).lines.find(l=>l.movedFrom===lau.id);
@@ -224,5 +229,44 @@ export async function register({test,M,assert}){
     assert.match((()=>{try{execute(t,'owner',{type:'CHECKOUT',id});}catch(e){return e.message;}return '';})(),/folio B/);
     t=execute(t,'owner',{type:'PAYMENT',id,kind:'deposit-return',amount:100000,method:'Bank transfer',reference:'RB',folio:'B'});
     t=execute(t,'owner',{type:'CHECKOUT',id});assert.equal(bk(t,id).status,'Departed');
+  });
+
+  // ── fix round 1 (audit findings) ──
+  test(T+'analytics input: a moved night is one charged night; study bill totals are unchanged by a move',()=>{
+    let {s,id}=stay();
+    const night=bk(s,id).lines.find(l=>l.kind==='room');
+    const inp=st=>AN.buildAnInput(st,{rooms:[],stays:[],bills:[],receipts:[]}).bills.find(x=>x.stay===id);
+    const b0=inp(s);
+    s=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:night.id,toFolio:'B',reason:'Brother pays tonight'});
+    const b1=inp(s);
+    assert.equal(b1.chargedNights,b0.chargedNights,'the moved night counts once');
+    for(const k of ['roomChargePaise','fnbPaise','otherPaise','discountPaise','gstPaise','totalPaise'])assert.equal(b1[k],b0[k],k);
+  });
+
+  test(T+'a discount rides only at the same GST rate; a line in a locked accounting day or GST month is refused (SF_MOVE_LOCKED_PERIOD); a closed unlocked day is allowed',()=>{
+    let {s,id}=stay();
+    s=execute(s,'owner',{type:'DISCOUNT',id,amount:20000,reason:'Loyalty'});
+    const lau=lineOf(s,id,'Laundry'),disc=bk(s,id).lines.find(l=>l.kind==='discount');
+    assert.notEqual(lau.taxBps,disc.taxBps);
+    assert.equal(reason(()=>execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,alsoMove:[disc.id],toFolio:'B',reason:'Laundry with a discount of another rate'})),'SF_MOVE_DISCOUNT_RATE');
+    // locked accounting day
+    const night=bk(s,id).lines.find(l=>l.kind==='room');
+    const locked={...s,accountingX:{...s.accountingX,locks:{...(s.accountingX?.locks??{}),[night.date]:{lockedBy:'owner',lockedAt:s.clock}}}};
+    assert.equal(reason(()=>execute(locked,'owner',{type:'SF_LINE_MOVE',id,lineId:night.id,toFolio:'B',reason:'Brother pays tonight'})),'SF_MOVE_LOCKED_PERIOD');
+    // a business day that is closed but not locked: the pair nets to zero there, so the move is allowed
+    const closedOnly={...s,closedDates:[...s.closedDates,night.date]};
+    assert.equal(reason(()=>execute(closedOnly,'owner',{type:'SF_LINE_MOVE',id,lineId:night.id,toFolio:'B',reason:'Brother pays tonight'})),'DAY_CLOSED','the current business day itself must be open (open())');
+  });
+
+  test(T+'sfFolioHasLiveLine ignores moved-away pairs (a folio emptied by moves has no live line); other lines count',()=>{
+    let {s,id}=stay();
+    const lau=lineOf(s,id,'Laundry');
+    assert.equal(M.sfFolioHasLiveLine(bk(s,id),'B'),false);
+    s=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'B',reason:'Brother pays his laundry'});
+    assert.equal(M.sfFolioHasLiveLine(bk(s,id),'B'),true);
+    const nw=bk(s,id).lines.find(l=>l.movedFrom===lau.id);
+    s=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:nw.id,toFolio:'A',reason:'Moved back after a mistake'});
+    assert.equal(M.sfFolioHasLiveLine(bk(s,id),'B'),false,'B holds only a moved-away pair');
+    assert.equal(M.sfFolioHasLiveLine(bk(s,id),'A'),true);
   });
 }

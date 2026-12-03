@@ -57,6 +57,9 @@ public interface ISplitFolioStore
     /// <summary>Files what a pending 'line-move' approval will do (folio to move to, discount lines that move with the charge).</summary>
     Task InsertMoveRequestAsync(ICommandTransaction tx, long approvalId, long toFolioId, IReadOnlyList<long> alsoChargeIds, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
 
+    /// <summary>Copies the bill.charge_catalogue link (extra item / meal plan / discount reason, quantity) of the original to the new line.</summary>
+    Task CopyChargeCatalogueAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
+
     Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
     // /SF2B-MOVE
 }
@@ -196,7 +199,8 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
 // Owner decides through DecideApproval (this class is the ILfApprovalHandler). The pair is not a correction or a void: reports skip it through bill.charge_move.
 /// <summary>MoveFolioCharge and the decision of its 'line-move' approval.</summary>
 public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy policy, ISplitFolioStore split, IBillingStore billing, TimeProvider clock,
-    Hcc.Application.Tax.IGstChargeSnapshots? gstSnapshots = null) : ILfApprovalHandler
+    Hcc.Application.Tax.IGstChargeSnapshots? gstSnapshots = null, Hcc.Application.Closing.IBusinessDayGuard? days = null,
+    Hcc.Application.Accounting.IAccountingDayHooks? dayHooks = null, Hcc.Application.Accounting.IYearLockGuard? years = null) : ILfApprovalHandler
 {
     public const string OpMove = "MoveFolioCharge";
 
@@ -210,8 +214,9 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
 
     private sealed record Plan(IReadOnlyList<(PostedLine Line, FolioRef Folio)> Lines, FolioRef To, FolioRef From, string Reason);
 
-    private async Task<Plan> PlanAsync(ICommandTransaction tx, SplitFolioStay stay, IReadOnlyList<long> chargeIds, int toSeq, string? reason, CancellationToken ct)
+    private async Task<Plan> PlanAsync(ICommandTransaction tx, int propertyId, SplitFolioStay stay, IReadOnlyList<long> chargeIds, int toSeq, string? reason, CancellationToken ct)
     {
+        if (days is not null) await days.EnsureBusinessDayOpenAsync(tx, propertyId, ct).ConfigureAwait(false); // the current business day must be open (the prototype's open())
         var all = new List<(PostedLine Line, FolioRef Folio)>();
         foreach (var f in stay.Snapshot.Folios.OrderBy(x => x.Seq))
             foreach (var l in await billing.LinesAsync(tx, f.FolioId, ct).ConfigureAwait(false)) all.Add((l, f));
@@ -227,8 +232,15 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         var anyInvoiced = false;
         foreach (var f in stay.Snapshot.Live)
             if ((await split.FolioUseAsync(tx, f.FolioId, ct).ConfigureAwait(false)).Invoiced) anyInvoiced = true;
-        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId))).ToList();
+        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps)).ToList();
         var to = SplitFolioRules.EnsureCanMove(stay.Snapshot, stay.Status, anyInvoiced, reason, toSeq, movable);
+        // The pair keeps the date of supply, so a line dated in a locked accounting day (a locked GST month locks every day of it) or a locked financial year is refused.
+        foreach (var d in picked.Select(x => x.Line.ServiceDate).Distinct())
+        {
+            if (dayHooks is not null && await dayHooks.IsLockedAsync(tx, propertyId, d, ct).ConfigureAwait(false)) throw SplitFolioRules.LockedPeriod(d, "accounting day or GST month");
+            if (years is not null && await years.LockedFyAsync(tx, propertyId, d, ct).ConfigureAwait(false) is { } fy) throw SplitFolioRules.LockedPeriod(d, "financial year " + fy);
+        }
+
         return new Plan(picked, to, picked[0].Folio, (reason ?? "").Trim());
     }
 
@@ -245,6 +257,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             var ownApproval = await split.ChargeApprovalIdAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
             var copy = new NewCharge(plan.To.FolioId, l.Kind, l.ServiceDate, l.Label, l.Amount, l.TaxBps, l.Tax, null, ownApproval, requestedBy, now, ExplicitFolio: true);
             var newId = await billing.InsertChargeAsync(tx, copy, ct).ConfigureAwait(false);
+            await split.CopyChargeCatalogueAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // the extra item / meal plan / quantity of the original
             if (gstSnapshots is not null)
             {
                 var o = await gstSnapshots.FindAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
@@ -281,7 +294,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             var stay = await split.LockStayAsync(tx, ctx.PropertyId, req.ReservationId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
             var ids = new List<long> { req.ChargeId };
             ids.AddRange((req.AlsoMoveChargeIds ?? []).Where(x => x != req.ChargeId));
-            var plan = await PlanAsync(tx, stay, ids, req.ToFolioSeq, req.Reason, c).ConfigureAwait(false);
+            var plan = await PlanAsync(tx, ctx.PropertyId, stay, ids, req.ToFolioSeq, req.Reason, c).ConfigureAwait(false);
             var first = plan.Lines[0].Line;
             var amount = new Paise(plan.Lines.Sum(x => Math.Abs(x.Line.Amount.Value)));
             var now = Now;
@@ -313,6 +326,9 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         ArgumentNullException.ThrowIfNull(tx);
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(peek);
+        // Lock order as MoveAsync: the stay (its folios) first, then the folio, then the approval.
+        var folioPeek = await billing.ReadFolioAsync(peek.FolioId!.Value, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
+        var stay = await split.LockStayAsync(tx, caller.PropertyId, folioPeek.Header.ReservationId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
         var f = await billing.LockFolioAsync(tx, peek.FolioId!.Value, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
         var a = (await billing.LockApprovalAsync(tx, peek.ApprovalId, ct).ConfigureAwait(false))!;
         BillingService.EnsureVersion(a.Version, expectedVersion, "The approval request");
@@ -332,11 +348,10 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
 
         if (a.TargetVersion != f.Version) throw new HccException(HccErrorCode.STALE_VERSION, "The folio changed after this request. Reject it and request again.");
         var req = await split.MoveRequestAsync(tx, a.ApprovalId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "The move request is missing.");
-        var stay = await split.LockStayAsync(tx, caller.PropertyId, f.ReservationId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
         var toSeq = stay.Snapshot.Folios.FirstOrDefault(x => x.FolioId == req.ToFolioId)?.Seq ?? throw SplitFolioRules.Refuse(HccErrorCode.NOT_FOUND, SplitFolioRules.FolioUnknown, "The folio to move to is no longer on this stay.");
         var ids = new List<long> { a.TargetId };
         ids.AddRange(req.AlsoChargeIds);
-        var plan = await PlanAsync(tx, stay, ids, toSeq, a.Reason, ct).ConfigureAwait(false); // every rule again: the stay may have changed since the request
+        var plan = await PlanAsync(tx, caller.PropertyId, stay, ids, toSeq, a.Reason, ct).ConfigureAwait(false); // every rule again: the stay may have changed since the request
         var moved = await ApplyAsync(tx, caller.PropertyId, stay, plan, a.ApprovalId, a.RequestedBy, caller.PrincipalId, ct).ConfigureAwait(false);
         var newVersion = await billing.UpdateApprovalAsync(tx, a.ApprovalId, a.Version, new ApprovalChange(ApprovalStatus.Executed, caller.PrincipalId, now, reason, caller.PrincipalId, now, moved[0].NewChargeId), ct).ConfigureAwait(false);
         await tx.AuditAsync("APPROVAL_DECIDED", "approval-" + N(a.ApprovalId), $"line-move · approved · moved {moved.Count} charge(s)", ct).ConfigureAwait(false);

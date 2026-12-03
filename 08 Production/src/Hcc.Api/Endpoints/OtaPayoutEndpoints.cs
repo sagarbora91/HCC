@@ -43,7 +43,7 @@ public static class OtaPayoutEndpoints
     private static SqlFlowsStore Store(IServiceProvider sp) => sp.GetService<SqlFlowsStore>() ?? new SqlFlowsStore(sp.GetRequiredService<SqlPlatform>().Connections);
 
     private static DepositFlowsService Deposits(IServiceProvider sp) => new(sp.GetRequiredService<SqlPlatform>().Commands, sp.GetRequiredService<IBillingStore>(),
-        sp.GetRequiredService<IAccessPolicy>(), Store(sp), sp.GetRequiredService<TimeProvider>(), sp.GetService<IAccountingStore>());
+        sp.GetRequiredService<IAccessPolicy>(), Store(sp), sp.GetRequiredService<TimeProvider>(), sp.GetService<IAccountingStore>(), sp.GetService<ISplitFolioStore>()); // SF2B-MOVE: split = opening advance on folio A only
 
     private static OtaPayoutService Payouts(IServiceProvider sp) => new(sp.GetRequiredService<SqlPlatform>().Commands, Store(sp), sp.GetRequiredService<IAccessPolicy>(),
         sp.GetRequiredService<TimeProvider>());

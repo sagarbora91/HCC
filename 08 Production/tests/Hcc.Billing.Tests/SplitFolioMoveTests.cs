@@ -52,6 +52,23 @@ public class SplitFolioMoveTests
     }
 
     [Fact]
+    public void A_discount_rides_only_at_the_same_GST_rate_as_the_charge()
+    {
+        Assert.Equal(11, EnsureCanMove(Split(), "InHouse", false, Why, 2, [L(1, ChargeKind.Room) with { TaxBps = 500 }, L(2, ChargeKind.Discount) with { TaxBps = 500 }]).FolioId);
+        Assert.Equal("SF_MOVE_DISCOUNT_RATE", Reason(() => EnsureCanMove(Split(), "InHouse", false, Why, 2, [L(1) with { TaxBps = 1800 }, L(2, ChargeKind.Discount) with { TaxBps = 500 }])));
+    }
+
+    [Fact]
+    public void A_folio_emptied_by_moves_has_no_live_line()
+    {
+        var pairs = new HashSet<long> { 1, 2 }; // the original and its reversal of a move
+        Assert.False(FolioHasLiveLine([1L, 2L], pairs));
+        Assert.True(FolioHasLiveLine([1L, 2L, 3L], pairs)); // any other line counts
+        Assert.False(FolioHasLiveLine([], pairs));
+        Assert.True(FolioHasLiveLine([5L], new HashSet<long>()));
+    }
+
+    [Fact]
     public void The_moved_to_folio_must_be_live()
     {
         var gone = new FolioRoutingSnapshot([F(10, 1), F(11, 2, removed: true)], new Dictionary<FolioRouteCategory, long>());

@@ -11,7 +11,8 @@ import {HccClientError} from '../../errors';
 import {protoId,protoUserId,utcToClock,paise,isoDate} from '../map';
 
 // ── Billing (Hcc.Contracts.Billing) ──
-export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:string;amountPaise:number;taxBps:number;taxPaise:number;reversesChargeId:number|null;reversed:boolean};
+export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:string;amountPaise:number;taxBps:number;taxPaise:number;reversesChargeId:number|null;reversed:boolean;
+  /** SF2B-MOVE (SFQ-5): bill.charge_move links of a moved charge (reversal → new line, new line → original) and the approver's user id. */ movedToChargeId?:number|null;movedFromChargeId?:number|null;moveNote?:string|null;moveApprovedBy?:number|null};
 export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
   decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string};
@@ -58,6 +59,9 @@ export function lineFromServer(l:SrvFolioLine):Line{
   const kind=LINE_KIND[l.kind];if(!kind)throw new HccClientError('PROTOCOL',`Unknown folio line kind ${l.kind}.`);
   const out:Line={id:protoId(l.chargeId),label:l.label,amount:paise(l.amountPaise,'amountPaise'),date:isoDate(l.serviceDate,'serviceDate'),kind,taxBps:l.taxBps};
   if(l.reversesChargeId!=null)out.reversalOf=protoId(l.reversesChargeId);
+  if(l.movedToChargeId!=null)out.movedTo=protoId(l.movedToChargeId); // SF2B-MOVE
+  if(l.movedFromChargeId!=null)out.movedFrom=protoId(l.movedFromChargeId);
+  if((l.movedToChargeId!=null||l.movedFromChargeId!=null)&&l.moveApprovedBy!=null)out.moveApprover=protoUserId(l.moveApprovedBy);
   // Never recompute GST: the screens derive a line's tax from (amount, taxBps); it must equal what the server posted.
   if(lineTax(out)!==l.taxPaise)throw new HccClientError('PROTOCOL',`Folio line ${l.chargeId}: posted GST ${l.taxPaise} paise differs from its rate snapshot.`);
   return out;
@@ -81,6 +85,7 @@ export function approvalFromServer(a:SrvApproval,bookingId:string):Approval{
   else if(a.action==='credit')out.kind='company-credit';
   else if(a.action==='guest-credit')out.kind='guest-credit'; // F8C-SYNC: LF B2 guest credit (RequestGuestCredit), the split checkout names it per folio
   else if(a.action==='correction'){out.kind='correction';out.target=protoId(a.targetId);}
+  else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
   else if(a.action==='cash-difference')out.kind='cash-difference';
   if(a.decidedBy!=null)out.approver=protoUserId(a.decidedBy);
   if(out.expiresAt===undefined)delete out.expiresAt;

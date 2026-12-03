@@ -8,6 +8,9 @@ import type {Booking,State,Command,Line} from '../../../domain/types';
 import {totals} from '../../../domain/selectors'; // F8D-LOW (L9)
 import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
 import {money} from '../../../domain/money'; // SF2B-MOVE
+import {accLockOf} from '../../../domain/streams/accounting'; // SF2B-MOVE
+import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-MOVE
+import {accYearLockedOn} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
 import {folioExpiresAt,folioApprovalExpired} from '../../../domain/streams/folio'; // SF2B-MOVE
 import {grpCompany,grpSlice,grpExposure,grpCreditRefusal,sfFolioExposure} from '../../../domain/streams/groups';
 import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfNewLineFolio,sfNewReceiptFolio,
@@ -146,12 +149,19 @@ function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:un
     const bad=sfMoveRefusal(x,l!,i>0);
     if(bad)sfFail('INVALID_TRANSITION','SF_MOVE_LINE',bad);
     if(i>0&&l!.kind!=='discount')sfFail('INVALID_TRANSITION','SF_MOVE_LINE','Only a discount line moves with the charge it reduces.');
+    if(i>0&&l!.taxBps!==lines[0].taxBps)sfFail('INVALID_TRANSITION','SF_MOVE_DISCOUNT_RATE','A discount moves with a charge only at the same GST rate as the charge (a discount at another rate would leave a mixed-rate discount on a folio).');
     const f=sfLineFolio(x,l!);
     if(i===0)from=f;else if(f!==from)sfFail('INVALID_TRANSITION','SF_MOVE_LINE','A discount moves with its charge only when both are on the same folio.');
     if(lines.some(y=>y.id===l!.id))sfFail('VALIDATION','SF_MOVE_LINE','A line is named twice.');
     lines.push(l!);
   });
   if(from===to)sfFail('VALIDATION','SF_MOVE_SAME_FOLIO',`The charge is already on folio ${to}.`);
+  // The pair keeps the date of supply: a line dated in a locked accounting day, a locked GST month or a locked financial year is refused (a closed but not locked day is allowed:
+  // the pair nets to zero there). One typed reason; unlock first.
+  for(const d of new Set(lines.map(l=>l.date))){
+    const what=accLockOf(k.s,d)?'accounting day':accMonthLocked(k.s,d)?'GST month':accYearLockedOn(k.s,d)?'financial year':'';
+    if(what)sfFail('INVALID_TRANSITION','SF_MOVE_LOCKED_PERIOD',`A charge dated ${d} cannot be moved: that day is in a locked ${what}. Unlock it first (Owner), then move the charge.`);
+  }
   return {lines,from,to,reason};
 }
 /** Posts the reversal + the new line of each line in `ids` (validated again: an approval may be decided later) and bumps the stay's version once. */

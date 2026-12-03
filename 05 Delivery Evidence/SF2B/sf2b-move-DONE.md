@@ -31,7 +31,7 @@ All through the lock, on head of this branch before the DONE commit (no test fai
 - No line names its discount today, so the caller names the discount lines to move with a charge (`alsoMove` / `AlsoMoveChargeIds`); a discount is never moved alone.
 - A Manager / Owner who requests approves in the same step. On the server the approval row keeps `decided_by` empty (the table forbids deciding one's own request) and `bill.charge_move.approved_by` names the approver.
 - A company folio refuses a **cash** deposit (DEC-076, existing rule); a bank / UPI / card deposit by the company is allowed.
-- A move is refused for a stay that is not in house; closed business days are not checked (the pair nets to 0 on the original date). The prototype also refuses while the business day itself is closed.
+- A move is refused for a stay that is not in house. **Corrected in fix round 1:** both sides refuse when the CURRENT business day is closed (server `IBusinessDayGuard`, prototype `open()`); a past business day that is closed but not locked stays allowed (the pair nets to 0 there and keeps the date of supply); a locked accounting day, GST month or financial year is refused (`SF_MOVE_LOCKED_PERIOD`).
 - A folio that nets to nothing after moves may be removed; any live line, receipt or credit line keeps it.
 - Opening-balance advance applies to folio A only.
 
@@ -55,3 +55,20 @@ Deviation 6, section 2.2 (payer table row and limits), section 3 receipt table, 
 
 ## Existing tests changed (rule 14, owner answer in brackets)
 `stream-split-folio.mjs` (SFQ-12: deposit on B allowed, cash deposit on company folio refused), `sync-f8c-split.mjs` (SFQ-12), `SplitFolioTests.Receipt_table_...` (SFQ-12), `F8IntSplitGoldenTests` ("a deposit is held on A only" refusal removed; SFQ-12), `stream-rbac-matrix.mjs` (new command row).
+
+## Fix round 1 (audit `sf2b-move-AUDIT.md`, verdict FIX; orchestrator rulings)
+1. **High, approval kind in sync.** `approvalFromServer` maps action `line-move` to `kind:'line-move'` with its charge as target (it was a discount). Test `tests/sync-sf2b-move.mjs`.
+2. **Move links and statement on the server.** Folio line DTO gains `MovedToChargeId`, `MovedFromChargeId`, `MoveNote`, `MoveApprovedBy` from `bill.charge_move` (store port `ChargeMovesAsync`); the sync maps `movedTo` / `movedFrom` / `Line.moveApprover` (new optional field); the server folio statement document (`DocumentBuilders.Folio`) shows the pair with "Moved to folio B · approved by X" / "Reversal of the move to folio B" / "Moved from folio A". SQL test `SF2B_MOVE_the_folio_read_carries_...`, sync test above.
+3. **Locked period, closed day.** Both sides refuse with ONE reason `SF_MOVE_LOCKED_PERIOD` when a moved line's date is in a locked accounting day, a locked GST month (prototype `accLockOf` / `accMonthLocked` / `accYearLockedOn`; server `IAccountingDayHooks.IsLockedAsync`, which covers every day of a locked month, and `IYearLockGuard`, registered in `AddSplitFolioModule`) and the server now checks the current business day is open. A closed but unlocked day stays allowed (stated in SF-CONTRACT R7). Tests on both sides (the server uses stub lock ports: the real lock tables are not exercised here).
+4. **Opening advance.** `ApplyDeposit {source:'opening'}` on a folio other than A of a split stay is refused (VALIDATION, as the prototype). SQL test (the fake policy's Owner now holds PERM-ACC-008).
+5. **Charged nights.** `legacy-input.ts` and the admin preview count live room lines above zero. No golden moved (`npm test` below).
+6. **Catalogue link.** The new line gets the original's `bill.charge_catalogue` row (item, plan, quantity); SQL test.
+7. **Discount rate.** A discount rides with a charge only at the same `taxBps` (`SF_MOVE_DISCOUNT_RATE`), both sides, unit + SQL + prototype tests.
+8. **Lock order.** `DecideAsync` locks the stay first (then folio, then approval), as `MoveAsync`.
+9. **Late check-out expression.** `LateChargeExpr` now also requires `reversed_by_charge_id IS NULL`.
+10. **Tests.** Server: ledger-event proof (the stay's `ChargePosted` sums of amount and tax per kind, which the projector books by kind, are identical before and after two moves; I did not run the projector itself, so this is event-level, not a trial-balance run); prototype D7 test asserts the reason text; `F8IntSplitGoldenTests` gets a positive wire check (a UPI deposit on B accepted and returned in full, nothing in the golden moves); tests for #3 on both sides; analytics input in the prototype report-equality set.
+- **Helpers for lane `inv`:** prototype `sfFolioHasLiveLine(b, folioId)` (`domain/streams/folio-split.ts`, also used by `sfFolioEmpty`), server `SplitFolioRules.FolioHasLiveLine(folioChargeIds, movePairChargeIds)`: a folio emptied by moves has no live line. The invoice code is untouched.
+- Process: every heavy job, including single-project builds, went through the lock this round.
+
+### Fix round 1 test counts (all through the lock)
+`npx tsc --noEmit` clean; migrations lock in step (242). `npm test` **3462 / 3462** (860 + 846 + 882 + 874; no golden moved). Alone: `stream-sf2b-move.mjs` 12 / 0, `sync-f8c-split.mjs` 17 / 0, `sync-sf2b-move.mjs` 2 / 0. `dotnet build Hcc.slnx` 0 warnings, 0 errors. `Hcc.Billing.Tests` **104 / 0**, `Hcc.Invoices.Tests` **58 / 0**, `Hcc.Reporting.Tests` **260 / 0**, `Hcc.Integration.Tests` filter `F8` **34 / 0**.

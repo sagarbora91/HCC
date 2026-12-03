@@ -32,7 +32,8 @@ export function buildAnInput(s:State,legacy:LegacyAnRows|undefined=source?.()):A
     const netAmt=sum(b.lines),paid=b.receipts.reduce((a,r)=>a+(r.kind==='payment'||r.kind==='deposit-apply'?r.amount:r.kind==='refund'?-r.amount:0),0);
     const credit=b.receipts.reduce((a,r)=>a+(r.kind==='company-credit'||r.kind==='ota-credit'||r.kind==='guest-credit'?r.amount:0),0);
     bills.push({id:'B-'+b.id,stay:b.id,date:b.status==='Departed'?b.departure:b.arrival,roomChargePaise:sum(room),fnbPaise:sum(fnb),otherPaise:sum(other),discountPaise:-sum(disc),
-      gstPaise:gst,totalPaise:netAmt+gst,chargedNights:room.length,paidPaise:Math.min(paid+credit,netAmt+gst),legacy:false});
+      gstPaise:gst,totalPaise:netAmt+gst,chargedNights:room.filter(l=>l.amount>0&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id)).length, // SF2B-MOVE: live room lines above zero (the server rule, MEAS M5): a moved night counts once
+      paidPaise:Math.min(paid+credit,netAmt+gst),legacy:false});
     for(const r of b.receipts)if(r.kind==='payment'||r.kind==='deposit-apply')receipts.push({id:r.id,bill:'B-'+b.id,date:r.date,method:r.method,amountPaise:r.amount,legacy:false});
   }
   return {rooms,stays,bills,receipts,asOf:s.date,legacyUntil:LEGACY_UNTIL,covidWindow:COVID_WINDOW};

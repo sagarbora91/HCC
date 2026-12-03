@@ -82,6 +82,7 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
   // plus an identical new line on the target folio (carries `movedFrom`). Both carry the move's approvalId; neither is a correction or a void.
   /** On the reversal of a move: the id of the new line on the target folio. */ movedTo?:string;
   /** On the new line of a move: the id of the original line it was moved from (that line stays, reversed, on the source folio). */ movedFrom?:string;
+  /** Production sync: the user who approved the move (the server's bill.charge_move.approved_by); the prototype reads the approver from `approvalId`. */ moveApprover?:string;
   // /SF2B-MOVE
 };
 export type Receipt={id:string;amount:number;method:string;date:string;kind:'payment'|'deposit'|'deposit-return'|'refund'|'company-credit'|'deposit-apply'|'ota-credit'|'guest-credit';reference:string;actor:string; // ACC-2 flows (contract §4): deposit applied at check-out (A6a), folio balance to the OTA (A13)

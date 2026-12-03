@@ -55,13 +55,28 @@ public class SplitFolioMoveSqlTests(BillingDb db) : IClassFixture<BillingDb>
 
     private sealed record Rig(SqlSplitFolioStore Store, SqlBillingStore BillingStore, SplitFolioService Folios, FolioChargeMoveService Mover, BillingService Billing);
 
-    private Rig NewRig(long limit = 50_000_000, bool live = false)
+    private sealed class LockedDays(DateOnly locked) : Hcc.Application.Accounting.IAccountingDayHooks
+    {
+        public Task<bool> IsLockedAsync(ICommandTransaction tx, int propertyId, DateOnly date, CancellationToken ct) => Task.FromResult(date == locked);
+
+        public Task<bool> WasExportedToTallyAsync(ICommandTransaction tx, int propertyId, DateOnly date, CancellationToken ct) => Task.FromResult(false);
+
+        public Task MarkChangedForTallyAsync(ICommandTransaction tx, int propertyId, DateOnly date, long reopenId, string reason, DateTime nowUtc, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private sealed class LockedYear(DateOnly inYear) : Hcc.Application.Accounting.IYearLockGuard
+    {
+        public Task<string?> LockedFyAsync(ICommandTransaction tx, int propertyId, DateOnly? date, CancellationToken ct = default) => Task.FromResult<string?>(date == inYear ? "2026-27" : null);
+    }
+
+    private Rig NewRig(long limit = 50_000_000, bool live = false, DateOnly? lockedDay = null, DateOnly? lockedYearDay = null)
     {
         var cf = new SqlConnectionFactory(db.Options);
         var billingStore = new SqlBillingStore(cf);
         var gst = new SqlGstMasterStore(cf);
         var store = new SqlSplitFolioStore(cf, billingStore, live ? new LiveGuard(limit) : new StubGuard(limit, 0));
-        var mover = new FolioChargeMoveService(db.Runner, db.Policy, store, billingStore, db.Clock, gst);
+        var mover = new FolioChargeMoveService(db.Runner, db.Policy, store, billingStore, db.Clock, gst, null,
+            lockedDay is { } ld ? new LockedDays(ld) : null, lockedYearDay is { } ly ? new LockedYear(ly) : null);
         var billing = new BillingService(db.Runner, billingStore, db.Policy, db.Stays, new Hcc.Application.Tax.GstRateResolver(gst), db.Clock, gst, lf: new LfApprovalDecisions([mover]), split: store);
         return new Rig(store, billingStore, new SplitFolioService(db.Runner, db.Policy, store, db.Clock), mover, billing);
     }
@@ -274,5 +289,114 @@ public class SplitFolioMoveSqlTests(BillingDb db) : IClassFixture<BillingDb>
     private sealed class NoChannel : IFolioChannelSource
     {
         public Task<FolioChannel?> ChannelOfFolioAsync(ICommandTransaction tx, long folioId, CancellationToken ct = default) => Task.FromResult<FolioChannel?>(null);
+    }
+
+    // ── fix round 1 (audit findings) ──
+
+    private async Task<string> EventSumsAsync(params long[] folios)
+    {
+        var ids = string.Join(",", folios);
+        var rows = new List<string>();
+        await using var conn = await new SqlConnectionFactory(db.Options).OpenAsync(Ct);
+        await using var cmd = new Microsoft.Data.SqlClient.SqlCommand($@"SELECT JSON_VALUE(payload, '$.kind'), SUM(CAST(JSON_VALUE(payload, '$.amountPaise') AS BIGINT)), SUM(CAST(JSON_VALUE(payload, '$.taxPaise') AS BIGINT))
+            FROM plat.outbox WHERE event_type = 'ChargePosted' AND CAST(JSON_VALUE(payload, '$.folioId') AS BIGINT) IN ({ids}) GROUP BY JSON_VALUE(payload, '$.kind') ORDER BY 1", conn);
+        await using var rd = await cmd.ExecuteReaderAsync(Ct);
+        while (await rd.ReadAsync(Ct)) rows.Add($"{rd.GetString(0)}:{rd.GetInt64(1)}:{rd.GetInt64(2)}");
+        return string.Join("|", rows);
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_the_ledger_events_of_the_stay_by_kind_are_identical_before_and_after_a_move()
+    {
+        // The accounting projector books each ChargePosted by its kind (SourceRules.FolioLine: Dr guest ledger, Cr line:<kind>, Cr CGST / SGST), so equal sums of amount and
+        // tax per kind over the stay's folios = equal ledger closing balances; charge vouchers carry no party, so the party split changes only at settlement.
+        var rig = NewRig();
+        var (rid, fa, fb) = await StayWithGuestFolioAsync(rig);
+        var night = (await rig.Billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid, BillingDb.Day), Ct)).Value;
+        var laundry = await LaundryAsync(rig, fa);
+        var before = await EventSumsAsync(fa, fb);
+        Assert.Contains("room:", before);
+        await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, laundry, 2), Ct);
+        await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, night.ChargeId, 2, "Brother pays tonight"), Ct);
+        Assert.Equal(before, await EventSumsAsync(fa, fb));
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_a_line_in_a_locked_accounting_day_or_year_is_refused_one_typed_reason()
+    {
+        var rigDay = NewRig(lockedDay: BillingDb.Day);
+        var (rid, fa, _) = await StayWithGuestFolioAsync(rigDay);
+        var laundry = await LaundryAsync(rigDay, fa); // dated the business date BillingDb.Day
+        var e = await Assert.ThrowsAsync<HccException>(() => rigDay.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, laundry, 2), Ct));
+        Assert.Equal("SF_MOVE_LOCKED_PERIOD", e.Details!["reason"].GetString());
+        Assert.Equal(0L, await db.LongAsync("SELECT COUNT(*) FROM bill.charge_move WHERE original_charge_id = @o", ("@o", SqlDbType.BigInt, laundry)));
+        var rigYear = NewRig(lockedYearDay: BillingDb.Day);
+        var (rid2, fa2, _) = await StayWithGuestFolioAsync(rigYear);
+        var l2 = await LaundryAsync(rigYear, fa2);
+        var e2 = await Assert.ThrowsAsync<HccException>(() => rigYear.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid2, l2, 2), Ct));
+        Assert.Equal("SF_MOVE_LOCKED_PERIOD", e2.Details!["reason"].GetString());
+        // a day that is not locked moves (a closed but unlocked business day nets to zero there)
+        var rigOk = NewRig(lockedDay: BillingDb.Day.AddDays(-5));
+        var (rid3, fa3, _) = await StayWithGuestFolioAsync(rigOk);
+        var l3 = await LaundryAsync(rigOk, fa3);
+        Assert.Equal("Moved", (await rigOk.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid3, l3, 2), Ct)).Value.Status);
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_a_discount_rides_only_at_the_same_GST_rate_as_its_charge()
+    {
+        var rig = NewRig();
+        var (rid, fa, _) = await StayWithGuestFolioAsync(rig);
+        await rig.Billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid, BillingDb.Day), Ct);
+        var laundry = await LaundryAsync(rig, fa); // 18 %
+        var disc = (await rig.Billing.RequestAdjustmentAsync(db.As(Who.Reception), BillingDb.Key(), new RequestAdjustmentRequest("discount", fa, null, 20_000, "Loyalty", await db.FolioVersionAsync(fa)), Ct)).Value.ChargeId!.Value; // the room-night rate (5 %)
+        var e = await Assert.ThrowsAsync<HccException>(() => rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, laundry, 2, "Laundry with a discount of another rate", disc), Ct));
+        Assert.Equal("SF_MOVE_DISCOUNT_RATE", e.Details!["reason"].GetString());
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_the_catalogue_link_of_a_charge_goes_to_its_new_line()
+    {
+        var rig = NewRig();
+        var (rid, fa, _) = await StayWithGuestFolioAsync(rig);
+        var laundry = await LaundryAsync(rig, fa);
+        var item = await db.LongAsync("INSERT bill.extra_item(property_id, code, name, category, gst_category, unit, sort_order, updated_by, updated_utc) OUTPUT INSERTED.extra_item_id VALUES (@p, @c, N'Laundry bag', 'laundry', 'laundry', 'bag', 1, 1, SYSUTCDATETIME());",
+            ("@p", SqlDbType.Int, db.PropertyId), ("@c", SqlDbType.VarChar, "LB" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()));
+        await db.ScalarAsync("INSERT bill.charge_catalogue(charge_id, extra_item_id, quantity) VALUES (@c, @i, 3);", ("@c", SqlDbType.BigInt, laundry), ("@i", SqlDbType.BigInt, item));
+        var m = (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, laundry, 2), Ct)).Value.Moves[0];
+        Assert.Equal(1L, await db.LongAsync("SELECT COUNT(*) FROM bill.charge_catalogue WHERE charge_id = @n AND extra_item_id = @i AND quantity = 3", ("@n", SqlDbType.BigInt, m.NewChargeId), ("@i", SqlDbType.BigInt, item)));
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_an_opening_balance_advance_applies_to_folio_A_only()
+    {
+        var rig = NewRig();
+        var (_, _, fb) = await StayWithGuestFolioAsync(rig);
+        await LaundryAsync(rig, fb, 40_000);
+        var (till, _) = await db.OpenTillAsync(100_000);
+        var flows = new DepositFlowsService(db.Runner, rig.BillingStore, db.Policy, new NoChannel(), db.Clock, null, rig.Store);
+        var e = await Assert.ThrowsAsync<HccException>(() => flows.ApplyDepositAsync(db.As(Who.Owner), BillingDb.Key(), new ApplyDepositRequest(fb, 1_000, till, null, "opening"), Ct));
+        Assert.Equal(HccErrorCode.VALIDATION, e.Code);
+        Assert.Contains("folio A", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SF2B_MOVE_the_folio_read_carries_the_move_links_and_the_approver_note()
+    {
+        var rig = NewRig();
+        var (rid, fa, fb) = await StayWithGuestFolioAsync(rig);
+        var laundry = await LaundryAsync(rig, fa);
+        var m = (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), Move(rid, laundry, 2), Ct)).Value.Moves[0];
+        var queries = new BillingQueries(rig.BillingStore, db.Policy, db.Clock);
+        var a = await queries.GetFolioAsync(db.As(Who.Owner), fa, Ct);
+        var rev = a.Lines.Single(l => l.ChargeId == m.ReversalChargeId);
+        Assert.Equal(m.NewChargeId, rev.MovedToChargeId);
+        Assert.StartsWith("Reversal of the move to folio B", rev.MoveNote, StringComparison.Ordinal);
+        Assert.Equal(Who.Manager, rev.MoveApprovedBy);
+        Assert.StartsWith("Moved to folio B", a.Lines.Single(l => l.ChargeId == laundry).MoveNote, StringComparison.Ordinal);
+        var b = await queries.GetFolioAsync(db.As(Who.Owner), fb, Ct);
+        var nw = b.Lines.Single(l => l.ChargeId == m.NewChargeId);
+        Assert.Equal(laundry, nw.MovedFromChargeId);
+        Assert.StartsWith("Moved from folio A", nw.MoveNote, StringComparison.Ordinal);
     }
 }

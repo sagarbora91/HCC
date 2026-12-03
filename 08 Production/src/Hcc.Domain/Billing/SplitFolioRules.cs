@@ -17,7 +17,8 @@ public static class SplitFolioRules
         FolioNotEmpty = "SF_FOLIO_NOT_EMPTY", FolioInvoiced = "SF_FOLIO_INVOICED", SplitBillCorrection = "SF_SPLIT_BILL_CORRECTION",
         DepositFolio = "SF_DEPOSIT_FOLIO", FolioUnknown = "SF_FOLIO_UNKNOWN",
         // SF2B-MOVE (SFQ-5): move a posted charge to another folio. DepositFolio now guards OTA credit only (SFQ-12: a deposit sits on the folio of whoever paid it).
-        MoveSameFolio = "SF_MOVE_SAME_FOLIO", MoveLine = "SF_MOVE_LINE", MoveInvoiced = "SF_MOVE_INVOICED", MoveReason = "SF_MOVE_REASON";
+        MoveSameFolio = "SF_MOVE_SAME_FOLIO", MoveLine = "SF_MOVE_LINE", MoveInvoiced = "SF_MOVE_INVOICED", MoveReason = "SF_MOVE_REASON",
+        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE";
 
     /// <summary>D7 refusal wording: <c>CompanyCreditRules.Message(..., what)</c>.</summary>
     public const string CreditWhat = "split folio";
@@ -147,7 +148,21 @@ public static class SplitFolioRules
 
     // SF2B-MOVE · move a posted charge to another folio of the same stay (SFQ-5, owner 2 Dec 2026; SF-CONTRACT deviation 6 rewritten, §4)
     /// <summary>A posted charge as the move rules see it. <paramref name="Reversed"/> = a reversal row exists for it.</summary>
-    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed);
+    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed, int TaxBps = 0);
+
+    /// <summary>The refusal of a move whose line falls in a locked accounting day, GST month or financial year (one typed reason; unlock first). A closed but not locked
+    /// business day is allowed: the pair nets to zero there and keeps the date of supply.</summary>
+    public static HccException LockedPeriod(DateOnly date, string what) =>
+        Refuse(HccErrorCode.INVALID_TRANSITION, MoveLockedPeriod, $"A charge dated {date:yyyy-MM-dd} cannot be moved: that day is in a locked {what}. Unlock it first (Owner), then move the charge.");
+
+    /// <summary>"Does this folio hold a live posted line?" ignoring moved-away pairs: a charge that was moved to another folio (the original and its reversal,
+    /// <paramref name="movePairChargeIds"/>) counts as nothing posted. Receipts are not lines. A folio emptied by moves has no live line.</summary>
+    public static bool FolioHasLiveLine(IEnumerable<long> folioChargeIds, ISet<long> movePairChargeIds)
+    {
+        ArgumentNullException.ThrowIfNull(folioChargeIds);
+        ArgumentNullException.ThrowIfNull(movePairChargeIds);
+        return folioChargeIds.Any(id => !movePairChargeIds.Contains(id));
+    }
 
     public const int MoveMinReason = 10;
 
@@ -179,6 +194,8 @@ public static class SplitFolioRules
             if (l.Kind == ChargeKind.Correction) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "A credit note or correction line follows its original: it cannot be moved on its own.");
             if (i == 0 && l.Kind == ChargeKind.Discount) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "A discount moves with the line it reduces: name it when you move that line.");
             if (i > 0 && l.Kind != ChargeKind.Discount) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "Only a discount line moves with the charge it reduces.");
+            if (i > 0 && l.TaxBps != lines[0].TaxBps)
+                throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveDiscountRate, "A discount moves with a charge only at the same GST rate as the charge (a discount at another rate would leave a mixed-rate discount on a folio).");
             if (lines.Take(i).Any(x => x.ChargeId == l.ChargeId)) throw Refuse(HccErrorCode.VALIDATION, MoveLine, "A line is named twice.");
             if (from is null) from = l.FolioId;
             else if (from != l.FolioId) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "A discount moves with its charge only when both are on the same folio.");
