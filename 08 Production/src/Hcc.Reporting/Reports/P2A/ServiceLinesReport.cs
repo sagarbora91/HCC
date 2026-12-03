@@ -36,6 +36,7 @@ public sealed class ServiceLinesReport(SqlPlatform platform) : IReportSelector
           LEFT JOIN inv.room rm ON rm.room_id = {P2A.ChargeRoomIdExpr}
           LEFT JOIN bill.charge_catalogue cc ON cc.charge_id = c.charge_id
          WHERE r.property_id = @p AND c.kind = 'service' AND c.service_date BETWEEN @from AND @to
+           AND c.reverses_charge_id IS NULL -- SF2B-MOVE: the reversal row of a move carries its original's kind
            AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id);
         """;
 

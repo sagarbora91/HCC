@@ -67,6 +67,7 @@ public sealed class AllowancesVoidsReport(SqlPlatform platform) : IReportSelecto
           LEFT JOIN plat.app_user uc ON uc.user_id = rc.changed_by
           LEFT JOIN plat.app_user ua ON ua.user_id = rc.approver
          WHERE r.property_id = @p AND (c.kind IN ('discount','correction') OR c.reverses_charge_id IS NOT NULL) AND c.service_date BETWEEN @from AND @to
+           AND NOT EXISTS (SELECT 1 FROM bill.charge_move mv WHERE mv.reversal_charge_id = c.charge_id OR mv.new_charge_id = c.charge_id) -- SF2B-MOVE (SFQ-5): a charge moved to another folio (reversal + identical line) is not a void, correction or second discount
         UNION ALL
         SELECT CAST(a.executed_utc AS DATE), 'refund', r.public_no, a.amount_paise, a.reason, COALESCE(ur.display_name, N''), COALESCE(ud.display_name, N''), -a.approval_id
           FROM bill.approval a

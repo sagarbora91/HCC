@@ -95,7 +95,7 @@ public static class MeasDailyRules
     }
 
     /// <summary>F8-INT · R6: high-balance reasons of a split stay with a company folio. The company folio's balance is tested against the company
-    /// limit (the deposit is on folio A, not counted); the guest folios' balance against the threshold; red if either is over.</summary>
+    /// limit plus the company folio's own deposit (SF2B-MOVE, SFQ-12: a deposit sits on the folio of whoever paid it; pass limit + that deposit as <c>limit</c>); the guest folios' balance against the threshold; red if either is over.</summary>
     public static IReadOnlyList<string> HighBalanceSplitReasons(long companyFolioBalance, long limit, long guestBalance, long threshold, int daysInHouse)
     {
         var r = new List<string>();

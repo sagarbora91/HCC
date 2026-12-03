@@ -22,6 +22,8 @@ public static class SplitFolioEndpoints
         services.AddSingleton<ISplitFolioStore>(sp => sp.GetRequiredService<SqlSplitFolioStore>());
         services.AddSingleton<ISplitFolioReader>(sp => sp.GetRequiredService<SqlSplitFolioStore>());
         services.AddSingleton<SplitFolioService>();
+        services.AddSingleton<FolioChargeMoveService>(); // SF2B-MOVE (SFQ-5): MoveFolioCharge; also decides its 'line-move' approvals through DecideApproval
+        services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<FolioChargeMoveService>()); // SF2B-MOVE
         return services;
     }
 
@@ -35,6 +37,8 @@ public static class SplitFolioEndpoints
             => http.HccReply(await s.SetRoutingAsync(http.HccCommand(SplitFolioService.OpRoute), body, ct).ConfigureAwait(false)));
         g.MapPost("/commands/" + SplitFolioService.OpRemove, async (HttpContext http, RemoveFolioRequest body, SplitFolioService s, CancellationToken ct)
             => http.HccReply(await s.RemoveAsync(http.HccCommand(SplitFolioService.OpRemove), body, ct).ConfigureAwait(false)));
+        g.MapPost("/commands/" + FolioChargeMoveService.OpMove, async (HttpContext http, MoveFolioChargeRequest body, FolioChargeMoveService s, CancellationToken ct) // SF2B-MOVE
+            => http.HccReply(await s.MoveAsync(http.HccCommand(FolioChargeMoveService.OpMove), body, ct).ConfigureAwait(false)));
         g.MapGet("/folios/by-reservation/{reservationId:long}/summary", async (long reservationId, HttpContext http, IAccessPolicy policy, ISplitFolioReader reader, CancellationToken ct) =>
         {
             var c = http.HccCaller();

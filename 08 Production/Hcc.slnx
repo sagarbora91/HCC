@@ -395,5 +395,8 @@
     <File Path="database/migrations/4942_close_override_rbac_seed.sql" />
     <File Path="database/migrations/4943_close_override.sql" />
     <!-- /SF2A-CLOSEBLOCK -->
+    <!-- SF2B-MOVE -->
+    <File Path="database/migrations/4953_charge_move.sql" />
+    <!-- /SF2B-MOVE -->
   </Folder>
 </Solution>

@@ -25,8 +25,8 @@ export const companyLimit=(s:State,b:Booking)=>b.company?.account?(grpSlice(s).c
 export function highBalanceRows(s:State,threshold:number):RptRow[]{
   return s.bookings.filter(b=>b.status==='In house').map(b=>({b,t:totals(b)})).filter(x=>x.t.balance>0).sort((a,c)=>a.b.room.localeCompare(c.b.room)||a.b.id.localeCompare(c.b.id)).map(({b,t})=>{
     const days=Math.max(0,nights(b.arrival,s.date)),limit=companyLimit(s,b),hasCo=!!b.company?.account;
-    // F8-INT · R6 (SF-CONTRACT §8): a split stay with a company folio tests that folio's balance against the company limit (the deposit is on A,
-    // not counted) and the other folios' balance against the threshold; red if either is over. One row per stay, no column change.
+    // F8-INT · R6 (SF-CONTRACT §8): a split stay with a company folio tests that folio's balance against the company limit (plus that folio's own deposit, SF2B
+    // SFQ-12) and the other folios' balance against the threshold; red if either is over. One row per stay, no column change.
     const cf=sfCompanyFolio(b);
     if(cf){
       const co=grpSlice(s).companies.find(c=>c.id===cf.payer.ref),cl=co?.creditLimit??0,cfTotals=totals(sfView(b,cf.id)),cfBal=cfTotals.balance,cfAllowed=cl+cfTotals.deposit; // SF2B-MOVE (SFQ-12): a deposit sits on the folio of whoever paid it, so the company folio's own deposit is allowed on top of the limit (as on a single stay)

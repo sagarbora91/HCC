@@ -76,6 +76,7 @@ export async function register({test,assert,M}){
     'POST /commands/OpenFolio':({body})=>({reservationId:body.reservationId,folioId:6999,seq:2,letter:'B',payerKind:body.payerKind,routes:body.routes,removed:false}),
     'POST /commands/SetFolioRouting':({body})=>({reservationId:body.reservationId,folioId:6202,seq:body.folioSeq,letter:'ABCD'[body.folioSeq-1],payerKind:'company',routes:body.routes,removed:false}),
     'POST /commands/RemoveFolio':({body})=>({reservationId:body.reservationId,folioId:6204,seq:body.folioSeq,letter:'D',payerKind:'udhaar',routes:[],removed:true}),
+    'POST /commands/MoveFolioCharge':({body})=>({status:'Moved',approvalId:1,moves:[{originalChargeId:body.chargeId,reversalChargeId:99001,newChargeId:99002,fromSeq:2,toSeq:body.toFolioSeq}]}), // SF2B-MOVE
     'POST /commands/RecordReceipt':echo('RecordReceipt'),'POST /commands/PostCharge':echo('PostCharge'),'POST /commands/RequestAdjustment':echo('RequestAdjustment'),
     'POST /commands/RequestGuestCredit':echo('RequestGuestCredit'),'POST /commands/RequestCreditNote':echo('RequestCreditNote'),'POST /commands/IssueInvoice':echo('IssueInvoice'),
     'POST /commands/CheckoutStay':({body})=>({stayId:body.stayId,reservationId:1201,roomId:7,roomNo:'105',roomHk:'Dirty',businessDate:BD,outboxId:1,stayVersion:'SV2',invoiceNos:checkoutInvoices}),
@@ -129,11 +130,13 @@ export async function register({test,assert,M}){
   const payB=await run({type:'PAYMENT',id:'1201',folio:'B',kind:'payment',amount:100000,method:'UPI',reference:'UPI-1',key:'pay:b'});
   const cashB=await run({type:'PAYMENT',id:'1201',folio:'B',kind:'payment',amount:100000,method:'Cash',key:'pay:cash-b'});
   const depB=await run({type:'PAYMENT',id:'1201',folio:'B',kind:'deposit',amount:100000,method:'UPI',reference:'U',key:'pay:dep-b'});
+  const depCashB=await run({type:'PAYMENT',id:'1201',folio:'B',kind:'deposit',amount:100000,method:'Cash',key:'pay:dep-cash-b'});
   const payX=await run({type:'PAYMENT',id:'1201',folio:'C',kind:'payment',amount:100000,method:'UPI',reference:'U',key:'pay:c'});
-  test('[F8C-SYNC] PAYMENT {folio}: RecordReceipt on that folio\'s id; cash on the company folio and a deposit off A refused before any request; a removed folio is unknown',()=>{
+  test('[F8C-SYNC] PAYMENT {folio}: RecordReceipt on that folio\'s id; cash on the company folio refused before any request (also a cash deposit; SF2B SFQ-12: a deposit sits on the folio of whoever paid it, so a UPI deposit on B is sent); a removed folio is unknown',()=>{
     assert.ok(payB.r.ok,payB.r.text);assert.equal(payB.calls[0].body.folioId,6202);assert.equal(payB.calls[0].key,'pay:b');
     assert.equal(cashB.r.reason,'precheck');assert.match(cashB.r.text,/company folio is not paid in cash/);assert.equal(cashB.calls.length,0);
-    assert.equal(depB.r.reason,'precheck');assert.match(depB.r.text,/Deposits are held on folio A only/);
+    assert.ok(depB.r.ok,depB.r.text);assert.equal(depB.calls[0].body.folioId,6202);assert.equal(depB.calls[0].body.kind,'deposit'); // SF2B-MOVE (SFQ-12)
+    assert.equal(depCashB.r.reason,'precheck');assert.match(depCashB.r.text,/company folio is not paid in cash/);assert.equal(depCashB.calls.length,0);
     assert.equal(payX.r.reason,'precheck');assert.match(payX.r.text,/no open folio C/);assert.equal(payX.calls.length,0);
   });
   const chB=await run({type:'CHARGE',id:'1201',folio:'B',label:'Airport drop',amount:60000,key:'ch:b'});
@@ -148,6 +151,13 @@ export async function register({test,assert,M}){
   const dscA=await run({type:'DISCOUNT',id:'1201',folio:'A',amount:5000,reason:'Laundry delay',key:'d:2'});
   const rfd=await run({type:'REFUND_REQUEST',id:'1201',receiptId:'7001',amount:10000,reason:'Overpaid',key:'r:1'});
   const cor=await run({type:'CORRECTION_REQUEST',id:'1201',lineId:'9102',reason:'Wrong night',key:'c:1'});
+  const mvA=await run({type:'SF_LINE_MOVE',id:'1201',lineId:'9102',toFolio:'A',reason:'Guest pays this night',alsoMove:['9103'],key:'mv:1'}); // SF2B-MOVE (SFQ-5)
+  const mvShort=await run({type:'SF_LINE_MOVE',id:'1201',lineId:'9102',toFolio:'A',reason:'short',key:'mv:2'});
+  test('[SF2B-MOVE] SF_LINE_MOVE → MoveFolioCharge {chargeId, toFolioSeq, reason, alsoMoveChargeIds}; a short reason is refused before any request',()=>{
+    assert.ok(mvA.r.ok,mvA.r.text);
+    assert.deepEqual(mvA.calls[0].body,{reservationId:1201,chargeId:9102,toFolioSeq:1,reason:'Guest pays this night',alsoMoveChargeIds:[9103]});
+    assert.equal(mvShort.r.reason,'precheck');assert.equal(mvShort.calls.length,0);
+  });
   test('[F8C-SYNC] DISCOUNT (default = the room folio) / REFUND_REQUEST (receipt\'s folio) / CORRECTION_REQUEST (line\'s folio): that folio\'s id and version',()=>{
     assert.deepEqual([dsc.calls[0].body.folioId,dsc.calls[0].body.expectedVersion,dsc.calls[0].body.action],[6202,'FV6202','discount']);
     assert.deepEqual([dscA.calls[0].body.folioId,dscA.calls[0].body.expectedVersion],[6201,'FV6201']);

@@ -26,6 +26,8 @@ public enum AdjustmentAction
     GuestCredit,
     /// <summary>LF A7 (4679): void of a counter bill = a credit note (Owner); target_kind 'counter', no folio.</summary>
     CounterCredit,
+    /// <summary>SF2B move (SFQ-5, 4953): a posted charge is moved to another folio of the same stay (a Manager or the Owner decides); folio-bound, target_kind 'charge'.</summary>
+    LineMove,
 }
 
 /// <summary>Approval states (prototype <c>Approval.status</c>).</summary>
@@ -63,6 +65,7 @@ public static class BillingCodes
         AdjustmentAction.BillCorrection => "bill-correction",
         AdjustmentAction.GuestCredit => "guest-credit",
         AdjustmentAction.CounterCredit => "counter-credit",
+        AdjustmentAction.LineMove => "line-move",
         _ => throw new ArgumentOutOfRangeException(nameof(a), a, "Unknown action."),
     };
 
@@ -79,6 +82,7 @@ public static class BillingCodes
         "bill-correction" => AdjustmentAction.BillCorrection,
         "guest-credit" => AdjustmentAction.GuestCredit,
         "counter-credit" => AdjustmentAction.CounterCredit,
+        "line-move" => AdjustmentAction.LineMove,
         _ => throw HccException.Validation("Action must be discount, refund, credit or correction."),
     };
 
@@ -123,7 +127,7 @@ public static class ApprovalRules
 
     /// <summary>LF-money actions decided by their own module (<c>ILfApprovalDecisions</c>), not by the folio adjustment switch.</summary>
     public static bool IsLfMoney(AdjustmentAction action) => action is AdjustmentAction.RateChange or AdjustmentAction.BillCorrection
-        or AdjustmentAction.GuestCredit or AdjustmentAction.CounterCredit;
+        or AdjustmentAction.GuestCredit or AdjustmentAction.CounterCredit or AdjustmentAction.LineMove;
 
     /// <summary>
     /// DEC-073: a bank deposit or a till transfer waits until it is decided. The cash has already left the drawer, so the request never

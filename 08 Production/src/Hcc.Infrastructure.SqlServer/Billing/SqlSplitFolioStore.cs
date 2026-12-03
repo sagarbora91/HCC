@@ -190,7 +190,9 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
     public async Task<(int Charges, int Receipts, bool Invoiced)> FolioUseAsync(ICommandTransaction tx, long folioId, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("""
-            SELECT (SELECT COUNT(*) FROM bill.charge WHERE folio_id = @f), (SELECT COUNT(*) FROM pay.receipt WHERE folio_id = @f),
+            -- SF2B-MOVE (SFQ-17 with SFQ-5): a charge that was moved away (the original and its reversal) counts as nothing posted; a live moved-in line counts.
+            SELECT (SELECT COUNT(*) FROM bill.charge c WHERE c.folio_id = @f AND NOT EXISTS (SELECT 1 FROM bill.charge_move m WHERE m.original_charge_id = c.charge_id OR m.reversal_charge_id = c.charge_id)),
+                   (SELECT COUNT(*) FROM pay.receipt WHERE folio_id = @f),
                    CASE WHEN EXISTS (SELECT 1 FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = @f) THEN 1 ELSE 0 END;
             """);
         P(cmd, "@f", SqlDbType.BigInt, folioId);
@@ -198,6 +200,57 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         await rd.ReadAsync(ct).ConfigureAwait(false);
         return (rd.GetInt32(0), rd.GetInt32(1), rd.GetInt32(2) == 1);
     }
+
+    // SF2B-MOVE · bill.charge_move (4953)
+    public async Task<long?> ChargeApprovalIdAsync(ICommandTransaction tx, long chargeId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT approval_id FROM bill.charge WHERE charge_id = @c;");
+        P(cmd, "@c", SqlDbType.BigInt, chargeId);
+        var v = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return v is null or DBNull ? null : Convert.ToInt64(v, CultureInfo.InvariantCulture);
+    }
+
+    public async Task InsertMoveAsync(ICommandTransaction tx, int propertyId, long reservationId, long originalChargeId, long reversalChargeId, long newChargeId, long fromFolioId, long toFolioId,
+        long approvalId, string reason, int movedBy, int approvedBy, DateTime utc, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("""
+            INSERT bill.charge_move(property_id, reservation_id, original_charge_id, reversal_charge_id, new_charge_id, from_folio_id, to_folio_id, approval_id, reason, moved_by, approved_by, moved_utc)
+            VALUES (@p, @r, @o, @rv, @n, @ff, @tf, @a, @why, @mb, @ab, @u);
+            """);
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@r", SqlDbType.BigInt, reservationId);
+        P(cmd, "@o", SqlDbType.BigInt, originalChargeId);
+        P(cmd, "@rv", SqlDbType.BigInt, reversalChargeId);
+        P(cmd, "@n", SqlDbType.BigInt, newChargeId);
+        P(cmd, "@ff", SqlDbType.BigInt, fromFolioId);
+        P(cmd, "@tf", SqlDbType.BigInt, toFolioId);
+        P(cmd, "@a", SqlDbType.BigInt, approvalId);
+        P(cmd, "@why", SqlDbType.NVarChar, reason, 200);
+        P(cmd, "@mb", SqlDbType.Int, movedBy);
+        P(cmd, "@ab", SqlDbType.Int, approvedBy);
+        P(cmd, "@u", SqlDbType.DateTime2, Unspec(utc));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task InsertMoveRequestAsync(ICommandTransaction tx, long approvalId, long toFolioId, IReadOnlyList<long> alsoChargeIds, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("INSERT bill.charge_move_request(approval_id, to_folio_id, also_charge_ids) VALUES (@a, @t, @i);");
+        P(cmd, "@a", SqlDbType.BigInt, approvalId);
+        P(cmd, "@t", SqlDbType.BigInt, toFolioId);
+        P(cmd, "@i", SqlDbType.VarChar, string.Join(",", alsoChargeIds.Select(x => x.ToString(CultureInfo.InvariantCulture))), 400);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT to_folio_id, also_charge_ids FROM bill.charge_move_request WHERE approval_id = @a;");
+        P(cmd, "@a", SqlDbType.BigInt, approvalId);
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await rd.ReadAsync(ct).ConfigureAwait(false)) return null;
+        var ids = rd.GetString(1).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => long.Parse(x, CultureInfo.InvariantCulture)).ToList();
+        return (rd.GetInt64(0), ids);
+    }
+    // /SF2B-MOVE
 
     public async Task MarkRemovedAsync(ICommandTransaction tx, long folioId, DateTime utc, CancellationToken ct)
     {

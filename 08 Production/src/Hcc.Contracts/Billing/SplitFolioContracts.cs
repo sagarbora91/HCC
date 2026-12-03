@@ -27,3 +27,16 @@ public sealed record FolioSummaryDto(long FolioId, int Seq, string Letter, strin
 public sealed record FolioInvoiceIssued(long FolioId, int Seq, string Letter, string? InvoiceNo, long TotalPaise);
 
 public sealed record SplitCheckoutResult(long ReservationId, IReadOnlyList<FolioInvoiceIssued> Invoices);
+
+// SF2B-MOVE (SFQ-5, owner 2 Dec 2026): move a posted charge to another folio of the same stay.
+/// <summary>POST /api/v1/commands/MoveFolioCharge (billing, PERM-FOL-002). The charge goes to <c>ToFolioSeq</c> as a reversal on its folio plus an identical new line
+/// on the target (one transaction); <c>AlsoMoveChargeIds</c> = the discount lines of the same folio that reduce it and move with it. A caller who may decide approvals
+/// (Manager, Owner: PERM-APR-001) approves in the same step; anyone else files a 'line-move' approval that DecideApproval executes. Reason at least 10 characters.</summary>
+public sealed record MoveFolioChargeRequest(long ReservationId, long ChargeId, int ToFolioSeq, string Reason, IReadOnlyList<long>? AlsoMoveChargeIds = null);
+
+/// <summary>One charge moved: its reversal on the source folio and the identical new line on the target.</summary>
+public sealed record ChargeMoved(long OriginalChargeId, long ReversalChargeId, long NewChargeId, int FromSeq, int ToSeq);
+
+/// <summary><c>Status</c> = Moved (done) | PendingApproval (a Manager or the Owner decides it; <c>Moves</c> empty).</summary>
+public sealed record MoveFolioChargeResult(string Status, long ApprovalId, IReadOnlyList<ChargeMoved> Moves);
+// /SF2B-MOVE
