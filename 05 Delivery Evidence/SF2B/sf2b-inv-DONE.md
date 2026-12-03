@@ -30,7 +30,7 @@ Full `Hcc.Integration.Tests` project and other server projects not run (only tho
 
 ## Defaults used
 - Folio with no line at all: no invoice. A folio with only a reversed night and its reversal counts as "has lines" (nil invoice).
-- Bill-corrections report: no new column (the golden lists columns); the folio letter is appended to the Room cell on split stays only ("106 - folio B").
+- Bill-corrections report: no new column (the golden lists columns); the folio letter is appended to the Room cell on split stays only ("106 · folio B").
 - Server "no invoice yet" is reachable only when the request names a folio letter with an unknown number; otherwise NOT_FOUND as before.
 - Correction on a split stay with no folio named: folio A.
 
@@ -42,3 +42,21 @@ None. Possible later: a Rs 0 invoice of a folio whose lines are all reversed may
 
 ## SF-CONTRACT paragraphs corrected
 Lines for invoice number back-compat (§2.1), bill-correction row, error-reason list, §5.2 invoice rule, proposed-decision (b).
+
+## Defaults used (added in fix round 1)
+- A Rs 0 (nil) invoice cannot be corrected: refused when the request is made, on both sides, typed reason `SF_NIL_INVOICE_CORRECTION`, single-folio and split stays alike (the same code path serves both; no golden moves). Conservative default pending the owner / CA.
+- The correction dialog opens on the folio on screen (opener passes it); the picker stays.
+
+## Open points (audit notes)
+- Party sub-ledger: a re-issue on a company folio posts like any folio line; `1110/<company>` is neither extended nor reduced by it (same as a single-folio company-credit stay today; open owner/CA item SFQ-18).
+- Pre-existing, not this lane: GSTR-1 lists a correction's credit note against the folio's current (new) invoice number.
+
+## Fix round 1 (audit be8a7e13, verdict FIX)
+1. **Rs 0 invoice re-issue (Medium):** refused at the request on both sides with `SF_NIL_INVOICE_CORRECTION` and the words "This bill is for Rs 0, so there is nothing to credit. Raise a new charge or ask the Owner." Prototype `BILL_CORRECTION_REQUEST`, server `BillCorrectionService.RequestAsync` (before any insert). Tests: prototype `a Rs 0 invoice cannot be corrected...`, server `F8_TESTS2_SFQ8_...` (no approval or correction row left, invoice count and series untouched).
+2. **Correction-balance payment (Medium):** prototype LF-BILL block now refuses cash on a company folio (`SF_COMPANY_FOLIO`, DEC-076) and an unknown folio letter (`SF_FOLIO_UNKNOWN`, no fallback to A). Test: `correction balance on a company folio...`.
+3. **Dialog folio (Low):** booking-action slots receive `folio` (desktop `modals.tsx`, phone `Folio.tsx`, registry type); `GuestMoney.tsx` opens the dialog with it.
+4. **folioSeq (Low):** new helper `sfFolioLetter` (1..4 -> A..D) used by the mock handler and the sync client. Tested with `folioSeq:2` and an unknown `folioSeq:9`.
+5. **Test gaps (Low):** buyer name + GSTIN + B2B of the re-issued folio B invoice asserted on both sides; the constant-vs-itself assertion in `SplitFolioTests.cs` removed; server M3 retry asserts the "already superseded" message.
+6. DONE text: Room cell is "106 · folio B" (fixed above).
+
+Fix round 1 test results (all passed, 0 failed): `npx tsc --noEmit` 0 errors; `tests/stream-sf2b-inv.mjs` 13/13; `npm test` 3460/3460 in 4 processes (860 + 842 + 880 + 878); `dotnet build Hcc.slnx` 0 warnings, 0 errors; `Hcc.Billing.Tests` 86/86; `Hcc.Invoices.Tests` 58/58; `Hcc.Integration.Tests --filter F8Tests2SplitTests` 7/7.

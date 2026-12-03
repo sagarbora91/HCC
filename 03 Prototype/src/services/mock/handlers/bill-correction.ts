@@ -8,7 +8,7 @@ import {totals} from '../../../domain/selectors';
 import {rbacCanRequestCorrection} from '../../../domain/streams/rbac';
 import {folioExpiresAt} from '../../../domain/streams/folio';
 import {fdmAllocate} from '../../../domain/streams/frontdesk-master';
-import {sfIsSplit,sfView,sfFolio,sfCmdFolio,sfStayInvoiceNo,SF_PRIMARY,SF_FOLIO_IDS} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN; SF2B-INV
+import {sfIsSplit,sfView,sfFolio,sfCmdFolio,sfStayInvoiceNo,sfFolioLetter,SF_PRIMARY} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN; SF2B-INV
 import {sfFail} from './folio-split'; // F8-SF-DOMAIN
 import {blcPreview,blcRefusal,blcLive,blcInvoiceDate,blcState} from '../../../domain/streams/bill-correction';
 
@@ -16,8 +16,7 @@ import {blcPreview,blcRefusal,blcLive,blcInvoiceDate,blcState} from '../../../do
 function blcCmdFolio(x:Booking,cmd:Record<string,unknown>):string|undefined{
   if(!sfIsSplit(x))return undefined;
   const raw=cmd.folio??cmd.folioSeq;
-  const letter=typeof raw==='number'?SF_FOLIO_IDS[raw-1]:raw;
-  const f=sfCmdFolio(x,letter);
+  const f=sfCmdFolio(x,sfFolioLetter(cmd.folio,cmd.folioSeq));
   if(f===false)sfFail('VALIDATION','SF_FOLIO_UNKNOWN',`This stay has no open folio ${String(raw)}.`);
   return f||SF_PRIMARY;
 }
@@ -32,6 +31,8 @@ const BILL_CORRECTION_REQUEST:Handler=k=>{
   const xv=fol?sfView(x!,fol):x!;
   if(fol&&!xv.invoiceNo)sfFail('INVALID_TRANSITION','SF_FOLIO_NO_INVOICE',`Folio ${fol} has no tax invoice yet: nothing to correct.`);
   // /SF2B-INV
+  // SF2B-INV audit 1 (orchestrator ruling): a Rs 0 invoice has nothing to credit; refused at the request on both sides (server BillCorrectionService), single-folio and split stays alike
+  if(xv.invoiceNo&&xv.status==='Departed'&&blcLive(xv).reduce((t,l)=>t+l.amount,0)===0)sfFail('INVALID_TRANSITION','SF_NIL_INVOICE_CORRECTION','This bill is for Rs 0, so there is nothing to credit. Raise a new charge or ask the Owner.');
   const refusal=blcRefusal(s,xv,fol);if(refusal)fail(/s\.34/.test(refusal)?'DAY_CLOSED':'INVALID_TRANSITION',refusal);
   const reason=String(cmd.reason??'').trim();assert(reason,'A reason is required.');
   const p=blcPreview(s,xv,cmd.changes);if('error' in p)fail('VALIDATION',p.error);

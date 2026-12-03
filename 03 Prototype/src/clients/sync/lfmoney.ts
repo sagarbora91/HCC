@@ -7,7 +7,7 @@ import type {BLCState,BLCCorrection,BLCChange,CTRState,CTRBill,STRState,GuestAgr
 import type {SyncArea,SyncApi,CommandCtx} from './types';
 import {mnyIsDrawer,mnyMethod,mnyPick} from '../../domain/streams/money-master';
 import {shiftClosedText} from './money';
-import {sfIsSplit,sfFolio,sfFolioInvoiceNo,sfCmdFolio,SF_PRIMARY} from '../../domain/streams/folio-split'; // F8C-SYNC; SF2B-INV: sfFolioInvoiceNo, sfCmdFolio
+import {sfIsSplit,sfFolio,sfFolioInvoiceNo,sfCmdFolio,sfFolioLetter,SF_PRIMARY} from '../../domain/streams/folio-split'; // F8C-SYNC; SF2B-INV: sfFolioInvoiceNo, sfCmdFolio
 import {sfLetter,sfFolioRef} from './money-split'; // F8C-SYNC
 
 const text=(v:unknown)=>String(v??'').trim();
@@ -165,13 +165,13 @@ export const lfmoney:SyncArea={
       // SF2B-INV (owner 2 Dec 2026, SFQ-11): on a split stay the command names a folio (default A); that folio's invoice is corrected
       precheck(cmd,s){const b=s.bookings.find(x=>x.id===text(cmd.booking));
         if(!b||!sfIsSplit(b))return undefined;
-        const f=sfCmdFolio(b,cmd.folio??cmd.folioSeq);if(f===false)return `This stay has no open folio ${text(cmd.folio??cmd.folioSeq)}.`;
+        const f=sfCmdFolio(b,sfFolioLetter(cmd.folio,cmd.folioSeq));if(f===false)return `This stay has no open folio ${text(cmd.folio??cmd.folioSeq)}.`;
         return sfFolioInvoiceNo(b,f||SF_PRIMARY)?undefined:`Folio ${f||SF_PRIMARY} has no tax invoice yet: nothing to correct.`;},
       async send(c){const k=c.cmd;const b=c.state.bookings.find(x=>x.id===text(k.booking));
-      const invNo=b&&sfIsSplit(b)?sfFolioInvoiceNo(b,String(sfCmdFolio(b,k.folio??k.folioSeq)||SF_PRIMARY)):b?.invoiceNo;
+      const invNo=b&&sfIsSplit(b)?sfFolioInvoiceNo(b,String(sfCmdFolio(b,sfFolioLetter(k.folio,k.folioSeq))||SF_PRIMARY)):b?.invoiceNo;
       if(!b||!invNo)throw new HccClientError('VALIDATION','This stay has no invoice to correct.');
       const changes=(Array.isArray(k.changes)?k.changes:[]).map((x:Record<string,unknown>)=>x.kind==='room-rate'?{kind:'room-rate',night:x.night,newRatePaise:Number(x.newRate)}
         :x.kind==='remove-line'?{kind:'remove-line',chargeId:serverId(x.lineId as string,'Charge')}:{kind:'add-line',label:x.label,amountPaise:Number(x.amount),gstCategory:x.gstCategory,serviceDate:x.date});
-      await c.api.command('RequestBillCorrection',{invoiceNo:invNo,...(b&&sfIsSplit(b)?{folio:String(sfCmdFolio(b,k.folio??k.folioSeq)||SF_PRIMARY)}:{}),changes,reason:text(k.reason)});}},
+      await c.api.command('RequestBillCorrection',{invoiceNo:invNo,...(b&&sfIsSplit(b)?{folio:String(sfCmdFolio(b,sfFolioLetter(k.folio,k.folioSeq))||SF_PRIMARY)}:{}),changes,reason:text(k.reason)});}},
   ],
 };

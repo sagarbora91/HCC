@@ -172,6 +172,44 @@ export async function register({test,M,assert}){
     assert.throws(()=>req(live,'B'));
   });
 
+  test(T+'a Rs 0 invoice cannot be corrected: refused at the request (SF_NIL_INVOICE_CORRECTION), no approval left, invoice and series untouched',()=>{
+    let {s,id}=zeroB();
+    s=payAll(s,id);s=execute(s,'owner',{type:'CHECKOUT',id});
+    const b=bk(s,id),noB=folio(b,'B').invoiceNo,nApr=s.approvals.length,nCor=(s.billCorrectionX?.corrections??[]).length,next=nextInv(s);
+    let err;try{execute(s,'reception',{type:'BILL_CORRECTION_REQUEST',booking:id,folio:'B',reason:'Complimentary stay billed later (fictional)',changes:[{kind:'add-line',label:'Tea',amount:10000,gstCategory:'food',date:b.arrival}]});}catch(e){err=e;}
+    assert.ok(err);assert.equal(err.details?.reason,'SF_NIL_INVOICE_CORRECTION');
+    assert.match(err.message,/This bill is for Rs 0, so there is nothing to credit\. Raise a new charge or ask the Owner\./);
+    assert.equal(s.approvals.length,nApr);assert.equal((s.billCorrectionX?.corrections??[]).length,nCor);
+    assert.equal(folio(bk(s,id),'B').invoiceNo,noB);assert.equal(nextInv(s),next);
+  });
+
+  test(T+'re-issued folio B invoice keeps the company buyer and GSTIN (B2B); numeric folioSeq 2 names folio B',()=>{
+    let {s,id}=invoiced();
+    const night=bk(s,id).arrival;
+    s=execute(s,'reception',{type:'BILL_CORRECTION_REQUEST',booking:id,folioSeq:2,reason:'Rent billed wrong (fictional)',changes:[{kind:'room-rate',night,newRate:150000}]});
+    assert.equal(s.billCorrectionX.corrections.at(-1).folio,'B');
+    s=execute(s,'owner',{type:'APPROVAL',id:s.approvals.at(-1).id,approve:true});
+    const newNo=folio(bk(s,id),'B').invoiceNo;
+    const d=M.gstr1Documents(s,'2000-01-01','2099-12-31').docs.find(x=>x.no===newNo);
+    assert.equal(d.supply,'B2B');assert.equal(d.meta.gstin,'27AAPFU0939F1ZV');assert.equal(d.meta.party,'Deccan Agro Ltd (fictional)');
+    assert.throws(()=>execute(s,'reception',{type:'BILL_CORRECTION_REQUEST',booking:id,folioSeq:9,reason:'x (fictional)',changes:[]}),/no open folio 9/);
+  });
+
+  test(T+'correction balance on a company folio: cash refused (DEC-076), unknown folio refused, UPI accepted on that folio',()=>{
+    let {s,id}=invoiced();
+    const night=bk(s,id).arrival;
+    s=execute(s,'reception',{type:'BILL_CORRECTION_REQUEST',booking:id,folio:'B',reason:'Tea forgotten (fictional)',changes:[{kind:'add-line',label:'Tea',amount:20000,gstCategory:'food',date:night}]});
+    s=execute(s,'owner',{type:'APPROVAL',id:s.approvals.at(-1).id,approve:true});
+    const bal=totals(M.sfView(bk(s,id),'B')).balance;assert.ok(bal>0);
+    const pay=(extra)=>execute(s,'owner',{type:'PAYMENT',id,amount:bal,reference:'REF-1',...extra});
+    let e1;try{pay({folio:'B',method:'Cash'});}catch(e){e1=e;}
+    assert.equal(e1?.details?.reason,'SF_COMPANY_FOLIO');
+    let e2;try{pay({folio:'Z',method:'UPI'});}catch(e){e2=e;}
+    assert.equal(e2?.details?.reason,'SF_FOLIO_UNKNOWN');
+    const t=pay({folio:'B',method:'UPI'});
+    assert.equal(totals(M.sfView(bk(t,id),'B')).balance,0);
+  });
+
   test(T+'service-lines report and refunds register show the invoice number of the folio the row belongs to',()=>{
     let {s,id,co}=stay();
     s=openCo(s,id,co,['room']);

@@ -79,7 +79,7 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 // F8-SF-DOMAIN · helpers added by lane sf-domain (SF-CONTRACT §3, §7, §8 R8). Pure; single-folio stays keep today's answers.
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
-  'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_DEPOSIT_FOLIO','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE'] as const; // SF2B-INV: SF_FOLIO_NO_INVOICE; SF_SPLIT_BILL_CORRECTION is no longer raised
+  'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_DEPOSIT_FOLIO','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION'] as const; // SF2B-INV: SF_FOLIO_NO_INVOICE; SF_SPLIT_BILL_CORRECTION is no longer raised
 export type SFReason=typeof SF_REASONS[number];
 /** Commands that post room nights: never refused by D7 (SF-CONTRACT §7.3 — it would stop the day close). */
 export const SF_NIGHT_COMMANDS:readonly string[]=['POST_NIGHTS','NIGHT_POST','CLOSE_RUN','DAY_CLOSE','NEXT_DAY'];
@@ -163,4 +163,6 @@ export const sfIssueInvoiceDue=(b:{status:string;invoiceNo?:string;folios?:SFFol
   const x=b as Booking;
   return sfIsSplit(x)?sfFoliosToInvoice(x).length>0:!b.invoiceNo;
 };
+/** A folio named by letter (`folio`) or by sequence 1..4 (`folioSeq`, as the server counts): the letter, or the raw value when it is neither. */
+export const sfFolioLetter=(folio:unknown,folioSeq?:unknown):unknown=>{const raw=folio??folioSeq;return typeof raw==='number'?(SF_FOLIO_IDS[raw-1]??raw):raw;};
 // SF2B-INV end

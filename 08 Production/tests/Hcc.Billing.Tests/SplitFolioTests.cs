@@ -91,7 +91,6 @@ public class SplitFolioTests
         Assert.Equal("SF_FOLIO_NOT_EMPTY", Reason(() => SplitFolioRules.EnsureCanRemove(split, 2, 1, 0, false)));
         Assert.Equal("SF_FOLIO_INVOICED", Reason(() => SplitFolioRules.EnsureCanRemove(split, 2, 0, 0, true)));
         Assert.Equal(11, SplitFolioRules.EnsureCanRemove(split, 2, 0, 0, false).FolioId);
-        Assert.Equal("SF_FOLIO_NO_INVOICE", SplitFolioRules.FolioNoInvoice); // SF2B-INV (owner 2 Dec 2026, SFQ-11): a split stay is corrected folio by folio; the old SF_SPLIT_BILL_CORRECTION refusal is gone
     }
 
     [Fact]

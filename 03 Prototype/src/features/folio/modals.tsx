@@ -86,7 +86,7 @@ export function BookingModal({id}:{id:string}){
       {active&&act('reservations',()=>open({type:b.status==='In house'?'stay-move':'move',id:b.id}),b.status==='In house'?'Move / extend stay':'Change dates / room','btn subtle')}
       {b.status==='Departed'&&canCorrect&&<button className="btn subtle" disabled={busy} onClick={()=>open(sfOpen(b,'credit-note',fol))}>Request credit note</button>}
       <IssueInvoiceAction b={b}/>
-      {bookingActionSlots.map((Slot,i)=><Slot key={i} b={b}/>)}
+      {bookingActionSlots.map((Slot,i)=><Slot key={i} b={b} folio={fol}/>)}
     </div>
     {readOnly&&<div className="info-note"><Info size={16}/>Read-only check (Accountant). You can request a correction or credit note; the Owner approves it.</div>}
     <div className="folio-totals"><div><span>Charges + tax</span><strong>{money(t.total)}</strong></div><div><span>Net paid / advance</span><strong>{money(t.paid)}</strong></div><div><span>Deposit held</span><strong>{money(t.deposit)}</strong></div><div className={t.balance>0?'balance-due':'balance-clear'}><span>{t.balance<0?'Credit balance':'Balance due'}</span><strong>{money(t.balance)}</strong></div></div>

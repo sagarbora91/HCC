@@ -16,7 +16,7 @@ public static class SplitFolioRules
         CompanyMismatch = "SF_COMPANY_MISMATCH", GroupMember = "SF_GROUP_MEMBER", PayerKindReason = "SF_PAYER_KIND",
         FolioNotEmpty = "SF_FOLIO_NOT_EMPTY", FolioInvoiced = "SF_FOLIO_INVOICED",
         DepositFolio = "SF_DEPOSIT_FOLIO", FolioUnknown = "SF_FOLIO_UNKNOWN",
-        FolioNoInvoice = "SF_FOLIO_NO_INVOICE"; // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
+        FolioNoInvoice = "SF_FOLIO_NO_INVOICE", NilInvoiceCorrection = "SF_NIL_INVOICE_CORRECTION"; // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
 
     /// <summary>D7 refusal wording: <c>CompanyCreditRules.Message(..., what)</c>.</summary>
     public const string CreditWhat = "split folio";

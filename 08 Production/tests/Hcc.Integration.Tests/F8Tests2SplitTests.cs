@@ -221,8 +221,13 @@ public sealed class F8Tests2SplitTests
         // the register shows the folio letter; a second correction of the superseded number is refused
         var list = await Wire.GetAsync<IReadOnlyList<Hcc.Application.Invoices.BillCorrectionListRow>>(staff.Owner, "/invoices/corrections", Ct);
         Assert.Equal("B", Assert.Single(list).Folio);
-        var (st3, _) = await FailAsync(staff.Reception, "RequestBillCorrection", new Hcc.Application.Invoices.RequestBillCorrectionRequest(noB, [change], "Again", "B"));
+        var (st3, e3) = await FailAsync(staff.Reception, "RequestBillCorrection", new Hcc.Application.Invoices.RequestBillCorrectionRequest(noB, [change], "Again", "B"));
         Assert.True((int)st3 is >= 400 and < 500, "the superseded invoice cannot be corrected again: " + st3);
+        Assert.Contains("already superseded", e3.Message, StringComparison.Ordinal);
+        // the re-issued invoice keeps the company buyer and GSTIN (B2B)
+        Assert.Equal(CompanyGstin, (string)(await s.ScalarAsync($"SELECT buyer_gstin FROM ivc.invoice WHERE invoice_no = '{newB}'", Ct))!);
+        Assert.Equal("B2B", (string)(await s.ScalarAsync($"SELECT supply_type FROM ivc.invoice WHERE invoice_no = '{newB}'", Ct))!);
+        Assert.Equal("Deccan Agro Ltd (fictional)", (string)(await s.ScalarAsync($"SELECT buyer_name FROM ivc.invoice WHERE invoice_no = '{newB}'", Ct))!);
     }
 
     private static int Seq(string invoiceNo) => int.Parse(invoiceNo[(invoiceNo.LastIndexOf('/') + 1)..], CultureInfo.InvariantCulture);
@@ -257,6 +262,16 @@ public sealed class F8Tests2SplitTests
         Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
         // the Rs 0 invoice adds nothing to the GST totals
         Assert.Equal(0L, Convert.ToInt64(await s.ScalarAsync($"SELECT cgst_paise + sgst_paise + igst_paise + taxable_paise FROM ivc.invoice WHERE source_id = {sp.FolioB}", Ct)));
+        // a Rs 0 invoice cannot be corrected: refused at the request, no correction or approval left, invoices and series untouched
+        var apprBefore = await s.CountAsync("SELECT COUNT(*) FROM bill.approval", Ct);
+        var (stN, eN) = await FailAsync(staff.Reception, "RequestBillCorrection", new Hcc.Application.Invoices.RequestBillCorrectionRequest(checkout.InvoiceNos[0],
+            [new Hcc.Application.Invoices.BillChangeIn("add-line", Label: "Late fee", AmountPaise: 10000, GstCategory: "laundry", ServiceDate: new DateOnly(2026, 10, 26))], "Complimentary stay billed later (fictional)", "B"));
+        Assert.True((int)stN is >= 400 and < 500, "client error: " + stN);
+        Assert.Equal("SF_NIL_INVOICE_CORRECTION", ReasonOf(eN));
+        Assert.Contains("nothing to credit", eN.Message, StringComparison.Ordinal);
+        Assert.Equal(apprBefore, await s.CountAsync("SELECT COUNT(*) FROM bill.approval", Ct));
+        Assert.Equal(0, await s.CountAsync("SELECT COUNT(*) FROM ivc.bill_correction", Ct));
+        Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
     }
 
     // ── variant (d): DEC-061 walk ────────────────────────────────────────────────────────────────────────────────

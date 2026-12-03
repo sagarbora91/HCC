@@ -107,7 +107,7 @@ const PAYMENT:Handler=k=>{
   req('payments');const x=b();open();positive(cmd.amount);
   const kind:Receipt['kind']=cmd.kind||'payment';
   // LF-BILL · PAYMENT on a departed folio for exactly the correction balance (§4)
-  const lfFol=x.status==='Departed'&&sfIsSplit(x)?(sfCmdFolio(x,cmd.folio)||SF_PRIMARY):undefined,lfX=lfFol?sfView(x,lfFol):x; // SF2B-INV (SFQ-11): a split stay's re-issued folio is settled on that folio
+  const lfFol=x.status==='Departed'&&sfIsSplit(x)?cmdFolio(k,x):undefined,lfX=lfFol?sfView(x,lfFol):x; // SF2B-INV (SFQ-11): a split stay's re-issued folio is settled on that folio
   const lfCorr=x.status==='Departed'?blcCorrections(s,x.id).filter(c=>c.status==='Issued'&&(!lfFol||(c.folio??SF_PRIMARY)===lfFol)).at(-1):undefined; // otherwise the existing rules answer
   if(lfCorr&&lfCorr.newInvoiceNo===lfX.invoiceNo){
     const corr=lfCorr,bal=totals(lfX).balance;
@@ -116,6 +116,7 @@ const PAYMENT:Handler=k=>{
     assert(cmd.amount===bal,`Receive exactly the balance due after the bill correction: ${money(bal)}.`);
     assert(!Array.isArray(cmd.tenders)||cmd.tenders.length<=1,'Receive the correction balance with a single tender.');
     const method=validMethod(k,cmd.method,cmd.reference);
+    if(lfFol&&sfFolio(x,lfFol)?.payer.kind==='company'&&mnyIsDrawer(s,method))sfFail('VALIDATION','SF_COMPANY_FOLIO','A company folio is not paid in cash (DEC-076): use bank transfer, UPI or card.'); // SF2B-INV audit 2
     dupGuard(k,x,'payment',[{method,amount:cmd.amount}]); // AF-PAY08
     if(mnyIsDrawer(s,method))accCashEnforce(s,{kind:'receipt',party:'booking:'+x.id,scope:'booking:'+x.id,amount:cmd.amount});
     x.receipts.push(Object.assign({id:id('RCPT'),amount:cmd.amount,method,date:s.date,kind:'payment' as const,reference:'Bill correction '+corr!.id+(String(cmd.reference??'').trim()?' · '+String(cmd.reference).trim():''),actor:uid},{at:s.clock},lfFol?{folio:lfFol}:{})); // AF-PAY08: at = s.clock; SF2B-INV: folio

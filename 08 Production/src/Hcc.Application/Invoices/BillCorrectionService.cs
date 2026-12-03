@@ -111,6 +111,10 @@ public sealed class BillCorrectionService(ICommandRunner runner, IAccessPolicy p
                     throw Hcc.Domain.Billing.SplitFolioRules.Refuse(HccErrorCode.VALIDATION, Hcc.Domain.Billing.SplitFolioRules.FolioUnknown,
                         $"Invoice {inv.InvoiceNo} does not belong to folio {req.Folio.Trim().ToUpperInvariant()}.");
             }
+            // SF2B-INV audit 1 (orchestrator ruling): a Rs 0 invoice has nothing to credit; refused here, never at approval (prototype BILL_CORRECTION_REQUEST says the same)
+            if (inv.Figures.Total.Value == 0)
+                throw Hcc.Domain.Billing.SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Billing.SplitFolioRules.NilInvoiceCorrection,
+                    "This bill is for Rs 0, so there is nothing to credit. Raise a new charge or ask the Owner.");
             if (await store.SupersededAsync(tx, invoiceId, c).ConfigureAwait(false))
                 throw new HccException(HccErrorCode.INVALID_TRANSITION, $"Invoice {inv.InvoiceNo} was already superseded: correct its latest revision.");
             if (await store.PendingForFolioAsync(tx, f.FolioId, c).ConfigureAwait(false)

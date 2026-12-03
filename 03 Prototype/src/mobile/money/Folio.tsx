@@ -123,6 +123,6 @@ export function MmFolioMore({id}:{id?:string}){
       {item(process.env.HCC_BUILD==='production'&&sfIssueInvoiceDue(b)&&permission('checkout'),<Receipt size={20}/>,'Issue invoice','Tax invoice for this departed stay',()=>{void run({type:'INVOICE_ISSUE',id:b.id,key:'invoice:'+b.id},'Tax invoice issued');})}
       {item(true,<Printer size={20}/>,b.invoiceNo?(process.env.HCC_BUILD==='production'?'Invoice ':'Sample invoice ')+b.invoiceNo:'Folio preview','View and print (wireless printer)',()=>open(sfOpen(b,'invoice',fol)))}
     </div>
-    {bookingActionSlots.length>0&&<div className="mm-slot-actions">{bookingActionSlots.map((Slot,i)=><Slot key={i} b={b}/>)}</div>}
+    {bookingActionSlots.length>0&&<div className="mm-slot-actions">{bookingActionSlots.map((Slot,i)=><Slot key={i} b={b} folio={fol}/>)}</div>}
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Back to folio</button></div></>;
 }
