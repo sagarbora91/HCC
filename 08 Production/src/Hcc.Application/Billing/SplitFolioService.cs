@@ -102,11 +102,13 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
             var stay = await store.LockStayAsync(tx, ctx.PropertyId, req.ReservationId, c).ConfigureAwait(false)
                 ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
             var kind = (req.PayerKind ?? "").Trim().ToLowerInvariant();
-            var seq = SplitFolioRules.EnsureCanOpen(stay.Snapshot, stay.Status, stay.GroupMember, kind, req.CompanyId, req.CustomerKey, routes);
+            // SF2B-TWOCO: the SF_COMPANY_TWICE text names the company by its current account name (as the prototype), not the name stored on the folio at open
+            var currentCo = kind == "company" && req.CompanyId is { } coId ? await store.CompanyAsync(tx, ctx.PropertyId, coId, c).ConfigureAwait(false) : null;
+            var seq = SplitFolioRules.EnsureCanOpen(stay.Snapshot, stay.Status, stay.GroupMember, kind, req.CompanyId, req.CustomerKey, routes, currentCo?.Name);
             string? name = req.PayerName?.Trim(), gstin = req.PayerGstin?.Trim().ToUpperInvariant();
             if (kind == "company")
             {
-                var co = await store.CompanyAsync(tx, ctx.PropertyId, req.CompanyId!.Value, c).ConfigureAwait(false)
+                var co = currentCo
                     ?? throw new HccException(HccErrorCode.NOT_FOUND, "Company account not found.");
                 if (!co.Active) throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.CompanyInactive, $"{co.Name} is retired: choose an active company account."); // SF2B-TWOCO: typed
                 (name, gstin) = (co.Name, co.Gstin);

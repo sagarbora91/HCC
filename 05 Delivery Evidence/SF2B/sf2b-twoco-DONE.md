@@ -41,3 +41,11 @@ Several B2B invoices on one stay, one per company with its own GSTIN; none of GS
 
 ## Open questions
 None.
+
+## Audit notes fixed
+1. `rpt.money.high-balance` (server `MeasDailyReportsA.cs`, prototype `high-balance.ts`): with two or more company folios the Limit cell is blank (the companies' limits are no longer added); each company folio over its own limit appears in the exception text as "folio B Name: balance X, limit Y, over by Z" (same words both sides). Zero or one company folio unchanged. Tests turned on both sides (`stream-sf2b-twoco`, `MeasDailyRulesTests`, `SfTwoCompaniesTests`).
+2. `rpt.guests.company-business`: the Total row's Guests counts distinct guests across the company rows, both sides; asserted in both two-company tests.
+3. `SqlSplitFolioStore.CompanyFolioCreditAsync`: comment that ignoring `folioId` is right only because `UX_folio_one_per_company` (migration 4957) allows one live folio per company per stay.
+4. `SF_COMPANY_TWICE`: server now words the refusal with the company's current account name (`EnsureCanOpen` takes `companyName`, `SplitFolioService` loads the account first), as the prototype does.
+5. The two unused helpers `HighBalanceSplitReasons` / `HighBalanceSplitOverBy` removed (no caller, no test).
+Notes 6 and 7 left as they are.

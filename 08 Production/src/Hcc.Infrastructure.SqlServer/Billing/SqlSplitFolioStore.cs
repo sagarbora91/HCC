@@ -272,6 +272,7 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
     {
         var co = await credit.LockAsync(tx, propertyId, companyId, ct).ConfigureAwait(false);
         var exposure = await credit.ExposureAsync(tx, propertyId, companyId, ct).ConfigureAwait(false);
+        // folioId is not needed: index UX_folio_one_per_company (migration 4957) allows one live folio per company per stay, so (company, stay) already names exactly this folio.
         var estimate = exposure.Of("stay", reservationId); // the facts SQL counts a stay with a live company folio by that folio only (F8-SF-DOMAIN block)
         return new SplitFolioCredit(co.Name, new Paise(co.CreditLimitPaise), exposure.Total - estimate, estimate);
     }

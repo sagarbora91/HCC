@@ -59,9 +59,10 @@ public sealed class MeasDailyRulesTests
         Assert.Empty(MeasDailyRules.HighBalanceCompaniesReasons(one, 0, 500000, 1));                                  // exactly at limit + deposit is not red
         Assert.Equal(["Company folio above its credit limit"], MeasDailyRules.HighBalanceCompaniesReasons([one[0] with { Balance = 150001 }], 0, 500000, 1)); // the one-folio text is unchanged
         var two = new[] { new MeasDailyRules.CompanyFolioBalance("B", 900000, 5000000), new MeasDailyRules.CompanyFolioBalance("C", 126000, 100000) };
-        Assert.Equal(["Company folio C above its credit limit"], MeasDailyRules.HighBalanceCompaniesReasons(two, 0, 500000, 1)); // B is within ITS limit, C is not
+        two = [two[0] with { Name = "Deccan Agro", Limit = 5000000 }, two[1] with { Name = "Marathwada Steels", Limit = 100000 }];
+        Assert.Equal(["folio C Marathwada Steels: balance 1,260, limit 1,000, over by 260"], MeasDailyRules.HighBalanceCompaniesReasons(two, 0, 500000, 1)); // B is within ITS limit, C is not; each company's own figures, never added
         Assert.Equal(26000, MeasDailyRules.HighBalanceCompaniesOverBy(two, 0, 500000));
-        Assert.Equal(["Company folio B above its credit limit", "Company folio C above its credit limit", "Guest folio balance above 5,000 rupees", "Balance older than 2 nights"],
+        Assert.Equal(["folio B Deccan Agro: balance 9,000, limit 50,000, over by 8,999.99", "folio C Marathwada Steels: balance 1,260, limit 1,000, over by 260", "Guest folio balance above 5,000 rupees", "Balance older than 2 nights"],
             MeasDailyRules.HighBalanceCompaniesReasons([two[0] with { Allowed = 1 }, two[1]], 500001, 500000, 3));
         Assert.Equal(0, MeasDailyRules.HighBalanceCompaniesOverBy([new MeasDailyRules.CompanyFolioBalance("B", 10, 20)], 0, 500000));
         Assert.Equal(1, MeasDailyRules.HighBalanceCompaniesOverBy([new MeasDailyRules.CompanyFolioBalance("B", 10, 20)], 500001, 500000));

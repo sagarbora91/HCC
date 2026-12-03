@@ -66,17 +66,18 @@ public sealed class CompanyBusinessReport(SqlPlatform platform) : IReportSelecto
         }
 
         var rows = new List<ReportRow>();
-        long tg = 0, tn = 0, tt = 0, to = 0;
+        HashSet<string> allGuests = []; // SF2B-TWOCO: the Guests total counts distinct guests (a guest of a two-company stay once)
+        long tn = 0, tt = 0, to = 0;
         foreach (var a in acc.Values.OrderBy(x => x.Name, StringComparer.CurrentCulture))
         {
             var c = Cells();
             c["company"] = a.Name; c["guests"] = (long)a.Guests.Count; c["roomNights"] = a.Nights; c["tariff"] = a.Tariff; c["other"] = a.Other; c["total"] = a.Tariff + a.Other;
             rows.Add(Row(ReportRowKind.Row, c, a.Name));
-            tg += a.Guests.Count; tn += a.Nights; tt += a.Tariff; to += a.Other;
+            allGuests.UnionWith(a.Guests); tn += a.Nights; tt += a.Tariff; to += a.Other;
         }
 
         var t = Cells();
-        t["company"] = $"Total · {Plural(rows.Count, "company", "companies")}"; t["guests"] = tg; t["roomNights"] = tn; t["tariff"] = tt; t["other"] = to; t["total"] = tt + to;
+        t["company"] = $"Total · {Plural(rows.Count, "company", "companies")}"; t["guests"] = (long)allGuests.Count; t["roomNights"] = tn; t["tariff"] = tt; t["other"] = to; t["total"] = tt + to;
         rows.Add(Row(ReportRowKind.Total, t));
         return new ReportResult(Id, Definition.Title, parameters, Columns, rows, About(Definition, parameters));
     }

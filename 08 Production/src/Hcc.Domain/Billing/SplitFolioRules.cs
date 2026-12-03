@@ -54,9 +54,9 @@ public static class SplitFolioRules
 
     /// <summary>Checks for OpenFolio (§4): stay Confirmed or InHouse, not a group member, ≤ 4 live folios, payer kind guest / company / udhaar,
     /// one live folio per company (SF2B-TWOCO, owner 2 Dec 2026, SFQ-14: two different companies may each pay a part of one stay; the booking's own company
-    /// is not compared), exclusive routes. Returns the seq for the new folio (the lowest never-used seq: a removed letter is not reused).</summary>
+    /// is not compared), exclusive routes. <paramref name="companyName"/> = the company's current name from its account (the refusal text uses it, as the prototype does). Returns the seq for the new folio (the lowest never-used seq: a removed letter is not reused).</summary>
     public static int EnsureCanOpen(FolioRoutingSnapshot snap, string status, bool groupMember, string payerKind, long? companyId,
-        string? customerKey, IReadOnlyCollection<FolioRouteCategory> routes)
+        string? customerKey, IReadOnlyCollection<FolioRouteCategory> routes, string? companyName = null)
     {
         ArgumentNullException.ThrowIfNull(snap);
         ArgumentNullException.ThrowIfNull(routes);
@@ -72,7 +72,7 @@ public static class SplitFolioRules
         {
             if (companyId is null) throw Refuse(HccErrorCode.VALIDATION, PayerKindReason, "Choose the company account that pays this folio.");
             if (snap.Live.FirstOrDefault(f => f.PayerKind == "company" && f.CompanyId == companyId) is { } held)
-                throw Refuse(HccErrorCode.INVALID_TRANSITION, CompanyTwice, CompanyTwiceMessage(held.PayerName ?? "This company", held.Letter));
+                throw Refuse(HccErrorCode.INVALID_TRANSITION, CompanyTwice, CompanyTwiceMessage(companyName ?? held.PayerName ?? "This company", held.Letter));
         }
         if (payerKind == "udhaar" && string.IsNullOrWhiteSpace(customerKey))
             throw Refuse(HccErrorCode.VALIDATION, PayerKindReason, "Choose the Udhaar credit guest who pays this folio.");

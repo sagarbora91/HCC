@@ -303,6 +303,7 @@ public sealed class SfTwoCompaniesTests
 
         // company-business: Deccan = folio B (3 nights), Marathwada = folio C (the food); the guest's laundry on A belongs to neither; the stay is never counted twice
         var cb = (await Report("rpt.guests.company-business", "&from=2026-10-24&to=2026-10-27"))["rows"]!.AsArray();
+        Assert.Equal(1L, Assert.Single(cb, n => ((string?)n!["cells"]!["company"] ?? "").StartsWith("Total", StringComparison.Ordinal))!["cells"]!["guests"]!.GetValue<long>()); // one guest on two company folios: counted once in the Total (SF2B audit note 2)
         var x = Assert.Single(cb, n => (string?)n!["cells"]!["company"] == NameX)!["cells"]!;
         var y = Assert.Single(cb, n => (string?)n!["cells"]!["company"] == NameY)!["cells"]!;
         Assert.Equal((900_000L, 0L, 3L), (x["tariff"]!.GetValue<long>(), x["other"]!.GetValue<long>(), x["roomNights"]!.GetValue<long>()));
@@ -318,6 +319,7 @@ public sealed class SfTwoCompaniesTests
         var row = Assert.Single(hb)!["cells"]!;
         Assert.Equal($"{NameX}, {NameY}", (string?)row["company"]);
         Assert.Equal(49_000L + 945_000L + 126_000L, row["balance"]!.GetValue<long>());
-        Assert.Equal(100_000_000L, row["limit"]!.GetValue<long>());
+        Assert.Null(row["limit"]);                                                 // two companies: their limits are not added; the cell is blank (SF2B audit note 1)
+        Assert.Contains("folio C ", (string)row["exception"]!, StringComparison.Ordinal);
     }
 }

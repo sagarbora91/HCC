@@ -439,20 +439,20 @@ public sealed class HighBalanceReport(SqlPlatform platform, ISettingsReader? set
             if (st.Balance <= 0) continue;
             var allowed = st.HasCo ? st.Deposit + st.Limit : threshold;
             // F8-INT · R6 / SF2B-TWOCO (SFQ-14): a split stay with company folios tests EACH company folio against its own company's limit plus its own deposit and the
-            // rest (the guest and Udhaar folios) against the threshold; one row per stay: company names joined, limit = the companies' limits added.
+            // rest (the guest and Udhaar folios) against the threshold; one row per stay: company names joined; with two or more companies the Limit cell is blank and each company's figures are in the exception text.
             var split = companyFolios.TryGetValue(st.Reservation, out var cfs);
             long overBy;
             IReadOnlyList<string> reasons;
             var company = st.Company;
-            var limit = st.Limit;
+            long? limit = st.Limit;
             if (split)
             {
-                var parts = cfs!.Select(c => new MeasDailyRules.CompanyFolioBalance(FolioRouting.Letter(c.Seq), c.Balance, c.Limit + c.Deposit)).ToList();
+                var parts = cfs!.Select(c => new MeasDailyRules.CompanyFolioBalance(FolioRouting.Letter(c.Seq), c.Balance, c.Limit + c.Deposit, c.Company, c.Limit)).ToList();
                 var guestBalance = st.Balance - cfs!.Sum(c => c.Balance);
                 overBy = MeasDailyRules.HighBalanceCompaniesOverBy(parts, guestBalance, threshold);
                 reasons = MeasDailyRules.HighBalanceCompaniesReasons(parts, guestBalance, threshold, st.Days);
                 company = string.Join(", ", cfs!.Select(c => c.Company));
-                limit = cfs!.Sum(c => c.Limit);
+                limit = cfs!.Count > 1 ? null : cfs![0].Limit; // two or more companies: their limits are not added, the Limit cell stays blank (each one is in the exception text)
             }
             else
             {

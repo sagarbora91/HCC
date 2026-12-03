@@ -249,8 +249,8 @@ export async function register({test,M,assert}){
     const rows=run(s,'owner','rpt.money.high-balance',{threshold:'0'}).rows.filter(r=>r.kind==='row'&&r.cells.room===bk(s,id).room);
     assert.equal(rows.length,1,'listed once');
     assert.equal(rows[0].cells.company,'Deccan Agro Ltd (fictional), Marathwada Steels Ltd (fictional)');
-    assert.match(rows[0].cells.exception,/Company folio C above its credit limit/);assert.ok(!/Company folio B above/.test(rows[0].cells.exception),'Deccan is within its own limit');
-    assert.equal(rows[0].cells.limit,5000000+10000,'limits of both companies');
+    assert.match(rows[0].cells.exception,/folio C Marathwada Steels Ltd \(fictional\): balance [\d,.]+, limit 100, over by [\d,.]+/);assert.ok(!/folio B/.test(rows[0].cells.exception),'Deccan is within its own limit');
+    assert.equal(rows[0].cells.limit,null,'two companies: the limits are not added, the cell is blank (SF2B audit note 1)');
     assert.equal(rows[0].cells.balance,totals(bk(s,id)).balance,'the stay balance once');
   });
 
@@ -258,6 +258,8 @@ export async function register({test,M,assert}){
     const g=golden(),s=settle(g),b=bk(s,g.id);
     const xCo=s.groupsX.companies.find(c=>c.name==='Deccan Agro Ltd (fictional)'),yCo=s.groupsX.companies.find(c=>c.name==='Marathwada Steels Ltd (fictional)');
     const cb=run(s,'owner','rpt.guests.company-business',{from:b.arrival,to:s.date}).rows.filter(r=>r.kind==='row'); // lines are counted by their business date, up to today
+    const tot=run(s,'owner','rpt.guests.company-business',{from:b.arrival,to:s.date}).rows.find(r=>r.kind==='total');
+    assert.equal(tot.cells.guests,1,'one guest on two company folios counts once in the Total (SF2B audit note 2)');
     const rx=cb.find(r=>r.cells.company.startsWith('Deccan')),ry=cb.find(r=>r.cells.company.startsWith('Marathwada'));
     const upToday=f=>M.sfView(b,f).lines.filter(l=>l.date<=s.date).reduce((a,l)=>a+l.amount,0);
     assert.ok(upToday('B')>0&&upToday('C')>0);
