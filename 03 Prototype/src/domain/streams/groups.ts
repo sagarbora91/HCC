@@ -6,7 +6,7 @@ import {available,availableRaw,registerRoomHold,totals} from '../selectors';
 import {gstForRoomNight,gstLineTax,gstSplit,gstStayTax} from '../gst';
 import {addDays,nights,money} from '../money';
 import {rmsOffline} from './roomoffline';
-import {sfView,sfFolios,sfIsSplit,sfCompanyFolio,sfRouteTarget} from './folio-split'; // F8-SF-DOMAIN
+import {sfView,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfReceiptCompany,sfRouteTarget} from './folio-split'; // F8-SF-DOMAIN
 
 export type GRPCompany={id:string;name:string;
   /** GSTIN-format placeholder — always fictional in this prototype. */
@@ -163,8 +163,9 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
 /** What a live stay adds to company `c`'s exposure: a split stay with a company folio counts only that folio (and nothing when the folio names
  *  another company); any other stay counts whole (grpBookingExposure), as before F8. */
 export function sfStayExposureFor(s:State,b:Booking,companyId:string){
-  const cf=sfIsSplit(b)?sfCompanyFolio(b):undefined;
-  if(cf)return cf.payer.ref===companyId?sfFolioExposure(s,b,cf.id):0;
+  // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): a stay may have one company folio per company; each company counts only its own folio of the stay
+  const cfs=sfIsSplit(b)?sfCompanyFolios(b):[];
+  if(cfs.length)return cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
   return grpBookingExposure(s,b);
 }
 // F8-SF-DOMAIN end
@@ -189,7 +190,7 @@ export function grpAccountOf(s:State,b:Booking):GRPCompany|undefined{
 export const grpPaid=(s:State,c:GRPCompany)=>(grpSlice(s).payments??[]).filter(p=>p.company===c.id).reduce((a,p)=>a+p.amount+(p.tds??0),0); // ACC-2 tds: TDS deducted settles too (A9)
 /** Company-credit receivable: opening outstanding + company credit given at checkout on its bookings − payments received (never below 0). */
 export function grpReceivable(s:State,c:GRPCompany){
-  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>r.kind==='company-credit').reduce((x,r)=>x+r.amount,0),0);
+  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>r.kind==='company-credit'&&(!sfIsSplit(b)||sfReceiptCompany(b,r)===c.id||!sfCompanyFolios(b).length)).reduce((x,r)=>x+r.amount,0),0); // SF2B-TWOCO: on a split stay with company folios only the receipts of THIS company's folio
   return Math.max(0,c.openingOutstanding+credit-grpPaid(s,c));
 }
 /**

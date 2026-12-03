@@ -94,20 +94,26 @@ public static class MeasDailyRules
         return r;
     }
 
-    /// <summary>F8-INT · R6: high-balance reasons of a split stay with a company folio. The company folio's balance is tested against the company
-    /// limit plus the company folio's own deposit (SF2B-MOVE, SFQ-12: a deposit sits on the folio of whoever paid it; pass limit + that deposit as <c>limit</c>); the guest folios' balance against the threshold; red if either is over.</summary>
-    public static IReadOnlyList<string> HighBalanceSplitReasons(long companyFolioBalance, long limit, long guestBalance, long threshold, int daysInHouse)
+    /// <summary>SF2B-TWOCO (SFQ-14): one company folio of a split stay as the high-balance rule sees it: its letter, its balance and what it may owe (its own company's limit plus its own deposit).</summary>
+    public sealed record CompanyFolioBalance(string Letter, long Balance, long Allowed, string Name = "", long? Limit = null);
+
+    /// <summary>SF2B-TWOCO (SFQ-14): high-balance reasons of a split stay with one or more company folios, each tested against its own company. With one company folio the text is
+    /// "Company folio above its credit limit"; with two or more each folio over its own limit gets its own figures, "folio B Name: balance X, limit Y, over by Z" (rupees; the
+    /// companies' limits are never added together, so the row's Limit cell is blank). Prototype twin: high-balance.ts.</summary>
+    public static IReadOnlyList<string> HighBalanceCompaniesReasons(IReadOnlyList<CompanyFolioBalance> companyFolios, long guestBalance, long threshold, int daysInHouse)
     {
         var r = new List<string>();
-        if (companyFolioBalance > limit) r.Add("Company folio above its credit limit");
+        foreach (var f in companyFolios)
+            if (f.Balance > f.Allowed)
+                r.Add(companyFolios.Count > 1 ? $"folio {f.Letter} {f.Name}: balance {Rupees(f.Balance)}, limit {Rupees(f.Limit ?? f.Allowed)}, over by {Rupees(f.Balance - f.Allowed)}" : "Company folio above its credit limit");
         if (guestBalance > threshold) r.Add($"Guest folio balance above {Rupees(threshold)} rupees");
         if (daysInHouse > HighBalanceDays) r.Add("Balance older than 2 nights");
         return r;
     }
 
-    /// <summary>F8-INT · R6: over-by of a split stay = the larger excess of the two tests.</summary>
-    public static long HighBalanceSplitOverBy(long companyFolioBalance, long limit, long guestBalance, long threshold) =>
-        Math.Max(0, Math.Max(companyFolioBalance - limit, guestBalance - threshold));
+    /// <summary>SF2B-TWOCO (SFQ-14): over-by of a split stay with company folios = the largest excess of any company folio or of the guest folios.</summary>
+    public static long HighBalanceCompaniesOverBy(IReadOnlyList<CompanyFolioBalance> companyFolios, long guestBalance, long threshold) =>
+        Math.Max(0, Math.Max(companyFolios.Select(f => f.Balance - f.Allowed).DefaultIfEmpty(0).Max(), guestBalance - threshold));
 
     /// <summary>F12-MEAS2-A · L3: a paise amount as rupees for a rule text (en-IN grouping); paise are kept when there are any (500050 → "5,000.50").</summary>
     public static string Rupees(long paise) => (paise / 100m).ToString(paise % 100 == 0 ? "N0" : "N2", CultureInfo.GetCultureInfo("en-IN"));

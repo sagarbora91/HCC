@@ -92,7 +92,7 @@ export async function register({test,M,assert}){
     s=split(s,id,co);const b=bk(s,id);
     assert.deepEqual(L.sfFreeRoutes(b),['extras'],'room is taken by folio B');
     let err;try{execute(s,'owner',L.sfOpenCommand(b,{kind:'company',ref:co,routes:[]},'k2'));}catch(e){err=e;}
-    assert.equal(err.details.reason,'SF_COMPANY_FOLIO');assert.ok(/at most one company folio/.test(err.message));
+    assert.equal(err.details.reason,'SF_COMPANY_TWICE');assert.ok(/already pays folio B of this stay\. A company holds one folio per stay/.test(err.message)); // SF2B-TWOCO (SFQ-14): was SF_COMPANY_FOLIO / at most one company folio
     s=execute(s,'owner',L.sfRouteCommand(b,'B',['room','extras'],'Company pays everything','k3'));
     assert.deepEqual(bk(s,id).folios[1].routes,['room','extras']);
     s=execute(s,'owner',L.sfRouteCommand(bk(s,id),'B',[],'Back to the guest','k4'));

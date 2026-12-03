@@ -58,11 +58,30 @@ export async function register({test,M,assert}){
     assert.deepEqual(R.mfCurrentRouting(bk(s,id)),{room:co,extras:'guest'});
   });
 
-  test('[F8C-PHONE] two different companies are refused before any command (desk wording); a group member is detected',()=>{
+  test('[F8C-PHONE] two different companies are accepted for room and extras (owner 2 Dec 2026, SFQ-14); a group member is detected',()=>{
     let {s,id,co}=stay();
     assert.equal(R.mfRoutingProblem(bk(s,id),{room:co,extras:co}),'');
-    assert.match(R.mfRoutingProblem(bk(s,id),{room:co,extras:'company:other'}),/at most one company folio/);
+    assert.equal(R.mfRoutingProblem(bk(s,id),{room:co,extras:'company:other'}),'');
     assert.equal(R.mfIsGroupMember(s,bk(s,id)),false);
+  });
+
+  test('[SF2B-TWOCO] phone editor: room to one company and extras to another opens two company folios (two SF_FOLIO_OPEN), the round trip and a swap work (owner 2 Dec 2026, SFQ-14)',()=>{
+    let {s,id,co}=stay();
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Marathwada Steels Ltd (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:5000000});
+    const co2='company:'+s.groupsX.companies.at(-1).id;
+    const want={room:co,extras:co2};
+    assert.equal(R.mfWantProblem(want),'');assert.equal(R.mfRoutingProblem(bk(s,id),want),'');
+    const plan=R.mfRoutingPlan(bk(s,id),want,'k');
+    assert.deepEqual(plan.map(c=>[c.type,c.routes.join('+')]),[['SF_FOLIO_OPEN','room'],['SF_FOLIO_OPEN','extras']]);
+    s=apply(s,id,want);
+    assert.deepEqual(R.mfCurrentRouting(bk(s,id)),want);
+    assert.deepEqual(M.sfCompanyFolios(bk(s,id)).map(f=>f.id),['B','C']);
+    assert.equal(R.mfRoutingPlan(bk(s,id),want,'k').length,0,'unchanged choice plans nothing');
+    // swap: the room goes to the second company, the extras to the first
+    const swap={room:co2,extras:co};
+    s=apply(s,id,swap,'k2');
+    assert.deepEqual(R.mfCurrentRouting(bk(s,id)),swap);
+    assert.equal(M.sfCompanyFolios(bk(s,id)).length,2,'still one folio per company');
   });
 
   test('[F8C-PHONE] the commands still refuse over-limit and check the billing permission (housekeeping / supervisor / maintenance cannot route)',()=>{
@@ -87,7 +106,7 @@ export async function register({test,M,assert}){
     assert.ok(/!permission\('billing'\)/.test(c));
     assert.ok(/mfIsGroupMember/.test(c)&&/MF_GROUP_MESSAGE/.test(c));
   });
-  test('[F8C-PHONE] an empty company folio is replaced by another company; one with postings is not',()=>{
+  test('[F8C-PHONE] an empty company folio is replaced by another company; one with postings stays and the first company may come back as a second folio',()=>{
     let {s,id,co}=stay();
     s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Second Co (fictional)',gstin:'27AAPFU0939F1ZV',city:'Latur',creditLimit:5000000});
     const co2='company:'+s.groupsX.companies.at(-1).id;
@@ -96,7 +115,7 @@ export async function register({test,M,assert}){
     s=apply(s,id,{room:co2,extras:'guest'},'k5');
     assert.deepEqual(R.mfCurrentRouting(bk(s,id)),{room:co2,extras:'guest'});
     s=execute(s,'reception',{type:'CHECKIN',id});s=execute(s,'owner',{type:'POST_NIGHTS',id});
-    assert.match(R.mfRoutingProblem(bk(s,id),{room:co,extras:'guest'}),/already has a company folio/);
+    assert.equal(R.mfRoutingProblem(bk(s,id),{room:co,extras:'guest'}),'','SF2B-TWOCO (SFQ-14): a second company folio is allowed, so going back to the first company is no longer refused');
   });
 
   test('[F8D-PHONE] another guest in the party: extras to a named person (desk rules), GSTIN optional, round trip, group member untouched',()=>{

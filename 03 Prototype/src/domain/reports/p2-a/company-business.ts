@@ -23,7 +23,7 @@ export const companyBusiness=registerReport({
   formats:['screen','xlsx','pdf'],phone:'summary',legacyIds:['A12'],
   select:(s,_uid,p)=>{
     const q=String(p.company??'').trim().toLowerCase();
-    const rows=[];let tg=0,tn=0,tt=0,to=0;
+    const rows=[];const allGuests=new Set<string>();let tn=0,tt=0,to=0; // SF2B-TWOCO: the Guests total counts distinct guests (a guest of a two-company stay once)
     for(const c of [...grpSlice(s).companies].sort((a,b)=>a.name.localeCompare(b.name))){
       if(q&&!c.name.toLowerCase().includes(q)&&c.id.toLowerCase()!==q)continue;
       const guests=new Set<string>();let nights=0,tariff=0,other=0;
@@ -38,9 +38,9 @@ export const companyBusiness=registerReport({
       }
       if(!guests.size)continue;
       rows.push(row('row',{company:c.name,guests:guests.size,roomNights:nights,tariff,other,total:tariff+other},c.id));
-      tg+=guests.size;tn+=nights;tt+=tariff;to+=other;
+      for(const g of guests)allGuests.add(g);tn+=nights;tt+=tariff;to+=other;
     }
-    rows.push(row('total',{company:`Total · ${plural(rows.length,'company','companies')}`,guests:tg,roomNights:tn,tariff:tt,other:to,total:tt+to}));
+    rows.push(row('total',{company:`Total · ${plural(rows.length,'company','companies')}`,guests:allGuests.size,roomNights:tn,tariff:tt,other:to,total:tt+to}));
     return {params:p,columns:COMPANY_COLS,rows};
   },
 });

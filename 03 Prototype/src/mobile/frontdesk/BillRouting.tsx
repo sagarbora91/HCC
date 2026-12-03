@@ -24,7 +24,7 @@ export function MfPayerFields({guest,cur,setCur,b}:{guest:string;cur:MfRouting;s
   const known=(k:string)=>k==='guest'||k.startsWith('company:')||k.startsWith('udhaar:')||people.some(f=>mfPersonKey(f.payer.name,f.payer.gstin)===k);
   return <>{SF_ROUTE_CATEGORIES.map(k=>{const v=cur[k],p=mfPersonOf(v),isNew=!!p&&!known(v);
     return <div key={k} className="mf-route-pick"><label>{MF_CATEGORY_LABEL[k]}<select value={isNew?NEW_PERSON:v} onChange={e=>setCur({...cur,[k]:e.target.value===NEW_PERSON?mfPersonKey(''):e.target.value})}>{opts}</select></label>
-      {v.startsWith('company:')&&(()=>{const co=companies.find(x=>'company:'+x.id===v);return co?<small className="mf-route-hint">Credit left {money(grpCredit(s,co).available)}</small>:null;})()}
+      {v.startsWith('company:')&&(()=>{const co=companies.find(x=>'company:'+x.id===v);if(!co)return null;const k=grpCredit(s,co);return <small className="mf-route-hint">Limit {money(k.limit)} · used {money(k.exposure)} · left {money(k.available)}</small>;})()}
       {isNew&&p&&<>
         <label>Payer name<input value={p.name} maxLength={120} autoComplete="off" onChange={e=>setCur({...cur,[k]:mfPersonKey(e.target.value,p.gstin)})}/></label>
         <label>GSTIN (optional)<input value={p.gstin} maxLength={15} autoCapitalize="characters" autoComplete="off" onChange={e=>setCur({...cur,[k]:mfPersonKey(p.name,e.target.value)})}/></label>

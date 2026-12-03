@@ -231,11 +231,11 @@ public static class CompanyCreditCheck
     /// exposure (the stay itself excluded, since its balance is what moves to the receivable).
     /// </summary>
     public static async Task CreditAsync(ICompanyCreditGuard guard, ICommandTransaction tx, int propertyId, long companyId, long reservationId, Paise amount,
-        CancellationToken ct)
+        CancellationToken ct, string what = "stay on company credit")
     {
         ArgumentNullException.ThrowIfNull(guard);
         var co = await guard.LockAsync(tx, propertyId, companyId, ct).ConfigureAwait(false);
         var e = await guard.ExposureAsync(tx, propertyId, companyId, ct).ConfigureAwait(false);
-        CompanyCreditRules.Ensure(co.CompanyId, co.Name, new Paise(co.CreditLimitPaise), e.Total - e.Of("stay", reservationId), amount, "stay on company credit");
+        CompanyCreditRules.Ensure(co.CompanyId, co.Name, new Paise(co.CreditLimitPaise), e.Total - e.Of("stay", reservationId), amount, what); // SF2B-TWOCO: `what` = "split folio" for a company folio (the prototype's words)
     }
 }

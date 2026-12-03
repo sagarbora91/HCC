@@ -645,23 +645,25 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
     /// </summary>
     /// <summary>F8-INT · SF-CONTRACT §3 receipt table on a split stay (deposits / OTA credit on A, company credit on the company folio, guest credit on
     /// A or an Udhaar folio, no cash on a company folio). A single-folio stay is unchanged (its only folio is seq 1, payer guest).</summary>
-    internal async Task EnsureReceiptFolioAsync(ICommandTransaction tx, Caller caller, FolioHeader f, string receiptKind, string? method, CancellationToken ct)
+    internal async Task<bool> EnsureReceiptFolioAsync(ICommandTransaction tx, Caller caller, FolioHeader f, string receiptKind, string? method, CancellationToken ct)
     {
-        if (split is null) return;
+        if (split is null) return false;
         var stay = await split.LockStayAsync(tx, caller.PropertyId, f.ReservationId, ct).ConfigureAwait(false);
-        if (stay is null || !stay.Snapshot.IsSplit) return;
+        if (stay is null || !stay.Snapshot.IsSplit) return false;
         var me = stay.Snapshot.Folios.FirstOrDefault(x => x.FolioId == f.FolioId);
-        if (me is null) return;
+        if (me is null) return true;
         SplitFolioRules.EnsureReceiptFolio(stay.Snapshot, receiptKind, method, me.Seq);
+        return true; // SF2B-TWOCO: true = the stay is split (the company-credit refusal then says "split folio")
     }
 
     private async Task EnsureCompanyCreditAsync(ICommandTransaction tx, Caller caller, FolioHeader f, Paise amount, CancellationToken ct)
     {
-        await EnsureReceiptFolioAsync(tx, caller, f, "company-credit", null, ct).ConfigureAwait(false); // F8-INT: split stay → the company folio only (SF_COMPANY_FOLIO)
+        var isSplit = await EnsureReceiptFolioAsync(tx, caller, f, "company-credit", null, ct).ConfigureAwait(false); // F8-INT: split stay → the company folio only (SF_COMPANY_FOLIO)
         if (credit is null) return;
         if (f.CompanyId is not { } companyId)
             throw Invalid("This booking is not billed to a company account. Link the booking to the company account before requesting company credit.");
-        await Groups.CompanyCreditCheck.CreditAsync(credit, tx, caller.PropertyId, companyId, f.ReservationId, amount, ct).ConfigureAwait(false);
+        // SF2B-TWOCO (SFQ-14): on a split stay the exposure of this company already counts only ITS folio of the stay, and the refusal says "split folio" as the prototype does
+        await Groups.CompanyCreditCheck.CreditAsync(credit, tx, caller.PropertyId, companyId, f.ReservationId, amount, ct, isSplit ? SplitFolioRules.CreditWhat : "stay on company credit").ConfigureAwait(false);
     }
 
     private async Task<FolioFigures> FiguresAsync(ICommandTransaction tx, long folioId, CancellationToken ct)

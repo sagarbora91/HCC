@@ -13,7 +13,7 @@ import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-M
 import {accYearLockedOn,accFyOfDate} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
 import {folioExpiresAt,folioApprovalExpired} from '../../../domain/streams/folio'; // SF2B-MOVE
 import {grpCompany,grpSlice,grpExposure,grpCreditRefusal,sfFolioExposure} from '../../../domain/streams/groups';
-import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfNewLineFolio,sfNewReceiptFolio,
+import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfCompanyTwiceMsg,sfNewLineFolio,sfNewReceiptFolio,
   type SFFolio,type SFFolioId,type SFPayer,type SFReason,type SFRouteCategory} from '../../../domain/streams/folio-split';
 
 /** Refusal with `details.reason` (prototype pattern of FOLIO_DUP_REASON). */
@@ -66,9 +66,11 @@ const SF_FOLIO_OPEN:Handler=k=>{
   if(kind==='company'){
     const c=grpCompany(s,txt(p.ref));
     assert(c,'Choose the company account that pays this folio.','NOT_FOUND');
-    assert(c!.active!==false,`${c!.name} is retired: choose an active company account.`,'INVALID_TRANSITION');
-    if(sfCompanyFolio(x))sfFail('INVALID_TRANSITION','SF_COMPANY_FOLIO','This stay already has a company folio. A stay has at most one company folio.');
-    if(x.company?.account&&x.company.account!==c!.id)sfFail('INVALID_TRANSITION','SF_COMPANY_MISMATCH',`This booking is billed to another company account (${x.company.name}). A company folio must name the same company.`);
+    // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): two different companies may each pay a part of one stay, so the old "at most one company folio" and the
+    // "must name the booking's company" refusals are gone; what stays refused is the SAME company holding two live folios of one stay.
+    const twice=sfCompanyFolio(x,c!.id);
+    if(twice)sfFail('INVALID_TRANSITION','SF_COMPANY_TWICE',sfCompanyTwiceMsg(c!.name,twice.id));
+    if(c!.active===false)sfFail('INVALID_TRANSITION','SF_COMPANY_INACTIVE',`${c!.name} is retired: choose an active company account.`); // SF2B-TWOCO: typed (the other company refusal that stays; the server checks the same order)
     payer={kind:'company',name:c!.name,ref:c!.id,...(c!.gstin?{gstin:c!.gstin}:{})};
   }else if(kind==='udhaar'){
     const ref=txt(p.ref);
@@ -226,22 +228,25 @@ export function sfAfterCommand(input:State,s:State,cmd:Command):void{
     for(const l of b.lines)if(!l.folio)l.folio=sfNewLineFolio(b,l);
     for(const r of b.receipts)if(!r.folio)r.folio=sfNewReceiptFolio(b,r);
     if(night)continue;
-    const cf=sfCompanyFolio(b);if(!cf||!cf.payer.ref)continue;
-    const reconfig=cmd.type==='SF_FOLIO_OPEN'||cmd.type==='SF_ROUTE_SET';
-    // F8-INT (review M6): the late check-out half day posted inside CHECKOUT is never refused here (like a night): settlement decides (company credit refused → pay)
-    if(!reconfig&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)))continue;
-    const after=sfFolioExposure(s,b,cf.id);
-    const before=prev&&sfCompanyFolio(prev,cf.payer.ref)?.id===cf.id?sfFolioExposure(input,prev,cf.id):0;
-    if(after<=before)continue;
-    const c=grpCompany(s,cf.payer.ref);if(!c)continue;
-    // F8D-LOW (money review L9): `used` = the company's exposure without this folio. grpExposure counts a stay only while it is not Departed;
-    // after check-out the folio's settled part is already in the company's receivable (company-credit receipt) and the folio itself is not in
-    // grpExposure, so nothing is subtracted (subtracting `after` made `used` too small: too lenient) and the folio adds only what is still open
-    // on it (its balance; sfFolioExposure would count the receivable part a second time).
-    const departed=b.status==='Departed';
-    const used=departed?grpExposure(s,c):Math.max(0,grpExposure(s,c)-after),needed=departed?Math.max(0,totals(sfView(b,cf.id)).balance):after;
-    const refusal=grpCreditRefusal(c,used,needed,'split folio');
-    if(refusal)throw new HccError('INVALID_TRANSITION',refusal);
+    // SF2B-TWOCO (SFQ-14): every company folio of the stay is guarded by its own company's limit (one company may be refused while the other passes)
+    for(const cf of sfCompanyFolios(b)){
+      if(!cf.payer.ref)continue;
+      const reconfig=cmd.type==='SF_FOLIO_OPEN'||cmd.type==='SF_ROUTE_SET';
+      // F8-INT (review M6): the late check-out half day posted inside CHECKOUT is never refused here (like a night): settlement decides (company credit refused → pay)
+      if(!reconfig&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)))continue;
+      const after=sfFolioExposure(s,b,cf.id);
+      const before=prev&&sfCompanyFolio(prev,cf.payer.ref)?.id===cf.id?sfFolioExposure(input,prev,cf.id):0;
+      if(after<=before)continue;
+      const c=grpCompany(s,cf.payer.ref);if(!c)continue;
+      // F8D-LOW (money review L9): `used` = the company's exposure without this folio. grpExposure counts a stay only while it is not Departed;
+      // after check-out the folio's settled part is already in the company's receivable (company-credit receipt) and the folio itself is not in
+      // grpExposure, so nothing is subtracted (subtracting `after` made `used` too small: too lenient) and the folio adds only what is still open
+      // on it (its balance; sfFolioExposure would count the receivable part a second time).
+      const departed=b.status==='Departed';
+      const used=departed?grpExposure(s,c):Math.max(0,grpExposure(s,c)-after),needed=departed?Math.max(0,totals(sfView(b,cf.id)).balance):after;
+      const refusal=grpCreditRefusal(c,used,needed,'split folio');
+      if(refusal)throw new HccError('INVALID_TRANSITION',refusal);
+    }
   }
 }
 export type {SFFolioId};
