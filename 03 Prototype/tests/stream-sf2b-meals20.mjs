@@ -354,4 +354,69 @@ export async function register({test,M,assert}){
     assert.equal(totals(b).total,1130000);
     assert.equal(b.lines.filter(l=>l.planCode).length,0);
   });
+  // ── fix round 1 · finding 1: a BUNDLED plan (CP) stays with its night (owner SFQ-3: the CP rate stays whole on the company's folio) ──────────────────────────────────────
+  /** CP stay at nightly `rate` (paise), company folio B = room, guest folio A = extras (or no split when `split` is false = the unsplit control). */
+  function cpStay({rate=740000,split=true,routes=['room'],nights=2}={}){
+    let s=seed();
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'CP Co (fictional)',gstin:'27AAPFU0939F1ZV',city:'Latur',creditLimit:50000000});
+    const co=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'BOOK',guest:'CP Test Guest',room:'105',arrival:s.date,departure:addDays(s.date,nights),people:1,plan:'CP'});
+    const id=s.bookings.at(-1).id;
+    s={...s,bookings:s.bookings.map(b=>b.id===id?{...b,rate}:b)};
+    s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    if(split)s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes,reason:'Company pays the room'});
+    return {s,id,co};
+  }
+  test(T+'FIX1 CP (bundled) stay: night AND the CP add-on on the company folio B at the composite slab, nothing on A; stay tax = the unsplit control to the paisa; one composite supply on one invoice',()=>{
+    let {s,id}=cpStay({rate:740000}); // 7,400 + 300 = 7,700 > 7,500: both lines 18 %
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    let c=cpStay({rate:740000,split:false});c.s=execute(c.s,'owner',{type:'POST_NIGHTS',id:c.id});
+    const b=bk(s,id),n=nightsOf(b),p=plans(b);
+    assert.ok(n.length>=2&&p.length===n.length,'a night and a plan line per night');
+    assert.deepEqual([...new Set(n.map(l=>l.folio))],['B']);assert.deepEqual([...new Set(p.map(l=>l.folio))],['B'],'the CP add-on rides with its night');
+    assert.ok(p.every(l=>l.planBundled)&&M.sfRouteCategory(p[0])==='room');
+    assert.deepEqual([...new Set([...n,...p].map(l=>l.taxBps))],[1800],'both at the slab of room + meals (above 7,500)');
+    assert.equal(totals(M.sfView(b,'A')).total,0,'nothing on the guest folio');
+    assert.equal(totals(b).tax,totals(bk(c.s,c.id)).tax,'stay tax equals the unsplit control');assert.equal(totals(b).total,totals(bk(c.s,c.id)).total);
+    const docs=M.sfInvoiceDocs?M.sfInvoiceDocs(b):[];if(docs.length)assert.ok(docs.every(d=>d.folio!=='B'||d.view.lines.some(l=>l.planCode)&&d.view.lines.some(l=>l.kind==='room')),'B invoice holds the night and the plan');
+  });
+  test(T+'FIX1 CP stay at 7,000 (7,300 with the add-on, 5 %): same placement, 5 % on both; with extras also routed to B the CP line still follows its night; a MAP stay still puts its plan on A',()=>{
+    let {s,id}=cpStay({rate:700000,routes:['room']});
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    const b=bk(s,id);
+    assert.deepEqual([...new Set(plans(b).map(l=>l.folio))],['B']);assert.deepEqual([...new Set([...nightsOf(b),...plans(b)].map(l=>l.taxBps))],[500]);
+    // the CP line follows the night's folio even when extras sit on the guest folio and the company folio holds only extras? (room on A)
+    let r=cpStay({rate:740000,routes:['extras']});r.s=execute(r.s,'owner',{type:'POST_NIGHTS',id:r.id});
+    const rb=bk(r.s,r.id);assert.deepEqual([...new Set([...nightsOf(rb),...plans(rb)].map(l=>l.folio))],['A'],'room route on A: night and CP add-on both on A');
+    let m=planStay();m.s=execute(m.s,'owner',{type:'POST_NIGHTS',id:m.id});assert.deepEqual([...new Set(plans(bk(m.s,m.id)).map(l=>l.folio))],['A'],'MAP: plan line on the guest folio');
+  });
+  test(T+'FIX1 estimate: a bundled add-on and its tax at the composite slab count on the folio holding room; the night itself uses that slab; a separate plan counts on extras only',()=>{
+    let {s,id}=cpStay({rate:740000});
+    const b=bk(s,id);
+    const room=M.sfFolioExposure(s,b,'B'),extras=M.sfFolioExposure(s,{...b,folios:b.folios.map(f=>f.id==='B'?{...f,routes:['extras']}:{...f,routes:['room']})},'B');
+    let want=0;for(let d=b.arrival;d<b.departure;d=addDays(d,1)){const l=M.catPlanNightLine(s,b,d);assert.equal(l.taxBps,1800);want+=b.rate+M.lineTax({amount:b.rate,taxBps:l.taxBps})+l.amount+M.lineTax(l);}
+    assert.equal(room,want,'night + CP add-on, both at 18 %');
+    assert.equal(extras,0,'a folio that holds only extras counts no bundled add-on');
+  });
+  // ── fix round 1 · findings 5 and 6 ───────────────────────────────────────────────────────────────────────────────────────────────────────
+  test(T+'FIX5 a reversed original (and its reversal) is not a rate on the folio: with the 18 % laundry reversed the folio has one rate and an unnamed discount is accepted (server NeedsLine twin)',()=>{
+    let {s,id}=golden();
+    assert.equal(M.gstAdjustmentMixed(M.sfView(bk(s,id),'A')),true,'laundry 18 % and food 5 %: mixed');
+    assert.equal(reasonOf(()=>disc(s,id,null,1000)),'SF_ADJUST_PICK_LINE');
+    s=execute(s,'reception',{type:'CORRECTION_REQUEST',id,lineId:lineOf(s,id,'Laundry').id,reason:'Posted twice'});
+    s=execute(s,'owner',{type:'APPROVAL',id:s.approvals.at(-1).id,approve:true});
+    assert.equal(M.gstAdjustmentMixed(M.sfView(bk(s,id),'A')),false,'only the food rate is left');
+    s=disc(s,id,null,1000);assert.equal(bk(s,id).lines.filter(l=>l.kind==='discount').length,1);
+    assert.equal(bk(s,id).lines.find(l=>l.kind==='discount').taxBps,500,'at the one remaining rate');
+  });
+  test(T+'FIX6 an earlier credit that names no line is spread over the lines (server RemainingTaxable): the per-line cap shrinks with it, rounded up, never above the server',()=>{
+    const ln=(id,amount,taxBps,over={})=>({id,label:id,amount,taxBps,date:'2026-10-24',kind:'service',...over});
+    const v={id:'X',folios:[{id:'A',payer:{kind:'guest',name:'g'},routes:['room','extras']}],lines:[ln('lau',50000,1800),ln('food',120000,500),ln('cr1',-17000,1800,{kind:'adjustment'})]};
+    assert.equal(M.gstLineRemaining(v,v.lines[0]).net,45000,'50,000 less its 5,000 share');
+    assert.equal(M.gstLineRemaining(v,v.lines[1]).net,108000,'120,000 less its 12,000 share');
+    const lines=[...v.lines,{...ln('cr1r',17000,1800,{kind:'adjustment'}),reversalOf:'cr1'}];
+    assert.equal(M.gstLineRemaining({...v,lines},lines[0]).net,50000,'a reversed credit gives it back');
+    const named=[...v.lines.slice(0,2),ln('cr2',-10000,1800,{kind:'adjustment',adjusts:'lau'})];
+    assert.equal(M.gstLineRemaining({...v,lines:named},named[0]).net,40000,'a credit that names the line works as before');
+  });
 }

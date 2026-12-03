@@ -184,8 +184,9 @@ export function gstForFolioAdjustment(s:State,b:Booking,date:string):GstRate{
 /** F8-INT (H2): true for a split-folio view with no room-night line whose lines carry more than one GST rate: no single adjustment rate exists
  *  (apportionment is for the CA, SFQ-20), so a discount / credit note on it is refused. Always false on a single-folio stay (I1). */
 export function gstAdjustmentMixed(b:Booking):boolean{
-  if(!b.folios?.length||b.lines.some(l=>l.kind==='room'&&!l.reversalOf))return false;
-  return new Set(b.lines.filter(x=>!x.reversalOf&&x.kind!=='adjustment').map(x=>x.taxBps)).size>1;
+  const undone=(l:Line)=>b.lines.some(r=>r.reversalOf===l.id); // SF2B-MEALS20 fix 5: a reversed original (and its reversal) is not a rate on the folio, as in the server's NeedsLine
+  if(!b.folios?.length||b.lines.some(l=>l.kind==='room'&&!l.reversalOf&&!undone(l)))return false;
+  return new Set(b.lines.filter(x=>!x.reversalOf&&!undone(x)&&x.kind!=='adjustment').map(x=>x.taxBps)).size>1;
 }
 export const GST_ADJUSTMENT_MIXED_MSG="This folio has no room night and its lines carry different GST rates: pick the line the discount or credit note reduces (it takes that line's GST rate)."; // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-20): was a refusal with no way forward; reason SF_ADJUST_PICK_LINE, same words on the server
 // SF2B-MEALS20 · line-by-line adjustment (owner 2 Dec 2026, SFQ-20; for the CA). A discount or credit note may name the posted charge it reduces: it takes that charge's
@@ -202,10 +203,21 @@ export function gstAdjustableLine(v:Booking,lineId:string):Line|null{
 /** What is left of charge `l` on folio view `v`: its net less the live discounts and credit lines that name it (a reversal of such a line gives it back). Tax is the
  *  sum of the per-line taxes (half away from zero, each line at its own rate) so a whole-line credit can credit exactly the tax still on it. */
 export function gstLineRemaining(v:Booking,l:Line):{net:number;tax:number}{
-  const linked=v.lines.filter(x=>x.adjusts===l.id&&!x.reversalOf),ids=new Set(linked.map(x=>x.id));
-  const undone=v.lines.filter(x=>!!x.reversalOf&&ids.has(x.reversalOf));
-  const all=[l,...linked,...undone];
-  return {net:all.reduce((a,x)=>a+x.amount,0),tax:all.reduce((a,x)=>a+lineTax(x),0)};
+  const own=(c:Line)=>{
+    const linked=v.lines.filter(x=>x.adjusts===c.id&&!x.reversalOf),ids=new Set(linked.map(x=>x.id));
+    const undone=v.lines.filter(x=>!!x.reversalOf&&ids.has(x.reversalOf));
+    const all=[c,...linked,...undone];
+    return {net:all.reduce((a,x)=>a+x.amount,0),tax:all.reduce((a,x)=>a+lineTax(x),0)};
+  };
+  const mine=own(l);
+  // SF2B-MEALS20 fix 6 (server rule, CreditNoteRules.RemainingTaxable / Spread): an earlier credit that names no line is spread over the lines in proportion to what each has left,
+  // so it reduces this line's cap too (rounded up here: never more lenient than the server's largest-remainder share).
+  const unnamed=v.lines.filter(x=>x.kind==='adjustment'&&!x.adjusts&&!x.reversalOf&&!x.correctionOf&&x.amount<0&&!v.lines.some(r=>r.reversalOf===x.id)).reduce((a,x)=>a-x.amount,0);
+  if(unnamed<=0||mine.net<=0)return mine;
+  const w=v.lines.filter(x=>gstAdjustableLine(v,x.id)).reduce((a,x)=>a+Math.max(0,own(x).net),0);
+  if(w<=0)return mine;
+  const share=Math.min(mine.net,Math.ceil(unnamed*mine.net/w));
+  return {net:mine.net-share,tax:mine.tax-lineTax({...l,amount:share})};
 }
 // /SF2B-MEALS20
 /** Tax on a run of nights at one nightly price (quotes, estimates): per night, per line. */

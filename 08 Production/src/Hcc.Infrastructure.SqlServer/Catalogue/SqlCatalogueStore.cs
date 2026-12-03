@@ -286,7 +286,7 @@ public sealed class SqlCatalogueStore : ICatalogueStore
               JOIN bill.charge c ON c.folio_id = f.folio_id AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL
              WHERE r.property_id = @p AND r.status = 'InHouse' AND c.posted_utc >= rm.updated_utc
                AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id)
-               AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night n WITH (UPDLOCK, HOLDLOCK) WHERE n.folio_id = f.folio_id AND n.service_date = @d)
+               AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night n WITH (UPDLOCK, HOLDLOCK) WHERE n.reservation_id = r.reservation_id AND n.service_date = @d) -- SF2B-MEALS20 fix 4: per reservation + date, not per folio
              ORDER BY f.folio_id;
             """);
         cmd.P("@p", SqlDbType.Int, propertyId);
@@ -299,12 +299,13 @@ public sealed class SqlCatalogueStore : ICatalogueStore
         return list;
     }
 
-    public async Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, DateOnly serviceDate, long chargeId, CancellationToken ct = default)
+    public async Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, long reservationId, DateOnly serviceDate, long chargeId, CancellationToken ct = default)
     {
         await using var cmd = CatSql.Sql(tx).Command("""
-            IF EXISTS (SELECT 1 FROM bill.meal_plan_night WITH (UPDLOCK, HOLDLOCK) WHERE folio_id = @f AND service_date = @d) SELECT 0;
-            ELSE BEGIN INSERT bill.meal_plan_night(folio_id, service_date, charge_id) VALUES (@f, @d, @c); SELECT 1; END
+            IF EXISTS (SELECT 1 FROM bill.meal_plan_night WITH (UPDLOCK, HOLDLOCK) WHERE reservation_id = @r AND service_date = @d) SELECT 0;
+            ELSE BEGIN INSERT bill.meal_plan_night(folio_id, service_date, charge_id, reservation_id) VALUES (@f, @d, @c, @r); SELECT 1; END
             """);
+        cmd.P("@r", SqlDbType.BigInt, reservationId);
         cmd.P("@f", SqlDbType.BigInt, folioId);
         cmd.P("@d", SqlDbType.Date, serviceDate.ToDateTime(TimeOnly.MinValue));
         cmd.P("@c", SqlDbType.BigInt, chargeId);

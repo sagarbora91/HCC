@@ -406,13 +406,16 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
                     ? await gst.RoomNightAsync(tx, ctx.PropertyId, date, new Paise(x.RoomAmountPaise) + amount, c).ConfigureAwait(false)
                     : await gst.ChargeAsync(tx, ctx.PropertyId, date, GstCategory.Food, c).ConfigureAwait(false);
                 var label = CatalogueRules.PlanLineLabel(x.PlanCode, x.Guests, each, date);
-                // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3): a meal plan posted as its own line no longer follows the room: it is addressed to the reservation's primary folio and the store routes it
-                // as `extras` (MealPlan = true; FolioRouting.CategoryOf), so with company = room and guest = extras the guest's folio gets the plan line. A reservation with one folio is unchanged.
+                // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3; fix round 1): a SEPARATE plan (seed MAP / AP) is its own supply: the line is addressed to the reservation's primary folio and the store routes it
+                // as `extras` (MealPlanLine.Separate), so with company = room and guest = extras the guest's folio gets the plan line. A BUNDLED plan (CP, composite supply with the night) keeps the old rule:
+                // explicit folio = the folio of that night's room line (the CP rate stays whole on the company's folio). A reservation with one folio is unchanged.
                 // A night's plan line is posted like the night: the D7 posting guard is not applied (the night run is never stopped by the limit, SF-CONTRACT §7.3). Lines already posted stay where they are.
-                var line = new NewCharge(x.PrimaryFolioId ?? x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now,
-                    MealPlan: true);
+                var bundled = x.GstTreatment == "bundled";
+                var line = bundled
+                    ? new NewCharge(x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now, ExplicitFolio: true, MealPlan: MealPlanLine.Bundled)
+                    : new NewCharge(x.PrimaryFolioId ?? x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now, MealPlan: MealPlanLine.Separate);
                 var chargeId = await billing.InsertChargeAsync(tx, line, c).ConfigureAwait(false);
-                if (!await store.InsertPlanNightAsync(tx, x.FolioId, date, chargeId, c).ConfigureAwait(false))
+                if (!await store.InsertPlanNightAsync(tx, x.FolioId, x.ReservationId, date, chargeId, c).ConfigureAwait(false))
                     throw new HccException(HccErrorCode.STALE_VERSION, "Plan lines were posted at the same time. Run again.");
                 await RecordGstAsync(tx, chargeId, g, line.Tax, c).ConfigureAwait(false);
                 await store.LinkChargeAsync(tx, chargeId, null, x.MealPlanId, null, null, c).ConfigureAwait(false);
@@ -473,7 +476,7 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
                 }
                 else g = await AdjustmentRateAsync(tx, ctx, f, lines, c).ConfigureAwait(false);
                 var line = new NewCharge(f.FolioId, ChargeKind.Discount, f.BusinessDate, "Discount · " + reason, -amount, g.Bps, GstMath.LineTax(-amount, g.Bps), null, null, ctx.PrincipalId, Now,
-                    ExplicitFolio: named is not null, AdjustsChargeId: named?.ChargeId); // a named line's discount stays on the folio of that line
+                    ExplicitFolio: true, AdjustsChargeId: named?.ChargeId); // SF2B-MEALS20 fix 2: a discount stays on the folio whose lines were checked (named line's rule, NeedsLine, caps), as BillingService's DISCOUNT does; the sync client names the folio of `room` when none is given
                 var chargeId = await billing.InsertChargeAsync(tx, line, c).ConfigureAwait(false);
                 await RecordGstAsync(tx, chargeId, g, line.Tax, c).ConfigureAwait(false);
                 await store.LinkChargeAsync(tx, chargeId, null, null, r.Id, null, c).ConfigureAwait(false);

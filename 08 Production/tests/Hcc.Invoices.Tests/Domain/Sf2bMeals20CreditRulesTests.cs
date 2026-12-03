@@ -31,6 +31,21 @@ public class Sf2bMeals20CreditRulesTests
         new(needs, linked.ToDictionary(x => x.No, x => P(x.Discount)), new HashSet<int>());
 
     [Fact]
+    public void An_earlier_credit_that_names_no_line_reduces_what_is_left_on_each_line_the_per_line_cap_the_prototype_twin_follows_fix_round_1_finding_6()
+    {
+        // a ₹170 amount credit spread over laundry ₹500 and food ₹1,200 in proportion to what each had left: laundry 5,000, food 12,000 already credited
+        var lines = new List<CreditableLine>
+        {
+            new(Laundry, P(5000), MoneyMath.TaxOf(P(5000), 1800), Paise.Zero, Paise.Zero),
+            new(Food, P(12000), MoneyMath.TaxOf(P(12000), 500), Paise.Zero, Paise.Zero),
+        };
+        Assert.Equal(45000L, lines[0].RemainingTaxable.Value);
+        Assert.Equal(108000L, lines[1].RemainingTaxable.Value);
+        Assert.Equal(LineAdjustmentRules.Cap, Reason(() => CreditNoteRules.Plan(lines, CreditMode.Lines, null, [new RequestedCreditLine(1, P(45001))], false, Ctx())));
+        Assert.Single(CreditNoteRules.Plan(lines, CreditMode.Lines, null, [new RequestedCreditLine(1, P(45000))], false, Ctx()), c => c.InvoiceLineNo == 1);
+    }
+
+    [Fact]
     public void Amount_mode_on_a_folio_that_needs_its_lines_named_is_refused_with_the_pick_line_reason_and_other_modes_are_not()
     {
         var lines = Fresh(Laundry, Food);

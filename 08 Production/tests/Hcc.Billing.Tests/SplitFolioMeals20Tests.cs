@@ -21,25 +21,25 @@ public class SplitFolioMeals20Tests
     [Fact]
     public void A_meal_plan_posted_as_its_own_line_is_routed_as_extras_a_night_and_a_discount_as_room()
     {
-        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Service, true));
-        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Service, false));
-        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Food, false));
-        Assert.Equal(FolioRouteCategory.Room, FolioRouting.CategoryOf(ChargeKind.Room, false));
-        Assert.Equal(FolioRouteCategory.Room, FolioRouting.CategoryOf(ChargeKind.Discount, false));
+        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Service, MealPlanLine.Separate));
+        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Service, MealPlanLine.None));
+        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Food, MealPlanLine.None));
+        Assert.Equal(FolioRouteCategory.Room, FolioRouting.CategoryOf(ChargeKind.Room, MealPlanLine.None));
+        Assert.Equal(FolioRouteCategory.Room, FolioRouting.CategoryOf(ChargeKind.Discount, MealPlanLine.None));
     }
 
     [Fact]
     public void With_company_for_room_and_guest_for_extras_the_plan_line_resolves_to_the_guest_folio_and_a_reversal_of_it_stays_on_its_own_folio()
     {
         var snap = new FolioRoutingSnapshot([F(10, 1), F(11, 2, "company", 7)], new Dictionary<FolioRouteCategory, long> { [FolioRouteCategory.Room] = 11 });
-        Assert.Equal(10, FolioRouting.Resolve(snap, ChargeKind.Service, true, null, null)); // the guest pays the plan
-        Assert.Equal(11, FolioRouting.Resolve(snap, ChargeKind.Room, false, null, null)); // the night stays on the company folio
+        Assert.Equal(10, FolioRouting.Resolve(snap, ChargeKind.Service, MealPlanLine.Separate, null, null)); // the guest pays the plan
+        Assert.Equal(11, FolioRouting.Resolve(snap, ChargeKind.Room, MealPlanLine.None, null, null)); // the night stays on the company folio
         // extras routed to the company folio: the plan follows extras
         var both = new FolioRoutingSnapshot(snap.Folios, new Dictionary<FolioRouteCategory, long> { [FolioRouteCategory.Room] = 11, [FolioRouteCategory.Extras] = 11 });
-        Assert.Equal(11, FolioRouting.Resolve(both, ChargeKind.Service, true, null, null));
+        Assert.Equal(11, FolioRouting.Resolve(both, ChargeKind.Service, MealPlanLine.Separate, null, null));
         // a reversal / re-post / credit of a plan line already on folio 10 stays there whatever the route says (I4)
-        Assert.Equal(10, FolioRouting.Resolve(both, ChargeKind.Correction, true, 10, null));
-        Assert.Equal(10, FolioRouting.Resolve(both, ChargeKind.Service, true, 10, null));
+        Assert.Equal(10, FolioRouting.Resolve(both, ChargeKind.Correction, MealPlanLine.Separate, 10, null));
+        Assert.Equal(10, FolioRouting.Resolve(both, ChargeKind.Service, MealPlanLine.Separate, 10, null));
     }
 
     // ── SFQ-20: the line rules ──
@@ -54,6 +54,9 @@ public class SplitFolioMeals20Tests
         Assert.False(LineAdjustmentRules.NeedsLine(true, [L(1, ChargeKind.Service, 50000, 1800), L(2, ChargeKind.Service, 20000, 1800)]), "a single rate");
         // the other rate is reversed: one live rate left
         Assert.False(LineAdjustmentRules.NeedsLine(true, [.. mixed, L(9, ChargeKind.Correction, -120000, 500, reverses: 2)]));
+        // fix round 1 (finding 5, prototype twin gstAdjustmentMixed): a reversed original and its reversal are not a rate; a reversed room night is not a room night
+        Assert.False(LineAdjustmentRules.NeedsLine(true, [L(1, ChargeKind.Service, 50000, 1800), L(2, ChargeKind.Correction, -50000, 1800, reverses: 1), L(3, ChargeKind.Food, 120000, 500)]));
+        Assert.True(LineAdjustmentRules.NeedsLine(true, [.. mixed, L(7, ChargeKind.Room, 300000, 500), L(8, ChargeKind.Correction, -300000, 500, reverses: 7)]));
     }
 
     [Fact]

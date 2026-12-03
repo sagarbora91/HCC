@@ -176,7 +176,7 @@ export function catPlanNightLine(s:State,b:Booking,date:string):Line|undefined{
   const each=catPlanAddOn(p,date),guests=catPlanGuests(b),amount=each*guests;
   if(amount<=0)return undefined;
   const bps=p.gst==='bundled'?gstForRoomNight(s,date,b.rate+amount).bps:gstForFood(s,date).bps;
-  return {id:`plan:${b.id}:${date}`,label:`Meal plan ${p.code} · ${guests} × ₹${(each/100).toLocaleString('en-IN')} · ${date}`,amount,date,kind:'service',taxBps:bps,planCode:p.code};
+  return {id:`plan:${b.id}:${date}`,label:`Meal plan ${p.code} · ${guests} × ₹${(each/100).toLocaleString('en-IN')} · ${date}`,amount,date,kind:'service',taxBps:bps,planCode:p.code,...(p.gst==='bundled'?{planBundled:true}:{})};
 }
 /** Called by the room-night posting (services/mock/commands.ts addNight) right after a NEW room-night line was pushed for `date`:
  *  posts the plan line once (id plan:<booking>:<date>). Bundled plans also give the new room-night line the slab of room + meals

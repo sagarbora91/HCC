@@ -27,8 +27,8 @@ public class SplitFolioTests
         var s = Single();
         foreach (var k in Enum.GetValues<ChargeKind>())
         {
-            Assert.Equal(10, FolioRouting.Resolve(s, k, false, null, null));
-            Assert.Equal(10, FolioRouting.Resolve(s, k, true, null, null));
+            Assert.Equal(10, FolioRouting.Resolve(s, k, MealPlanLine.None, null, null));
+            Assert.Equal(10, FolioRouting.Resolve(s, k, MealPlanLine.Separate, null, null));
         }
         Assert.False(s.IsSplit);
         SplitFolioRules.EnsureReceiptFolio(s, "company-credit", "Company credit", 1); // today's company credit on A
@@ -38,18 +38,18 @@ public class SplitFolioTests
     public void Resolve_explicit_wins_then_reversal_then_route_then_primary()
     {
         var s = Split((FolioRouteCategory.Room, 11));
-        Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Room, false, null, null));
-        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Service, true, null, null)); // meal-plan line: extras category (SF2B-MEALS20, owner 2 Dec 2026, SFQ-3: was room) → extras not routed → primary
-        Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Discount, false, null, null));
-        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Service, false, null, null)); // extras not routed → primary
-        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Food, false, null, null));
-        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Room, false, null, 10)); // explicit
-        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Correction, false, 10, null)); // reversal follows the original (I4)
-        Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Correction, false, 11, null));
-        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Correction, false, null, null));
-        Assert.Throws<ArgumentException>(() => FolioRouting.Resolve(s, ChargeKind.Room, false, null, 99));
+        Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Room, MealPlanLine.None, null, null));
+        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Service, MealPlanLine.Separate, null, null)); // meal-plan line: extras category (SF2B-MEALS20, owner 2 Dec 2026, SFQ-3: was room) → extras not routed → primary
+        Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Discount, MealPlanLine.None, null, null));
+        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Service, MealPlanLine.None, null, null)); // extras not routed → primary
+        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Food, MealPlanLine.None, null, null));
+        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Room, MealPlanLine.None, null, 10)); // explicit
+        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Correction, MealPlanLine.None, 10, null)); // reversal follows the original (I4)
+        Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Correction, MealPlanLine.None, 11, null));
+        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Correction, MealPlanLine.None, null, null));
+        Assert.Throws<ArgumentException>(() => FolioRouting.Resolve(s, ChargeKind.Room, MealPlanLine.None, null, 99));
         var removed = new FolioRoutingSnapshot([F(10, 1), F(11, 2, "company", 7, removed: true)], new Dictionary<FolioRouteCategory, long> { [FolioRouteCategory.Room] = 11 });
-        Assert.Equal(10, FolioRouting.Resolve(removed, ChargeKind.Room, false, null, null));
+        Assert.Equal(10, FolioRouting.Resolve(removed, ChargeKind.Room, MealPlanLine.None, null, null));
     }
 
     [Fact]
@@ -58,8 +58,8 @@ public class SplitFolioTests
         Assert.Equal("A", FolioRouting.Letter(1));
         Assert.Equal("D", FolioRouting.Letter(4));
         Assert.Equal(3, FolioRouting.SeqOf("C"));
-        Assert.Equal(FolioRouteCategory.Room, FolioRouting.CategoryOf(ChargeKind.Room, false));
-        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Service, false));
+        Assert.Equal(FolioRouteCategory.Room, FolioRouting.CategoryOf(ChargeKind.Room, MealPlanLine.None));
+        Assert.Equal(FolioRouteCategory.Extras, FolioRouting.CategoryOf(ChargeKind.Service, MealPlanLine.None));
         Assert.Equal("extras", FolioRouting.Code(FolioRouting.Parse("extras")));
     }
 

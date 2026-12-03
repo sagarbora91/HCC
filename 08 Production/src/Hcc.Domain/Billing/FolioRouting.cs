@@ -30,6 +30,9 @@ public sealed record FolioRoutingSnapshot(IReadOnlyList<FolioRef> Folios, IReadO
 }
 
 /// <summary>Pure routing of a new charge to a folio (SF-CONTRACT §3). Nothing here posts or changes money.</summary>
+/// <summary>How a charge relates to a meal plan (SF2B-MEALS20 fix round 1): none, the line of a separate plan (routed as extras) or the add-on of a bundled plan (stays with its night).</summary>
+public enum MealPlanLine { None = 0, Separate = 1, Bundled = 2 }
+
 public static class FolioRouting
 {
     public const int PrimarySeq = 1;
@@ -52,18 +55,23 @@ public static class FolioRouting
         _ => throw new ArgumentOutOfRangeException(nameof(code), code, "Routing category must be room or extras."),
     };
 
-    /// <summary>Room nights and discounts → room; a meal plan posted as its own line (owner 2 Dec 2026, SFQ-3: the guest pays it) and any other charge → extras.
-    /// A rate that includes the meal as one price has no plan line and stays whole on the room's folio. A correction is never routed by category
+    /// <summary>Room nights and discounts → room; a SEPARATE meal plan posted as its own line (owner 2 Dec 2026, SFQ-3: the guest pays it) and any other charge → extras.
+    /// A BUNDLED plan (CP, gst treatment 'bundled') is one composite supply with its night and stays with it (room; the poster also names the night's folio explicitly). A correction is never routed by category
     /// (it follows the line it reverses, <see cref="Resolve"/>); for completeness it maps to extras.</summary>
-    public static FolioRouteCategory CategoryOf(ChargeKind kind, bool mealPlan)
-        => !mealPlan && kind is ChargeKind.Room or ChargeKind.Discount ? FolioRouteCategory.Room : FolioRouteCategory.Extras;
+    public static FolioRouteCategory CategoryOf(ChargeKind kind, MealPlanLine plan)
+        => plan switch
+        {
+            MealPlanLine.Bundled => FolioRouteCategory.Room, // SF2B-MEALS20 fix round 1 (SFQ-3): a bundled plan (CP) is one composite supply with its night: it stays with the night
+            MealPlanLine.Separate => FolioRouteCategory.Extras,
+            _ => kind is ChargeKind.Room or ChargeKind.Discount ? FolioRouteCategory.Room : FolioRouteCategory.Extras,
+        };
 
     /// <summary>
     /// The folio a new charge lands on: an explicit folio wins (it must be live); then the reversed original's folio (I4: reversals, rate
     /// re-posts, credit-note lines sit on the folio of the line they reverse); a correction without a reversed line goes to the primary;
     /// then the effective route of the category (if that folio is live); then seq 1.
     /// </summary>
-    public static long Resolve(FolioRoutingSnapshot snap, ChargeKind kind, bool mealPlan, long? reversesFolioId, long? explicitFolioId)
+    public static long Resolve(FolioRoutingSnapshot snap, ChargeKind kind, MealPlanLine plan, long? reversesFolioId, long? explicitFolioId)
     {
         ArgumentNullException.ThrowIfNull(snap);
         var primary = snap.Primary.FolioId;
@@ -75,7 +83,7 @@ public static class FolioRouting
         }
         if (reversesFolioId is { } r) return r;
         if (kind == ChargeKind.Correction) return primary;
-        if (snap.Routes.TryGetValue(CategoryOf(kind, mealPlan), out var routed) && snap.Folios.Any(x => x.FolioId == routed && !x.Removed)) return routed;
+        if (snap.Routes.TryGetValue(CategoryOf(kind, plan), out var routed) && snap.Folios.Any(x => x.FolioId == routed && !x.Removed)) return routed;
         return primary;
     }
 }

@@ -72,6 +72,8 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
   extraId?:string;
   /** Meal plan code of a plan line posted with the room night (MA-2). */
   planCode?:string;
+  /** SF2B-MEALS20: true on the plan line of a `bundled` plan (CP): one composite supply with its night, so it stays on the night's folio (SFQ-3); absent = a separate plan (routed as extras). */
+  planBundled?:boolean;
   /** Discount reason code (CAT_DISCOUNT); absent on a free-text reason. */
   discountReason?:string;
   // F8

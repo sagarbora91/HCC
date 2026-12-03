@@ -34,7 +34,7 @@ public sealed class Sf2bMeals20Tests
     private sealed record PlanStay(long ReservationId, CheckInResult CheckIn, long FolioA, long FolioB, long CompanyId);
 
     /// <summary>In-house stay with a separate meal plan (₹200 per guest night), a company folio B with the given routes. The night of 24 Oct is posted.</summary>
-    private static async Task<PlanStay> OpenPlanStayAsync(HccServer s, EndToEndTests.Staff staff, string guest, string phone, string[] routes, string? plan, string code)
+    private static async Task<PlanStay> OpenPlanStayAsync(HccServer s, EndToEndTests.Staff staff, string guest, string phone, string[] routes, string? plan, string code, string gst = "separate", long addOnPaise = 20000)
     {
         var room = await s.CountAsync("SELECT room_id FROM inv.room WHERE room_no = '201'", Ct);
         var quote = await Wire.CommandAsync<QuoteResult>(staff.Reception, "QuoteStay", new QuoteStayRequest("2026-10-24", "2026-10-27", 1, 0, room), Ct);
@@ -48,7 +48,7 @@ public sealed class Sf2bMeals20Tests
         var opened = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(booking.ReservationId, "company", company.CompanyId, null, null, null, routes, "Company pays"), Ct);
         if (plan is not null)
         {
-            await Wire.CommandAsync<object>(staff.Owner, "SaveMealPlan", new SaveMealPlanRequest(null, code, plan, ["B"], "separate", null, [new DatedAmount("2026-10-24", 20000)]), Ct);
+            await Wire.CommandAsync<object>(staff.Owner, "SaveMealPlan", new SaveMealPlanRequest(null, code, plan, ["B"], gst, null, [new DatedAmount("2026-10-24", addOnPaise)]), Ct);
             await Wire.CommandAsync<ReservationMealPlanResult>(staff.Owner, "SetReservationMealPlan", new SetReservationMealPlanRequest(booking.ReservationId, code), Ct);
         }
 
@@ -140,6 +140,62 @@ public sealed class Sf2bMeals20Tests
         Assert.Equal(0, run.Posted);
         Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioA}", Ct));
         Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'room'", Ct));
+    }
+
+    // ── fix round 1 · finding 1: a BUNDLED plan (CP) stays with its night (owner SFQ-3: the CP rate stays whole on the company's folio) ──
+
+    [Fact]
+    public async Task SF2B_MEALS20_FIX1_a_bundled_CP_plan_line_stays_with_its_night_on_the_company_folio_both_at_the_composite_slab_nothing_on_the_guest_folio()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        // night 3,000 + a 5,000 add-on = 8,000 > 7,500: the composite supply is taxed at 18 % (the night alone would be 5 %)
+        var st = await OpenPlanStayAsync(s, staff, "Plan CP Guest (fictional)", "9800000511", ["room"], "Bundled plan (test)", "CPX", "bundled", 500000);
+        var run = await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct);
+        Assert.Equal(1, run.Posted);
+        var line = run.ChargeIds[0];
+        Assert.Equal(st.FolioB, await LongAsync(s, $"SELECT folio_id FROM bill.charge WHERE charge_id = {line}")); // the CP add-on rides with its night
+        Assert.Equal(1800L, await LongAsync(s, $"SELECT tax_bps FROM bill.charge WHERE charge_id = {line}"));
+        Assert.Equal(1800L, await LongAsync(s, $"SELECT tax_bps FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'room'"));
+        Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioA}", Ct));
+        var summary = await Wire.GetAsync<List<FolioSummaryDto>>(staff.Owner, $"/folios/by-reservation/{st.ReservationId}/summary", Ct);
+        var a = summary.Single(f => f.Letter == "A");
+        var b = summary.Single(f => f.Letter == "B");
+        Assert.Equal((0L, 0L), (a.NetPaise, a.TaxPaise));
+        Assert.Equal((300000L + 500000, 54000L + 90000), (b.NetPaise, b.TaxPaise)); // the unsplit control: one composite supply, 18 % of 8,000, to the paisa, on one folio / invoice
+        // repeated plan nights post nothing twice
+        Assert.Equal(0, (await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct)).Posted);
+    }
+
+    [Fact]
+    public async Task SF2B_MEALS20_FIX1_a_separate_plan_at_the_same_figures_goes_to_the_guest_folio_each_line_at_its_own_rate_a_MAP_style_plan_is_still_the_guests()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenPlanStayAsync(s, staff, "Plan MAP Guest (fictional)", "9800000512", ["room"], "Separate plan (test)", "MAPX", "separate", 500000);
+        var run = await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct);
+        Assert.Equal(st.FolioA, await LongAsync(s, $"SELECT folio_id FROM bill.charge WHERE charge_id = {run.ChargeIds[0]}"));
+        Assert.Equal(500L, await LongAsync(s, $"SELECT tax_bps FROM bill.charge WHERE charge_id = {run.ChargeIds[0]}")); // food rate
+        Assert.Equal(500L, await LongAsync(s, $"SELECT tax_bps FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'room'")); // the night alone: 5 %
+    }
+
+    // ── fix round 1 · finding 4: the plan night is keyed by reservation + date ──
+
+    [Fact]
+    public async Task SF2B_MEALS20_FIX4_after_a_night_moves_to_another_folio_running_the_plan_nights_again_posts_no_second_plan_line()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenPlanStayAsync(s, staff, "Plan Move Guest (fictional)", "9800000513", ["room"], "Separate plan (test)", "SEPX");
+        Assert.Equal(1, (await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct)).Posted);
+        var guestC = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(st.ReservationId, "guest", null, null, "Brother (fictional)", null, [], "Brother pays the night"), Ct);
+        var night = await LongAsync(s, $"SELECT charge_id FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'room' AND reverses_charge_id IS NULL");
+        var mv = await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(st.ReservationId, night, guestC.Seq, "Brother pays the night"), Ct);
+        Assert.Equal("Moved", mv.Status);
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {guestC.FolioId} AND kind = 'room'", Ct)); // the night now lives on C
+        Assert.Equal(0, (await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct)).Posted);
+        Assert.Equal(1, await s.CountAsync("SELECT COUNT(*) FROM bill.charge WHERE kind = 'service' AND reverses_charge_id IS NULL", Ct)); // still one plan line
+        Assert.Equal(st.ReservationId, await LongAsync(s, "SELECT TOP 1 reservation_id FROM bill.meal_plan_night"));
     }
 
     // ── SFQ-20: line by line ─────────────────────────────────────────────────────────────────────────────────────

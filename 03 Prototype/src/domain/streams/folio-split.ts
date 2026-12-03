@@ -38,7 +38,7 @@ export function sfFolios(b:Booking):SFFolio[]{
 export const sfFolio=(b:Booking,id:string):SFFolio|undefined=>sfFolios(b).find(f=>f.id===id);
 /** Category of a NEW line for routing (SF-CONTRACT §3): room nights and discounts → room; a meal-plan line and any other charge → extras (SF2B-MEALS20, SFQ-3).
  *  An adjustment (reversal, credit note, correction) is never routed: it follows its original (sfLineFolio) or the folio its command names. */
-export function sfRouteCategory(l:Pick<Line,'kind'|'planCode'>):SFRouteCategory{return !l.planCode&&(l.kind==='room'||l.kind==='discount')?'room':'extras';} // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3): a meal plan posted as its own line is routed as extras (the guest pays it); a rate that includes the meal as one price has no plan line and stays on the room
+export function sfRouteCategory(l:Pick<Line,'kind'|'planCode'|'planBundled'>):SFRouteCategory{return (!l.planCode||!!l.planBundled)&&(l.kind==='room'||l.kind==='discount'||!!l.planBundled)?'room':'extras';} // SF2B-MEALS20 fix round 1 (owner 2 Dec 2026, SFQ-3): a SEPARATE meal plan line is routed as extras (the guest pays it); a BUNDLED plan (CP) is one composite supply with its night and stays with the night (room)
 /** The live folio a new line of category `cat` posts to (the folio whose routes include it, else A). */
 export function sfRouteTarget(b:Booking,cat:SFRouteCategory):SFFolioId{return live(b).find(f=>f.id!==SF_PRIMARY&&f.routes.includes(cat))?.id??SF_PRIMARY;}
 /** The folio a posted line belongs to: its own `folio`; else, for a reversal, the folio of the line it reverses; else A. */
@@ -117,7 +117,8 @@ export function sfNewLineFolio(b:Booking,l:Line):SFFolioId{
   if(l.reversalOf)return sfLineFolio(b,l) as SFFolioId;
   if(l.correctionOf){const o=b.lines.find(x=>x.id===l.correctionOf);return (o?sfLineFolio(b,o):SF_PRIMARY) as SFFolioId;}
   if(l.kind==='adjustment')return SF_PRIMARY;
-  // SF2B-MEALS20 (SFQ-3): a plan line no longer follows its night's folio; it goes through the route of `extras` (sfRouteCategory). A reversal / rate re-post / credit of a plan line stays on that line's own folio (reversalOf above).
+  // SF2B-MEALS20 (SFQ-3): a SEPARATE plan line goes through the route of `extras` (sfRouteCategory); a BUNDLED plan line (CP, composite supply with the night) keeps the old rule: the folio of that night's room line, else route(room). A reversal / rate re-post of a plan line stays on that line's own folio (reversalOf above).
+  if(l.planCode&&l.planBundled){const n=b.lines.find(x=>x.kind==='room'&&x.date===l.date&&!x.reversalOf&&x.folio);if(n)return n.folio as SFFolioId;return sfRouteTarget(b,'room');}
   if(l.id===`late-half:${b.id}`)return sfRouteTarget(b,'extras');
   return sfRouteTarget(b,sfRouteCategory(l));
 }

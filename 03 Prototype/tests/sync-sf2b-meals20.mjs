@@ -87,10 +87,10 @@ export async function register({test,assert,M}){
 
   const cat=await run({type:'CAT_DISCOUNT',id:'1301',folio:'A',amount:10000,reasonCode:'GOODWILL',lineId:'9001',key:'sc:1'});
   const catUnnamed=await run({type:'CAT_DISCOUNT',id:'1301',amount:10000,reasonCode:'GOODWILL',key:'sc:2'});
-  test(T+'CAT_DISCOUNT {lineId} → RequestReasonedDiscount with lineChargeId on the named line’s folio; without a line it stays on the booking’s primary folio as before',()=>{
+  test(T+'CAT_DISCOUNT {lineId} → RequestReasonedDiscount with lineChargeId on the named line’s folio; without a line on a split stay it goes to the folio of `room` (B, as DISCOUNT does), not folio A',()=>{
     assert.ok(cat.r.ok,cat.r.text);
     assert.deepEqual([cat.calls[0].body.folioId,cat.calls[0].body.lineChargeId,cat.calls[0].body.amountPaise,cat.calls[0].body.reasonCode],[7201,9001,10000,'GOODWILL']);
-    assert.deepEqual([catUnnamed.calls[0].body.folioId,catUnnamed.calls[0].body.lineChargeId],[7201,undefined]);
+    assert.deepEqual([catUnnamed.calls[0].body.folioId,catUnnamed.calls[0].body.lineChargeId],[7202,undefined]);
   });
 
   const cn=await run({type:'CREDIT_NOTE',id:'1302',folio:'A',amount:30000,lines:[{lineId:'9201',amount:10000},{lineId:'9202',amount:20000}],reason:'Service recovery',key:'cn:1'});

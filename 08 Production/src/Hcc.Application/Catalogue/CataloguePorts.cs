@@ -89,8 +89,8 @@ public interface ICatalogueStore
 
     Task<IReadOnlyList<PlanNightCandidate>> PlanNightCandidatesAsync(ICommandTransaction tx, int propertyId, DateOnly serviceDate, CancellationToken ct = default);
 
-    /// <summary>Records the plan line of a folio night; false when one exists already (repeat-safe).</summary>
-    Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, DateOnly serviceDate, long chargeId, CancellationToken ct = default);
+    /// <summary>Records the plan line of a reservation night (SF2B-MEALS20 fix 4: keyed by reservation + date, so a night moved to another folio gets no second plan line); false when one exists already (repeat-safe).</summary>
+    Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, long reservationId, DateOnly serviceDate, long chargeId, CancellationToken ct = default);
 }
 
 /// <summary>Read side (own connection).</summary>

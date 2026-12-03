@@ -158,10 +158,14 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
   if(!GRP_ACTIVE.includes(b.status))return 0;
   const v=sfView(b,folio),t=totals(v);let net=t.net,tax=t.tax;
   const f=sfFolios(b).find(x=>x.id===folio);
-  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'room')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){net+=b.rate;tax+=gstLineTax(b.rate,gstForRoomNight(s,d,b.rate).bps);}
+  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'room')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){
+    const pl=catPlanNightLine(s,b,d),bundled=!!pl?.planBundled; // SF2B-MEALS20 fix 1: a bundled plan's add-on rides with the night, both at the slab of (rate + add-on)
+    net+=b.rate;tax+=gstLineTax(b.rate,bundled?pl!.taxBps:gstForRoomNight(s,d,b.rate).bps);
+    if(bundled){net+=pl!.amount;tax+=gstLineTax(pl!.amount,pl!.taxBps);}
+  }
   // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3): the agreed nights not yet posted bring their separately priced meal plan only to the folio `extras` is routed to (a plan is posted as its own line
   // and goes through the extras route); a folio that holds only `room` no longer counts it (it never counted add-ons of unposted nights before; the posted plan lines now sit on the extras folio)
-  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'extras')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){const pl=catPlanNightLine(s,b,d);if(pl){net+=pl.amount;tax+=gstLineTax(pl.amount,pl.taxBps);}}
+  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'extras')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){const pl=catPlanNightLine(s,b,d);if(pl&&!pl.planBundled){net+=pl.amount;tax+=gstLineTax(pl.amount,pl.taxBps);}}
   // /SF2B-MEALS20
   return Math.max(0,net+tax-t.paid);
 }
