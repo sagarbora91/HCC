@@ -15,6 +15,8 @@ import type {SyncArea,LoaderCtx,CommandCtx} from './types';
 import type {ReadRoute} from './reads';
 import type {MstDelegate} from './masters';
 import {serverId,protoId,protoUserId,utcToClock} from './map';
+import {sfFolioRef,sfLetter} from './money-split'; // SF2B-MEALS20
+import {sfIsSplit,sfLineFolio,SF_PRIMARY} from '../../domain/streams/folio-split';
 
 type SrvDated={effectiveFrom:string;amountPaise:number};
 type SrvBase={code:string;name:string;sortOrder:number;active:boolean;retiredOn:string|null;usageCount:number;updatedUtc:string;version:string};
@@ -135,9 +137,11 @@ export const catalogue:SyncArea={
           label:opt(text(c.cmd.label)),amountPaise:opt(c.cmd.amount),gstCategory:opt(c.cmd.gst)})};}},
     {type:'CAT_DISCOUNT',reload:['bookings','approvals'],
       precheck:cmd=>!positive(cmd.amount)?'Enter an amount greater than zero.':!text(cmd.reasonCode)?'Choose a discount reason.':undefined,
-      async send(c){const b=bookingOf(c),f=folioOf(c,b);
+      // SF2B-MEALS20 (SFQ-20): CAT_DISCOUNT {lineId?, folio?} → the folio of the named line (or the named folio) and the line's server id
+      async send(c){const b=bookingOf(c),named=c.cmd.lineId?b.lines.find(l=>l.id===String(c.cmd.lineId)):undefined,
+          letter=named?sfLineFolio(b,named):sfIsSplit(b)&&c.cmd.folio?sfLetter(b,c.cmd.folio):SF_PRIMARY,f=sfFolioRef(c,b.id,letter);
         return {result:await c.api.command('RequestReasonedDiscount',{folioId:f.folioId,amountPaise:c.cmd.amount,reasonCode:text(c.cmd.reasonCode).toUpperCase(),
-          note:opt(text(c.cmd.note))},{expectedVersion:f.version})};}},
+          note:opt(text(c.cmd.note)),...(c.cmd.lineId?{lineChargeId:serverId(String(c.cmd.lineId),'Line')}:{})},{expectedVersion:f.version})};}},
     {type:'CAT_PLAN_SET',reload:['bookings'],
       async send(c){const b=bookingOf(c);
         return {result:await c.api.command('SetReservationMealPlan',{reservationId:serverId(b.id,'Booking'),mealPlanCode:opt(text(c.cmd.plan).toUpperCase())})};}},

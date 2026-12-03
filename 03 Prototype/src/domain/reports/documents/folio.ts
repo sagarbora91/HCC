@@ -24,7 +24,8 @@ export function folioDocument(s:State,uid:string,bookingId:string,kind:'folio'|'
   docRequire(s,uid,canAny(s,uid,[...FOLIO_PERMS]),kind==='invoice'?'tax invoice':'folio');
   const whole=find(s,bookingId),fol=sfIsSplit(whole)?(splitId(bookingId)[1]??SF_PRIMARY):undefined; // F8-SF-UI
   const b=fol?sfView(whole,fol):whole,t=totals(b),sp=gstSplitLines(b.lines),inv=!!b.invoiceNo&&kind==='invoice';
-  const lines=b.lines.map(l=>{const g=gstLineSplit(l);return R({desc:l.label,date:l.date,net:l.amount,rate:l.taxBps/100,cgst:g.cgst,sgst:g.sgst,total:l.amount+g.tax});});
+  const lines=b.lines.map(l=>{const g=gstLineSplit(l);const red=l.adjusts?b.lines.find(x=>x.id===l.adjusts):undefined; // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit prints the charge it reduces
+    return R({desc:red?`${l.label} (reduces ${red.label})`:l.label,date:l.date,net:l.amount,rate:l.taxBps/100,cgst:g.cgst,sgst:g.sgst,total:l.amount+g.tax});});
   lines.push(R({desc:'Total',date:null,net:t.net,rate:null,cgst:sp.cgst,sgst:sp.sgst,total:t.total},'total'));
   const credit=b.receipts.filter(r=>r.kind==='company-credit').reduce((a,r)=>a+r.amount,0);
   const sum=[R({item:'Net charges',amount:t.net}),R({item:'CGST',amount:sp.cgst}),R({item:'SGST',amount:sp.sgst}),R({item:'Total including GST',amount:t.total},'total'),R({item:'Payments received (net)',amount:t.paid}),
@@ -46,12 +47,17 @@ export function creditNoteDocument(s:State,uid:string,bookingId:string,creditNot
   if(!c)throw new HccError('NOT_FOUND','No such credit note.');
   const b=sfIsSplit(whole)?{...sfView(whole,c.folio??SF_PRIMARY),lines:whole.lines}:whole; // F8-SF-UI: the credited folio's invoice and buyer
   const l=b.lines.find(x=>x.id===c.lineId),g=gstLineSplit({amount:c.amount,taxBps:l?.taxBps??0});
+  // SF2B-MEALS20 (SFQ-20): a credit note over named lines shows one row per credit line, each at its own charge's rate; the total is the sum of the rows
+  const named=whole.lines.filter(x=>x.approvalId===c.approvalId&&x.adjusts);
+  const nrows=named.map(x=>{const q={amount:-x.amount,taxBps:x.taxBps},y=gstLineSplit(q);return R({desc:`${x.label} (reduces ${whole.lines.find(z=>z.id===x.adjusts)?.label??'a line'})`,net:q.amount,rate:x.taxBps/100,cgst:y.cgst,sgst:y.sgst,total:q.amount+y.tax});});
+  const nsum=named.reduce((a,x)=>{const y=gstLineSplit({amount:-x.amount,taxBps:x.taxBps});return {net:a.net+(-x.amount),cgst:a.cgst+y.cgst,sgst:a.sgst+y.sgst,tax:a.tax+y.tax};},{net:0,cgst:0,sgst:0,tax:0});
+  if(named.length)nrows.push(R({desc:'Total',net:nsum.net,rate:null,cgst:nsum.cgst,sgst:nsum.sgst,total:nsum.net+nsum.tax},'total'));
   return {id:'doc.credit-note',title:'Credit note',number:c.no,property:s.settings.hotel,money:true,
     pairs:[['Credit note no',c.no],['Date',c.date],['Against invoice',b.invoiceNo??''],['Guest',b.guest],['Bill to',b.company?.name??b.guest],['Buyer GSTIN',b.company?.gstin??''],['Reason',c.reason]],
     tables:[{key:'lines',title:'Credited',columns:[T('desc','Description'),T('net','Before GST','money'),T('rate','GST rate','pct'),T('cgst','CGST','money'),T('sgst','SGST','money'),T('total','Credit total','money')],
-      rows:[R({desc:l?.label??c.reason,net:c.amount,rate:(l?.taxBps??0)/100,cgst:g.cgst,sgst:g.sgst,total:c.amount+g.tax},'total')]}],
+      rows:named.length?nrows:[R({desc:l?.label??c.reason,net:c.amount,rate:(l?.taxBps??0)/100,cgst:g.cgst,sgst:g.sgst,total:c.amount+g.tax},'total')]}],
     notes:[prod()?'Issued against the tax invoice shown; GST reversed at the rate of the original line.':'Demonstration credit note. GST reversed at the rate of the original line; illustrative, CA to confirm.'],
-    sign:['Authorised signatory'],basis:'Credit note date.',qrText:qr(s,c.no,c.date,c.amount+g.tax)};
+    sign:['Authorised signatory'],basis:'Credit note date.',qrText:qr(s,c.no,c.date,named.length?nsum.net+nsum.tax:c.amount+g.tax)};
 }
 
 /** One folio receipt (payment, advance, deposit, refund ...). */

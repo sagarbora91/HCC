@@ -3,9 +3,9 @@ namespace Hcc.Domain.Billing;
 /// <summary>F8 split folio (DEC-152, SF-CONTRACT §3): the two routing categories (the groups module's own vocabulary, migration 2200).</summary>
 public enum FolioRouteCategory
 {
-    /// <summary>Room nights, the meal-plan line posted with a night, discounts.</summary>
+    /// <summary>Room nights and discounts (a meal plan posted as its own line is routed as extras: SF2B-MEALS20, SFQ-3).</summary>
     Room,
-    /// <summary>Every other charge (services, laundry, food posted to the room, LCO / UPG / attrition / no-show charges).</summary>
+    /// <summary>Every other charge (services, laundry, food posted to the room, a meal plan posted as its own line, LCO / UPG / attrition / no-show charges).</summary>
     Extras,
 }
 
@@ -52,10 +52,11 @@ public static class FolioRouting
         _ => throw new ArgumentOutOfRangeException(nameof(code), code, "Routing category must be room or extras."),
     };
 
-    /// <summary>Room nights, discounts and a meal-plan line → room; any other charge → extras. A correction is never routed by category
+    /// <summary>Room nights and discounts → room; a meal plan posted as its own line (owner 2 Dec 2026, SFQ-3: the guest pays it) and any other charge → extras.
+    /// A rate that includes the meal as one price has no plan line and stays whole on the room's folio. A correction is never routed by category
     /// (it follows the line it reverses, <see cref="Resolve"/>); for completeness it maps to extras.</summary>
     public static FolioRouteCategory CategoryOf(ChargeKind kind, bool mealPlan)
-        => kind is ChargeKind.Room or ChargeKind.Discount || mealPlan ? FolioRouteCategory.Room : FolioRouteCategory.Extras;
+        => !mealPlan && kind is ChargeKind.Room or ChargeKind.Discount ? FolioRouteCategory.Room : FolioRouteCategory.Extras;
 
     /// <summary>
     /// The folio a new charge lands on: an explicit folio wins (it must be live); then the reversed original's folio (I4: reversals, rate

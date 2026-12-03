@@ -39,7 +39,7 @@ public class SplitFolioTests
     {
         var s = Split((FolioRouteCategory.Room, 11));
         Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Room, false, null, null));
-        Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Service, true, null, null)); // meal-plan line: room category
+        Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Service, true, null, null)); // meal-plan line: extras category (SF2B-MEALS20, owner 2 Dec 2026, SFQ-3: was room) → extras not routed → primary
         Assert.Equal(11, FolioRouting.Resolve(s, ChargeKind.Discount, false, null, null));
         Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Service, false, null, null)); // extras not routed → primary
         Assert.Equal(10, FolioRouting.Resolve(s, ChargeKind.Food, false, null, null));

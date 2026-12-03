@@ -59,6 +59,28 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
         return new InvoiceSourceDocument(FolioKind, f.FolioId, party.PublicNo, party.GuestName, party.Arrival, party.Departure, source);
     }
 
+    /// <summary>SF2B-MEALS20 (SFQ-20): line-by-line facts of this folio's invoice (see <see cref="CreditAdjustContext"/>): the lines to name on a split stay's mixed-rate folio with no room night,
+    /// the net of live discounts that name each charge, and the invoice lines that may not be reduced. Built from the folio's own lines and the same rules as a discount (<see cref="LineAdjustmentRules"/>).</summary>
+    public async Task<CreditAdjustContext?> AdjustmentContextAsync(ICommandTransaction tx, InvoiceRecord inv, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(tx);
+        ArgumentNullException.ThrowIfNull(inv);
+        var lines = await billing.LinesAsync(tx, inv.SourceId, ct).ConfigureAwait(false);
+        var needs = LineAdjustmentRules.NeedsLine(await billing.IsSplitStayAsync(tx, inv.SourceId, ct).ConfigureAwait(false), lines);
+        var linked = new Dictionary<int, Paise>();
+        var blocked = new HashSet<int>();
+        foreach (var l in inv.Lines)
+        {
+            if (l.SourceLineId is not { } sid || LineAdjustmentRules.Adjustable(lines, sid) is null) { blocked.Add(l.LineNo); continue; }
+            var discounts = lines.Where(x => x.AdjustsChargeId == sid && x.Kind == ChargeKind.Discount && x.ReversesChargeId is null).ToList();
+            var ids = discounts.Select(x => x.ChargeId).ToHashSet();
+            var net = discounts.Concat(lines.Where(x => x.ReversesChargeId is { } r && ids.Contains(r))).Aggregate(Paise.Zero, (a, x) => a + x.Amount);
+            if (net != Paise.Zero) linked[l.LineNo] = -net;
+        }
+
+        return new CreditAdjustContext(needs, linked, blocked);
+    }
+
     public async Task<IReadOnlyList<long?>> PostCreditAsync(ICommandTransaction tx, int propertyId, long sourceId, string creditNoteNo, string reason, DateOnly date,
         IReadOnlyList<CreditPosting> lines, CancellationToken ct)
     {
@@ -74,7 +96,8 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
             var amount = -c.Taxable;
             var tax = -c.Tax;
             if (MoneyMath.TaxOf(amount, c.Bps) != tax) throw new InvalidOperationException("Credit posting tax does not follow the line rate.");
-            var id = await billing.InsertChargeAsync(tx, new NewCharge(f.FolioId, ChargeKind.Correction, date, label, amount, c.Bps, tax, null, null, tx.Context.PrincipalId, now), ct).ConfigureAwait(false);
+            var id = await billing.InsertChargeAsync(tx, new NewCharge(f.FolioId, ChargeKind.Correction, date, label, amount, c.Bps, tax, null, null, tx.Context.PrincipalId, now,
+                AdjustsChargeId: c.LinkSource ? c.SourceLineId : null), ct).ConfigureAwait(false); // SF2B-MEALS20 (SFQ-20): a named-line credit links its line to the charge it reduces
             var original = c.SourceLineId is { } sid ? await gst.FindAsync(tx, sid, ct).ConfigureAwait(false) : null;
             // The credit line's own CGST / SGST, negated like the tax (A03a-04: a line credited in full ends at exactly its invoiced heads);
             // an IGST credit line carries no CGST / SGST, so the folio snapshot keeps the kernel split as before.

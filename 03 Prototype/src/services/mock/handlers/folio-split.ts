@@ -149,6 +149,7 @@ function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:un
     const bad=sfMoveRefusal(x,l!,i>0);
     if(bad)sfFail('INVALID_TRANSITION','SF_MOVE_LINE',bad);
     if(i>0&&l!.kind!=='discount')sfFail('INVALID_TRANSITION','SF_MOVE_LINE','Only a discount line moves with the charge it reduces.');
+    if(i>0&&l!.adjusts&&l!.adjusts!==lines[0].id)sfFail('INVALID_TRANSITION','SF_MOVE_LINE','That discount reduces another line: it moves only with the charge it names.'); // SF2B-MEALS20 (SFQ-20): the discount's own link
     if(i>0&&l!.taxBps!==lines[0].taxBps)sfFail('INVALID_TRANSITION','SF_MOVE_DISCOUNT_RATE','A discount moves with a charge only at the same GST rate as the charge (a discount at another rate would leave a mixed-rate discount on a folio).');
     const f=sfLineFolio(x,l!);
     if(i===0)from=f;else if(f!==from)sfFail('INVALID_TRANSITION','SF_MOVE_LINE','A discount moves with its charge only when both are on the same folio.');
@@ -171,11 +172,12 @@ export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,a
   const {id}=k;
   const plan=sfMoveCheck(k,x,ids,to,reason);
   const done:string[]=[];
+  const newId=new Map<string,string>(); // SF2B-MEALS20: old line id → its new line, so a moved discount keeps naming the charge it reduces
   for(const l of plan.lines){
-    const rid=id('move'),nid=id('line');
-    const {id:_i,reversalOf:_r,folio:_f,movedFrom:_mf,movedTo:_mt,approvalId:origApproval,...rest}=l;void _i;void _r;void _f;void _mf;void _mt;
-    x.lines.push({...rest,id:rid,label:`Moved to folio ${plan.to} · ${l.label}`,amount:-l.amount,reversalOf:l.id,movedTo:nid,approvalId,folio:plan.from});
-    x.lines.push({...rest,id:nid,movedFrom:l.id,...(origApproval?{approvalId:origApproval}:{}),folio:plan.to}); // the new line keeps its own approval (a discount's approver stays the discount's); the move's approver is on the reversal
+    const rid=id('move'),nid=id('line');newId.set(l.id,nid);
+    const {id:_i,reversalOf:_r,folio:_f,movedFrom:_mf,movedTo:_mt,approvalId:origApproval,adjusts:origAdjusts,...rest}=l;void _i;void _r;void _f;void _mf;void _mt;
+    x.lines.push({...rest,id:rid,label:`Moved to folio ${plan.to} · ${l.label}`,amount:-l.amount,reversalOf:l.id,movedTo:nid,approvalId,folio:plan.from}); // a reversal never carries `adjusts`
+    x.lines.push({...rest,id:nid,movedFrom:l.id,...(origApproval?{approvalId:origApproval}:{}),...(origAdjusts?{adjusts:newId.get(origAdjusts)??origAdjusts}:{}),folio:plan.to}); // the new line keeps its own approval (a discount's approver stays the discount's); the move's approver is on the reversal
     done.push(`${l.label} ${money(l.amount)}`);
   }
   x.version++;
@@ -229,7 +231,7 @@ export function sfAfterCommand(input:State,s:State,cmd:Command):void{
     const cf=sfCompanyFolio(b);if(!cf||!cf.payer.ref)continue;
     const reconfig=cmd.type==='SF_FOLIO_OPEN'||cmd.type==='SF_ROUTE_SET';
     // F8-INT (review M6): the late check-out half day posted inside CHECKOUT is never refused here (like a night): settlement decides (company credit refused → pay)
-    if(!reconfig&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)))continue;
+    if(!reconfig&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)&&!(l.planCode&&!l.reversalOf)))continue; // SF2B-MEALS20 (SFQ-3): the plan line of a night is posted like the night itself, never stopped by the limit (SF-CONTRACT §7.3); shown red, credit refused at check-out
     const after=sfFolioExposure(s,b,cf.id);
     const before=prev&&sfCompanyFolio(prev,cf.payer.ref)?.id===cf.id?sfFolioExposure(input,prev,cf.id):0;
     if(after<=before)continue;

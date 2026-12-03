@@ -17,9 +17,10 @@ import {ApplyDepositPanel,useOtaCredit} from './deposit'; // ACC-2
 import {useCashBlock} from '../../clients/sync/cashier-ui';
 import {recentEqualReceipt,onFolioDuplicate} from '../../domain/streams/folio'; // AF-PAY08
 // F8-SF-UI
-import {sfIsSplit,sfView,sfFolio,sfIssueInvoiceDue,sfMoveNote,sfMoveRefusal} from '../../services/mock';
+import {sfIsSplit,sfView,sfFolio,sfIssueInvoiceDue,sfMoveNote,sfMoveRefusal,sfRouteTarget} from '../../services/mock'; // SF2B-MEALS20: sfRouteTarget
 import type {Booking} from '../../domain/types'; // SF2B-INV
-import {gstAdjustmentMixed,GST_ADJUSTMENT_MIXED_MSG} from '../../domain/gst'; // F8C
+import {gstAdjustmentMixed} from '../../domain/gst'; // F8C
+import {DiscountLinePicker,CreditLinePicker,creditLinesOf} from './AdjustLines'; // SF2B-MEALS20 (SFQ-20)
 import {SfSwitcher,SfFolioBar,SfCheckoutSheet,SfInvoiceList,SfApplyDeposits} from './Split';
 import {sfCurrent,sfFolioOfModal,sfOpen,sfWithFolio,sfSettleSheet,sfFolioPayer,sfDocBooking,sfDepositFolio} from './SplitLogic';
 // F8-SF-UI end
@@ -188,12 +189,14 @@ export function ChargeModal({id,discount}:{id:string;discount:boolean}){
   if(!b)return <Missing/>;
   const cf=sfFolioOfModal(b,modal?.room); // F8-SF-UI
   const lim=rbacDiscountLimit(s,uid); // DEC-063 G1: limit of the signed-in role (undefined = Owner, no limit)
+  const dv=discount?(cf?sfView(b,cf):sfIsSplit(b)?sfView(b,sfRouteTarget(b,'room')):b):b,needLine=discount&&gstAdjustmentMixed(dv); // SF2B-MEALS20 (SFQ-20): the line picker only when the folio needs it
   return <><div className="modal-heading"><h2>{discount?'Add a discount':'Add a service charge'}{cf?` · folio ${cf}`:''}</h2><p>{b.guest} · {bookingRef(b)}{cf?` · posts to folio ${cf}`:sfIsSplit(b)?' · posts by routing':''}</p></div>
-    <form className="form" onSubmit={e=>submit(e,f=>run(sfWithFolio(b,cf,discount?{type:'DISCOUNT',id:b.id,amount:amount(f),reason:field(f,'description'),key:modal!.key}:{type:'CHARGE',id:b.id,amount:amount(f),label:field(f,'description'),...(field(f,'gst')?{gst:field(f,'gst')}:{}),key:modal!.key}),discount?'Discount recorded or submitted for approval':'Service charge posted',{after:()=>booking(b.id)}))}>
+    <form className="form" onSubmit={e=>submit(e,f=>run(sfWithFolio(b,cf,discount?{type:'DISCOUNT',id:b.id,amount:amount(f),reason:field(f,'description'),...(needLine?{lineId:field(f,'line')}:{}),key:modal!.key}:{type:'CHARGE',id:b.id,amount:amount(f),label:field(f,'description'),...(field(f,'gst')?{gst:field(f,'gst')}:{}),key:modal!.key}),discount?'Discount recorded or submitted for approval':'Service charge posted',{after:()=>booking(b.id)}))}>
       <label>{discount?'Reason for discount':'Service description'}<input required name="description" maxLength={120} placeholder={discount?'e.g. Service recovery':'e.g. Laundry service'}/></label>
       <label>Amount before GST (₹)<input name="amount" type="number" min="0.01" step="0.01" required/></label>
       {!discount&&<label>GST category<select name="gst" defaultValue=""><option value="">Automatic (from the description)</option>{GST_CHARGE_CATEGORIES.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>}
-      {discount&&<p className="footnote">GST on the discount follows the room-night rate ({gstPct(gstForFolioAdjustment(s,b,s.date).bps)}).</p>}
+      {needLine&&<DiscountLinePicker v={dv}/>}{/* SF2B-MEALS20 */}
+      {discount&&!needLine&&<p className="footnote">GST on the discount follows the room-night rate ({gstPct(gstForFolioAdjustment(s,b,s.date).bps)}).</p>}
       {discount&&<div className="info-note"><ShieldCheck size={16}/>{lim===undefined?'No discount limit for the Owner — it posts at once.':<>Your limit is {money(lim)}. Above it, another authorized user must approve within 24 simulated hours.</>} Any folio change while it is pending invalidates the request.</div>}
       <div className="modal-actions"><button type="button" className="btn" onClick={()=>booking(b.id)}>Back</button><button className="btn primary" disabled={busy}>{discount?'Submit discount':'Post charge'}</button></div></form></>;
 }
@@ -284,11 +287,11 @@ export function CreditNoteModal({id}:{id?:string}){
   const {b,s,run,booking,modal,busy}=useBooking(id??'');
   if(!b)return <Missing/>;
   const cnf=sfFolioOfModal(b,modal?.room)??(sfIsSplit(b)?'A':undefined),cv=cnf?sfView(b,cnf):b; // F8-SF-UI: the folio whose invoice is credited
-  const cnMixed=gstAdjustmentMixed(cv); // F8C: a mixed-rate folio with no room night has no credit-note rate (SFQ-20): say so up front, the command refuses it
+  const cnMixed=gstAdjustmentMixed(cv); // F8C → SF2B-MEALS20 (SFQ-20): a mixed-rate folio with no room night credits line by line: the line picker replaces the single amount
   return <><div className="modal-heading"><div className="eyebrow">{bookingRef(b)} · {b.guest}{cv.invoiceNo?' · '+cv.invoiceNo:''}</div><h2>Request a sample credit note{cnf&&sfIsSplit(b)?` · folio ${cnf}`:''}</h2><p>Net charges {money(totals(cv).net)}</p></div>
-    <form className="form" onSubmit={e=>submit(e,f=>run(sfWithFolio(b,cnf,{type:'CREDIT_NOTE',id:b.id,amount:amount(f),reason:field(f,'reason'),key:modal!.key}),'Credit note requested — awaiting approval',{after:()=>booking(b.id)}))}>
-      <label>Credit amount before GST (₹)<input name="amount" type="number" min="0.01" step="0.01" required/></label>
+    <form className="form" onSubmit={e=>submit(e,f=>run(sfWithFolio(b,cnf,cnMixed?(()=>{const lines=creditLinesOf(f,cv);return {type:'CREDIT_NOTE',id:b.id,amount:lines.reduce((a,x)=>a+x.amount,0),lines,reason:field(f,'reason'),key:modal!.key};})():{type:'CREDIT_NOTE',id:b.id,amount:amount(f),reason:field(f,'reason'),key:modal!.key}),'Credit note requested — awaiting approval',{after:()=>booking(b.id)}))}>
+      {cnMixed?<CreditLinePicker v={cv}/>:<label>Credit amount before GST (₹)<input name="amount" type="number" min="0.01" step="0.01" required/></label>}{/* SF2B-MEALS20 */}
       <label>Reason<input name="reason" required maxLength={120} placeholder="e.g. Service recovery after departure"/></label>
-      {cnMixed?<div className="info-note folio-blockers" role="status"><AlertTriangle size={16}/><div>{GST_ADJUSTMENT_MIXED_MSG}</div></div>:<div className="info-note"><ShieldCheck size={16}/>Needs approval by another user. On approval a sample number from DEMO-CN/2026-27/ is issued with GST at {cnf&&sfIsSplit(b)?`the rate of folio ${cnf}`:'the stay’s room-night rate'} ({gstPct(gstForFolioAdjustment(s,cv,s.date).bps)}, CGST + SGST); a refund against the resulting credit can then be requested.</div>}
-      <div className="modal-actions"><button type="button" className="btn" onClick={()=>booking(b.id)}>Back</button><button className="btn primary" disabled={busy||cnMixed}>Submit credit note request</button></div></form></>;
+      {cnMixed?<div className="info-note"><ShieldCheck size={16}/>Needs approval by another user. On approval a sample credit-note number is issued with one line for each credited charge, at that charge’s own GST rate (CGST + SGST); a refund against the resulting credit can then be requested.</div>:<div className="info-note"><ShieldCheck size={16}/>Needs approval by another user. On approval a sample number from DEMO-CN/2026-27/ is issued with GST at {cnf&&sfIsSplit(b)?`the rate of folio ${cnf}`:'the stay’s room-night rate'} ({gstPct(gstForFolioAdjustment(s,cv,s.date).bps)}, CGST + SGST); a refund against the resulting credit can then be requested.</div>}
+      <div className="modal-actions"><button type="button" className="btn" onClick={()=>booking(b.id)}>Back</button><button className="btn primary" disabled={busy}>Submit credit note request</button></div></form></>;
 }

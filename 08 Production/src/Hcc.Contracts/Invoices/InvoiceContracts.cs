@@ -15,7 +15,7 @@ public sealed record IssueInvoiceRequest(string SourceKind, long SourceId, strin
 
 public sealed record IssueInvoiceResult(long InvoiceId, string InvoiceNo, string DocType, DateOnly InvoiceDate, long TotalPaise, bool Created);
 
-public sealed record CreditLineRequest(int InvoiceLineNo, long TaxablePaise);
+public sealed record CreditLineRequest(int InvoiceLineNo, long TaxablePaise, long? ChargeId = null); // SF2B-MEALS20 (SFQ-20): ChargeId names the posted folio charge instead of the invoice line number (the production sync knows charges, not invoice line numbers)
 
 /// <summary>
 /// POST /api/v1/commands/RequestCreditNote (K). <c>Mode</c> = full | amount (<c>AmountPaise</c> taxable, spread in proportion) | lines

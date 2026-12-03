@@ -12,7 +12,8 @@ import {protoId,protoUserId,utcToClock,paise,isoDate} from '../map';
 
 // ── Billing (Hcc.Contracts.Billing) ──
 export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:string;amountPaise:number;taxBps:number;taxPaise:number;reversesChargeId:number|null;reversed:boolean;
-  /** SF2B-MOVE (SFQ-5): bill.charge_move links of a moved charge (reversal → new line, new line → original) and the approver's user id. */ movedToChargeId?:number|null;movedFromChargeId?:number|null;moveNote?:string|null;moveApprovedBy?:number|null};
+  /** SF2B-MOVE (SFQ-5): bill.charge_move links of a moved charge (reversal → new line, new line → original) and the approver's user id. */ movedToChargeId?:number|null;movedFromChargeId?:number|null;moveNote?:string|null;moveApprovedBy?:number|null;
+  /** SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id). */ adjustsChargeId?:number|null};
 export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
   decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null};
@@ -61,6 +62,7 @@ export function lineFromServer(l:SrvFolioLine):Line{
   if(l.reversesChargeId!=null)out.reversalOf=protoId(l.reversesChargeId);
   if(l.movedToChargeId!=null)out.movedTo=protoId(l.movedToChargeId); // SF2B-MOVE
   if(l.movedFromChargeId!=null)out.movedFrom=protoId(l.movedFromChargeId);
+  if(l.adjustsChargeId!=null)out.adjusts=protoId(l.adjustsChargeId); // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit names its charge
   if((l.movedToChargeId!=null||l.movedFromChargeId!=null)&&l.moveApprovedBy!=null)out.moveApprover=protoUserId(l.moveApprovedBy);
   // Never recompute GST: the screens derive a line's tax from (amount, taxBps); it must equal what the server posted.
   if(lineTax(out)!==l.taxPaise)throw new HccClientError('PROTOCOL',`Folio line ${l.chargeId}: posted GST ${l.taxPaise} paise differs from its rate snapshot.`);
@@ -87,6 +89,7 @@ export function approvalFromServer(a:SrvApproval,bookingId:string):Approval{
   else if(a.action==='correction'){out.kind='correction';out.target=protoId(a.targetId);}
   else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);if(a.toFolioLetter)out.meta={...out.meta,toFolio:a.toFolioLetter};} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
   else if(a.action==='cash-difference')out.kind='cash-difference';
+  if(a.action==='discount'&&a.targetKind==='charge')out.meta={...out.meta,lineId:protoId(a.targetId)}; // SF2B-MEALS20 (SFQ-20): a discount that names its charge carries it as the approval's target; the prototype keeps it in meta.lineId
   if(a.decidedBy!=null)out.approver=protoUserId(a.decidedBy);
   if(out.expiresAt===undefined)delete out.expiresAt;
   return out;

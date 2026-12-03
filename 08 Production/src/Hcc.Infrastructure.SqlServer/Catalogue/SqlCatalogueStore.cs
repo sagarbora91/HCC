@@ -277,7 +277,8 @@ public sealed class SqlCatalogueStore : ICatalogueStore
         // A night posted before the plan was chosen keeps no plan line (prototype: the plan applies from the next room night posted).
         await using var cmd = CatSql.Sql(tx).Command("""
             SELECT f.folio_id, r.reservation_id, m.meal_plan_id, m.code, m.gst_treatment, c.amount_paise, r.adults + r.children,
-                   (SELECT TOP 1 pp.amount_paise FROM bill.meal_plan_price pp WHERE pp.meal_plan_id = m.meal_plan_id AND pp.effective_from <= @d ORDER BY pp.effective_from DESC)
+                   (SELECT TOP 1 pp.amount_paise FROM bill.meal_plan_price pp WHERE pp.meal_plan_id = m.meal_plan_id AND pp.effective_from <= @d ORDER BY pp.effective_from DESC),
+                   (SELECT p1.folio_id FROM bill.folio p1 WHERE p1.reservation_id = r.reservation_id AND p1.folio_seq = 1)
               FROM bill.folio f WITH (UPDLOCK, HOLDLOCK)
               JOIN inv.reservation r ON r.reservation_id = f.reservation_id
               JOIN bill.reservation_meal_plan rm ON rm.reservation_id = r.reservation_id
@@ -294,7 +295,7 @@ public sealed class SqlCatalogueStore : ICatalogueStore
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await rd.ReadAsync(ct).ConfigureAwait(false))
             list.Add(new PlanNightCandidate(rd.GetInt64(0), rd.GetInt64(1), rd.GetInt32(2), rd.GetString(3), rd.GetString(4), rd.GetInt64(5), Math.Max(1, Convert.ToInt32(rd.GetValue(6), CultureInfo.InvariantCulture)),
-                rd.IsDBNull(7) ? null : rd.GetInt64(7)));
+                rd.IsDBNull(7) ? null : rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetInt64(8)));
         return list;
     }
 

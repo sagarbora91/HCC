@@ -83,7 +83,8 @@ public sealed record MealPlanNightsResult(DateOnly ServiceDate, int Posted, int 
 /// reason or the amount is above the reason's maximum % of the folio's charges. Above the reason's approval % (and not the Owner), or
 /// above the caller's own discount limit, an approval request is created; otherwise the discount posts. ExpectedVersion = the folio's.
 /// </summary>
-public sealed record RequestReasonedDiscountRequest(long FolioId, long AmountPaise, string ReasonCode, string? Note, string ExpectedVersion);
+public sealed record RequestReasonedDiscountRequest(long FolioId, long AmountPaise, string ReasonCode, string? Note, string ExpectedVersion,
+    long? LineChargeId = null); // SF2B-MEALS20 (SFQ-20): the posted charge the discount reduces (mandatory on a mixed-rate folio with no room night)
 
 /// <summary>GET /catalogue/links: plans of reservations and catalogue links of charges (for the folio screens and reports).</summary>
 public sealed record CatalogueLinks(IReadOnlyList<ReservationPlanLink> Plans, IReadOnlyList<ChargeCatalogueLink> Charges);

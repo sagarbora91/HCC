@@ -3,7 +3,8 @@ using Hcc.Domain.Money;
 namespace Hcc.Domain.Billing;
 
 /// <summary>One posted folio line with its tax snapshot as stored (contracts §4 rule 5).</summary>
-public sealed record PostedLine(long ChargeId, ChargeKind Kind, DateOnly ServiceDate, string Label, Paise Amount, int TaxBps, Paise Tax, long? ReversesChargeId);
+public sealed record PostedLine(long ChargeId, ChargeKind Kind, DateOnly ServiceDate, string Label, Paise Amount, int TaxBps, Paise Tax, long? ReversesChargeId,
+    long? AdjustsChargeId = null); // SF2B-MEALS20 (SFQ-20): the posted charge a discount / credit line names (bill.charge.adjusts_charge_id); null = a discount of the folio as a whole
 
 /// <summary>One receipt row as stored (append-only; refunds link to their parent payment).</summary>
 public sealed record PostedReceipt(long ReceiptId, ReceiptKind Kind, string Tender, Paise Amount, DateOnly BusinessDate, long? RefundOf, string Reference);

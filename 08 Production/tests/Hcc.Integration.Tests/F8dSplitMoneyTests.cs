@@ -88,9 +88,9 @@ public sealed class F8dSplitMoneyTests
         Assert.Equal(250000L, await LongAsync(s, $"SELECT SUM(amount_paise) FROM bill.charge WHERE folio_id = {st.FolioA}"));
     }
 
-    // ── H7: the meal-plan line follows its room night's folio ────────────────────────────────────────────────────
+    // ── H7 → SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3): the meal-plan line no longer follows its room night's folio; it goes through the extras route ──────────
     [Fact]
-    public async Task F8D_H7_meal_plan_line_sits_on_the_folio_of_its_room_night_B_not_on_the_extras_folio_A()
+    public async Task F8D_H7_meal_plan_line_goes_through_the_extras_route_to_the_guest_folio_A_while_its_room_night_stays_on_B()
     {
         await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
@@ -102,10 +102,11 @@ public sealed class F8dSplitMoneyTests
         var run = await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct);
         Assert.Equal(1, run.Posted);
         var line = run.ChargeIds[0];
-        Assert.Equal(st.FolioB, await LongAsync(s, $"SELECT folio_id FROM bill.charge WHERE charge_id = {line}"));
+        Assert.Equal(st.FolioA, await LongAsync(s, $"SELECT folio_id FROM bill.charge WHERE charge_id = {line}")); // SFQ-3: the guest pays a plan posted as its own line
         Assert.Equal(20000L, await LongAsync(s, $"SELECT amount_paise FROM bill.charge WHERE charge_id = {line}"));
-        Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioA}", Ct));
-        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.meal_plan_night WHERE folio_id = {st.FolioB}", Ct));
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioA}", Ct));
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'room'", Ct));
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM bill.meal_plan_night WHERE folio_id = {st.FolioB}", Ct)); // the night's folio still keys the one-line-per-night row
         Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM bill.meal_plan_night WHERE folio_id = {st.FolioA}", Ct));
     }
 

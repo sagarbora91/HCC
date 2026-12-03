@@ -29,7 +29,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         """;
     // F8-INT (SF-CONTRACT §3 receipts, §7): the company of a folio = its payer company on a company folio; NULL on the other folios of a stay
     // that has a live company folio (company credit only on the company folio); otherwise the reservation's company account, as before.
-    private const string LineColumns = "charge_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id";
+    private const string LineColumns = "charge_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, adjusts_charge_id"; // SF2B-MEALS20: adjusts_charge_id (4961)
     private const string ReceiptColumns = "receipt_id, kind, method, amount_paise, business_date, refund_of, reference";
     private const string ApprovalColumns = """
         approval_id, property_id, action, folio_id, shift_id, target_kind, target_id, amount_paise, target_version, expected_paise, counted_paise,
@@ -162,6 +162,17 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
     }
 
     // SF2B-INV (SFQ-8 with SFQ-5): charges of this folio that were moved away (original on the source folio, its reversal), in the command transaction
+    /// <summary>SF2B-MEALS20 (SFQ-20): true when the folio's reservation has more than one live folio.</summary>
+    public async Task<bool> IsSplitStayAsync(ICommandTransaction tx, long folioId, CancellationToken ct)
+    {
+        await using var cmd = Cmd(tx, """
+            SELECT CASE WHEN (SELECT COUNT(*) FROM bill.folio x WHERE x.reservation_id = f.reservation_id AND x.removed_utc IS NULL) > 1 THEN 1 ELSE 0 END
+              FROM bill.folio f WHERE f.folio_id = @f;
+            """);
+        cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0, System.Globalization.CultureInfo.InvariantCulture) == 1;
+    }
+
     public async Task<IReadOnlySet<long>> MovedAwayChargeIdsAsync(ICommandTransaction tx, long folioId, CancellationToken ct)
     {
         await using var cmd = Cmd(tx, """
@@ -215,8 +226,8 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         ArgumentNullException.ThrowIfNull(c);
         var folioId = await SqlSplitFolioStore.ResolveChargeFolioAsync(Sql(tx), c, ct).ConfigureAwait(false); // F8-SF-SERVER: route on a split stay
         await using var cmd = Cmd(tx, """
-            INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, posted_utc, principal_id, approval_id)
-            OUTPUT INSERTED.charge_id VALUES (@f, @k, @d, @l, @a, @b, @t, @rev, @u, @p, @apr);
+            INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, posted_utc, principal_id, approval_id, adjusts_charge_id)
+            OUTPUT INSERTED.charge_id VALUES (@f, @k, @d, @l, @a, @b, @t, @rev, @u, @p, @apr, @adj);
             """);
         cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
         cmd.Parameters.Add("@k", SqlDbType.VarChar, 12).Value = BillingCodes.Code(c.Kind);
@@ -229,6 +240,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         Utc(cmd, "@u", c.PostedUtc);
         cmd.Parameters.Add("@p", SqlDbType.Int).Value = c.PrincipalId;
         cmd.Parameters.Add("@apr", SqlDbType.BigInt).Value = (object?)c.ApprovalId ?? DBNull.Value;
+        cmd.Parameters.Add("@adj", SqlDbType.BigInt).Value = (object?)c.AdjustsChargeId ?? DBNull.Value; // SF2B-MEALS20 (SFQ-20)
         var id = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
         if (folioId != c.FolioId) // F8-INT: a charge routed to another folio of a split stay changes THAT folio: bump its version (DEC-041 binding of its approvals)
         {
@@ -738,7 +750,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
             .ConfigureAwait(false)).SingleOrDefault();
 
     private static PostedLine ReadLine(SqlDataReader rd) => new(rd.GetInt64(0), BillingCodes.ParseChargeKind(rd.GetString(1)), rd.GetFieldValue<DateOnly>(2),
-        rd.GetString(3), SqlValues.ReadPaise(rd, 4), rd.GetInt32(5), SqlValues.ReadPaise(rd, 6), rd.IsDBNull(7) ? null : rd.GetInt64(7));
+        rd.GetString(3), SqlValues.ReadPaise(rd, 4), rd.GetInt32(5), SqlValues.ReadPaise(rd, 6), rd.IsDBNull(7) ? null : rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetInt64(8));
 
     private static PostedReceipt ReadReceipt(SqlDataReader rd, int o) => new(rd.GetInt64(o), FolioTotals.ParseKind(rd.GetString(o + 1)), rd.GetString(o + 2),
         SqlValues.ReadPaise(rd, o + 3), rd.GetFieldValue<DateOnly>(o + 4), rd.IsDBNull(o + 5) ? null : rd.GetInt64(o + 5), rd.GetString(o + 6));

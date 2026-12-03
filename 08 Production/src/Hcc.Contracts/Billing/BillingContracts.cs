@@ -35,7 +35,8 @@ public sealed record ReceiptResult(long ReceiptId, long FolioId, string Kind, st
 /// POST /api/v1/commands/RequestAdjustment (K V). Action discount | refund | credit | correction. <c>TargetId</c> = receipt (refund)
 /// or charge (correction); <c>ExpectedVersion</c> = the folio version the request is bound to (DEC-041).
 /// </summary>
-public sealed record RequestAdjustmentRequest(string Action, long FolioId, long? TargetId, long AmountPaise, string Reason, string ExpectedVersion);
+public sealed record RequestAdjustmentRequest(string Action, long FolioId, long? TargetId, long AmountPaise, string Reason, string ExpectedVersion,
+    long? LineChargeId = null); // SF2B-MEALS20 (SFQ-20): a discount names the posted charge it reduces (mandatory on a mixed-rate folio with no room night); it takes that charge's GST rate
 
 /// <summary>Outcome Posted (a discount within the requester's limit) or PendingApproval.</summary>
 public sealed record AdjustmentResult(string Outcome, long? ApprovalId, string? ApprovalVersion, long? ChargeId, string FolioVersion);
@@ -75,7 +76,9 @@ public sealed record FolioLineView(long ChargeId, string Kind, DateOnly ServiceD
     long? ReversesChargeId, bool Reversed,
     // SF2B-MOVE (SFQ-5): the three rows of a moved charge (bill.charge_move). MovedTo on the reversal = the new line; MovedFrom on the new line = the original;
     // MoveNote on all three ("Moved to folio B · approved by X", "Reversal of the move to folio B · …", "Moved from folio A · …"); MoveApprovedBy = the approver's user id.
-    long? MovedToChargeId = null, long? MovedFromChargeId = null, string? MoveNote = null, int? MoveApprovedBy = null);
+    long? MovedToChargeId = null, long? MovedFromChargeId = null, string? MoveNote = null, int? MoveApprovedBy = null,
+    // SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id); null on any other line.
+    long? AdjustsChargeId = null);
 
 public sealed record FolioReceiptView(long ReceiptId, string Kind, string Tender, long AmountPaise, DateOnly BusinessDate, string Reference,
     long? RefundOf, long RefundedPaise, long RefundablePaise);

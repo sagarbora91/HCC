@@ -243,9 +243,9 @@ function tendersOf(cmd:Command):{method:string;amount:number;reference:string}[]
     ?cmd.tenders.map((t:{method?:string;amount?:number;reference?:string})=>({method:String(t?.method??''),amount:Number(t?.amount),reference:text(t?.reference)}))
     :[{method:String(cmd.method??''),amount:Number(cmd.amount),reference:text(cmd.reference)}];
 }
-async function requestAdjustment(c:CommandCtx,action:string,b:Booking,amount:number,reason:string,targetId:number|null,letter:string=SF_PRIMARY){
+async function requestAdjustment(c:CommandCtx,action:string,b:Booking,amount:number,reason:string,targetId:number|null,letter:string=SF_PRIMARY,lineChargeId?:number){
   const f=folioOf(c,b.id,letter); // F8C-SYNC: the folio the request is on (split stay)
-  return c.api.command('RequestAdjustment',{action,folioId:f.folioId,targetId,amountPaise:amount,reason},{expectedVersion:f.version});
+  return c.api.command('RequestAdjustment',{action,folioId:f.folioId,targetId,amountPaise:amount,reason,...(lineChargeId!==undefined?{lineChargeId}:{})},{expectedVersion:f.version}); // SF2B-MEALS20: lineChargeId = the charge a discount reduces
 }
 /** Block code for CreateGroupBlock (1–20 characters): name letters/digits + arrival MMDD. */
 export function blockCode(name:string,arrival:string){return (String(name).toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,13)||'GROUP')+'-'+String(arrival).slice(5).replace('-','');}
@@ -355,8 +355,10 @@ export const money:SyncArea={
     {type:'DISCOUNT',reload:FOLIO,
       precheck:cmd=>!positive(cmd.amount)?'Enter an amount greater than zero.':!text(cmd.reason)?'A reason is required.':undefined,
       // F8C-SYNC: DISCOUNT {folio?} → that folio, else the folio room is routed to (prototype default); the server posts it on that folio exactly
-      async send(c){const b=bookingOf(c,c.cmd.id),letter=sfIsSplit(b)?sfLetter(b,c.cmd.folio,sfRouteTarget(b,'room')):sfLetter(b,c.cmd.folio);
-        return {result:await requestAdjustment(c,'discount',b,c.cmd.amount,text(c.cmd.reason),null,letter)};}},
+      // SF2B-MEALS20 (SFQ-20): DISCOUNT {lineId?} → the folio of the named line, and the line's server id (RequestAdjustment.LineChargeId)
+      async send(c){const b=bookingOf(c,c.cmd.id),named=c.cmd.lineId?b.lines.find(l=>l.id===String(c.cmd.lineId)):undefined,
+          letter=named?sfLineFolio(b,named):sfIsSplit(b)?sfLetter(b,c.cmd.folio,sfRouteTarget(b,'room')):sfLetter(b,c.cmd.folio);
+        return {result:await requestAdjustment(c,'discount',b,c.cmd.amount,text(c.cmd.reason),null,letter,c.cmd.lineId?serverId(c.cmd.lineId,'Line'):undefined)};}},
     {type:'REFUND_REQUEST',reload:FOLIO,
       precheck:cmd=>!positive(cmd.amount)?'Enter an amount greater than zero.':!text(cmd.reason)?'Enter a reason for the refund.':!cmd.receiptId?'Select the original receipt to refund.':undefined,
       // F8C-SYNC: a refund is requested on the folio of the receipt it refunds (SF-CONTRACT §3)
@@ -431,6 +433,9 @@ export const money:SyncArea={
         return undefined;},
       async send(c){const b=bookingOf(c,c.cmd.id),letter=sfLetter(b,c.cmd.folio),invoiceId=c.ids.server('invoice',sfKeyOf(b.id,letter)); // F8C-SYNC: that folio's invoice
         if(invoiceId===undefined)throw invalid(letter===SF_PRIMARY?'No tax invoice has been issued for this stay yet.':`Folio ${letter} has no tax invoice yet.`);
+        // SF2B-MEALS20 (SFQ-20): CREDIT_NOTE {lines:[{lineId,amount}]} → mode 'lines', each line named by its folio charge (the server maps it to the invoice line and posts one credit line per named line at its own rate)
+        const named=Array.isArray(c.cmd.lines)?(c.cmd.lines as {lineId:string;amount:number}[]):[];
+        if(named.length)return {result:await c.api.command('RequestCreditNote',{invoiceId,mode:'lines',reason:text(c.cmd.reason),lines:named.map(l=>({invoiceLineNo:0,taxablePaise:l.amount,chargeId:serverId(l.lineId,'Line')}))})};
         return {result:await c.api.command('RequestCreditNote',{invoiceId,mode:'amount',reason:text(c.cmd.reason),amountPaise:c.cmd.amount})};}},
     {type:'SHIFT_SUBMIT',reload:CASH,
       precheck:(cmd,s)=>!s.shiftOpen?'Shift already closed.':!(Number.isSafeInteger(cmd.counted)&&cmd.counted>=0)?'Enter a valid physical cash count.':undefined,
