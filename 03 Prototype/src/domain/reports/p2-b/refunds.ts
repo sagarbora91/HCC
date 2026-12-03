@@ -3,6 +3,7 @@
 import type {State} from '../../types';
 import {registerReport} from '../catalogue';
 import {reportReceipts} from '../../streams/closing';
+import {sfFolioInvoiceNo,sfReceiptFolio} from '../../streams/folio-split'; // SF2B-INV
 import {col,rangeParams,rowOf,userName,sumCells} from '../money/common';
 
 export const RF_COLS=[col('date','Date','date'),col('refundNo','Refund no','text'),col('guest','Guest','text',false,{mask:'guestName'}),col('billNo','Bill no','text'),
@@ -10,7 +11,8 @@ export const RF_COLS=[col('date','Date','date'),col('refundNo','Refund no','text
 export function refundRows(s:State,from:string,to:string){
   return reportReceipts(s,from,to).filter(x=>x.r.kind==='refund').sort((a,b)=>a.r.date<b.r.date?-1:a.r.date>b.r.date?1:a.r.id<b.r.id?-1:1).map(({b,r})=>{
     const a=r.approvalId?s.approvals.find(x=>x.id===r.approvalId):undefined;
-    return rowOf('row',{date:r.date,refundNo:r.id,guest:b.guest,billNo:b.invoiceNo??b.id,amount:r.amount,tender:r.method,reason:a?.reason??r.reference,approvedBy:a?.approver?userName(s,a.approver):''});
+    return rowOf('row',{date:r.date,refundNo:r.id,guest:b.guest,billNo:sfFolioInvoiceNo(b,sfReceiptFolio(b,r))??b.id, // SF2B-INV: the invoice of the folio the refund belongs to
+      amount:r.amount,tender:r.method,reason:a?.reason??r.reference,approvedBy:a?.approver?userName(s,a.approver):''});
   });
 }
 export const refunds=registerReport({

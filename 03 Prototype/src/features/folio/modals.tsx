@@ -17,7 +17,8 @@ import {ApplyDepositPanel,useOtaCredit} from './deposit'; // ACC-2
 import {useCashBlock} from '../../clients/sync/cashier-ui';
 import {recentEqualReceipt,onFolioDuplicate} from '../../domain/streams/folio'; // AF-PAY08
 // F8-SF-UI
-import {sfIsSplit,sfView,sfFolio} from '../../services/mock';
+import {sfIsSplit,sfView,sfFolio,sfIssueInvoiceDue} from '../../services/mock';
+import type {Booking} from '../../domain/types'; // SF2B-INV
 import {gstAdjustmentMixed,GST_ADJUSTMENT_MIXED_MSG} from '../../domain/gst'; // F8C
 import {SfSwitcher,SfFolioBar,SfCheckoutSheet,SfInvoiceList} from './Split';
 import {sfCurrent,sfFolioOfModal,sfOpen,sfWithFolio,sfSettleSheet,sfFolioPayer,sfDocBooking} from './SplitLogic';
@@ -25,9 +26,9 @@ import {sfCurrent,sfFolioOfModal,sfOpen,sfWithFolio,sfSettleSheet,sfFolioPayer,s
 const useBooking=(id:string)=>{const c=useHcc();return {...c,b:c.s.bookings.find(b=>b.id===id)};};
 /** Production only (W4 D1): issue the tax invoice for a departed stay that has none — the step after checkout was refused (e.g. no hotel
  *  GSTIN yet) or the checkout user could not issue invoices. Maps to IssueInvoice (sync/money.ts INVOICE_ISSUE) with a stable key. */
-export function IssueInvoiceAction({b,className='btn primary'}:{b:{id:string;status:string;invoiceNo?:string};className?:string}){
+export function IssueInvoiceAction({b,className='btn primary'}:{b:{id:string;status:string;invoiceNo?:string;folios?:Booking['folios'];lines?:Booking['lines']};className?:string}){
   const {run,busy,permission}=useHcc();
-  if(process.env.HCC_BUILD!=='production'||b.status!=='Departed'||b.invoiceNo||!permission('checkout'))return null;
+  if(process.env.HCC_BUILD!=='production'||!sfIssueInvoiceDue(b)||!permission('checkout'))return null; // SF2B-INV: shown while a folio with lines has no number
   return <button className={className} disabled={busy} onClick={()=>run({type:'INVOICE_ISSUE',id:b.id,key:'invoice:'+b.id},'Tax invoice issued')}><Receipt size={16}/> Issue invoice</button>;
 }
 const Missing=()=><Empty title="This record is unavailable" body="The booking may have been removed when a scenario was reloaded."/>;

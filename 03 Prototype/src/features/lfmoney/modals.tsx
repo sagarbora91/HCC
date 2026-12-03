@@ -1,7 +1,7 @@
 // LF-UI · money dialogs: 'stay-rate' (rate / guest change, A1), 'bill-correct' (Correct this bill, A2), 'agreed-rate' (B1) and 'credit-account' (B2).
 import React,{useState} from 'react';
 import {useHcc} from '../../app/context';
-import {money,strRefusal,strCanDirect,STR_SCOPES,STR_SCOPE_LABEL,strTariff,strAgreedRate,strJudgedText,blcRefusal,blcPreview,blcLive,blcNightOf,type STRScope,type BLCChange,type Booking} from '../../services/mock';
+import {money,strRefusal,strCanDirect,STR_SCOPES,STR_SCOPE_LABEL,strTariff,strAgreedRate,strJudgedText,blcRefusal,blcPreview,blcLive,blcNightOf,sfIsSplit,sfView,sfInvoiceDocs,type STRScope,type BLCChange,type Booking} from '../../services/mock';
 import {Empty} from '../../components/ui';
 import type {ModalProps} from '../../app/registry';
 
@@ -35,17 +35,22 @@ export function BillCorrectModal({id}:ModalProps){
   const [step,setStep]=useState<1|2|3>(1);
   const [rates,setRates]=useState<Record<string,string>>({});const [removes,setRemoves]=useState<Set<string>>(new Set());
   const [add,setAdd]=useState({label:'',amount:'',gstCategory:'other'});const [reason,setReason]=useState('');
+  // SF2B-INV (owner 2 Dec 2026, SFQ-11): on a split stay the correction applies to one folio's invoice; the folio shown on screen (modal.room) is the default
+  const invoiced=b&&sfIsSplit(b)?sfInvoiceDocs(b).map(d=>d.folio):[];
+  const [folio,setFolio]=useState<string>(()=>invoiced.includes(String(modal?.room))?String(modal?.room):invoiced[0]??'A');
   if(!b)return <Empty title="Booking not found"/>;
-  const refusal=blcRefusal(s,b);
+  const fol=invoiced.length?folio:undefined,v=fol?sfView(b,fol):b;
+  const refusal=blcRefusal(s,v,fol);
   if(refusal)return <><div className="modal-heading"><h2>Correct this bill</h2></div><p role="alert">{refusal}</p><div className="modal-actions"><button className="btn" onClick={closeModal}>Close</button></div></>;
-  const live=blcLive(b);const nights=live.filter(l=>l.kind==='room'&&l.amount>0);
+  const live=blcLive(v);const nights=live.filter(l=>l.kind==='room'&&l.amount>0);
   const changes:BLCChange[]=[
     ...nights.filter(l=>rates[l.id]!==undefined&&rates[l.id]!==''&&paise(rates[l.id])!==l.amount).map(l=>({kind:'room-rate' as const,night:blcNightOf(l),oldRate:l.amount,newRate:paise(rates[l.id])})),
     ...[...removes].map(lineId=>({kind:'remove-line' as const,lineId})),
     ...(add.label.trim()&&add.amount?[{kind:'add-line' as const,label:add.label.trim(),amount:paise(add.amount),gstCategory:add.gstCategory,date:s.date}]:[])];
-  const pv=blcPreview(s,b,changes);const bad='error' in pv?pv.error:'';
-  return <><div className="modal-heading"><h2>Correct this bill · {b.invoiceNo}</h2><p>Step {step} of 3 · {step===1?'What changes':step===2?'See the new total':'Reason and request'}. The Owner approves; a credit note and a new invoice follow.</p></div>
+  const pv=blcPreview(s,v,changes);const bad='error' in pv?pv.error:'';
+  return <><div className="modal-heading"><h2>Correct this bill · {v.invoiceNo}{fol?` · folio ${fol}`:''}</h2><p>Step {step} of 3 · {step===1?'What changes':step===2?'See the new total':'Reason and request'}. The Owner approves; a credit note and a new invoice follow.</p></div>
     {step===1&&<div className="form">
+      {invoiced.length>1&&<label>Folio<select value={folio} onChange={e=>{setFolio(e.target.value);setRates({});setRemoves(new Set());}}>{invoiced.map(f=><option key={f} value={f}>Folio {f} · {sfView(b,f).invoiceNo}</option>)}</select></label>}
       <h3 className="gs-sub">Room rent per night</h3>
       {nights.map(l=><label key={l.id}>{blcNightOf(l)} (billed {money(l.amount)})<input type="number" min={0} step="0.01" value={rates[l.id]??''} placeholder={rupees(l.amount)} onChange={e=>setRates(r=>({...r,[l.id]:e.target.value}))}/></label>)}
       <h3 className="gs-sub">Remove a line</h3>
@@ -59,7 +64,7 @@ export function BillCorrectModal({id}:ModalProps){
       <div><span>Old total</span><strong>{money((pv as {oldTotal:number}).oldTotal)}</strong></div>
       <div><span>New total</span><strong>{money((pv as {newTotal:number}).newTotal)}</strong></div>
       <div><span>Difference</span><strong>{(pv as {delta:number}).delta>=0?'+':'−'}{money(Math.abs((pv as {delta:number}).delta))}</strong></div></>}</div>}
-    {step===3&&<form className="form" onSubmit={e=>{e.preventDefault();void run({type:'BILL_CORRECTION_REQUEST',booking:b.id,changes,reason,key:modal!.key},'Correction sent for approval.',{close:true});}}>
+    {step===3&&<form className="form" onSubmit={e=>{e.preventDefault();void run({type:'BILL_CORRECTION_REQUEST',booking:b.id,...(fol?{folio:fol}:{}),changes,reason,key:modal!.key},'Correction sent for approval.',{close:true});}}>
       <label>Reason (required)<input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)}/></label>
       <div className="modal-actions"><button type="button" className="btn" onClick={()=>setStep(2)}>Back</button><button className="btn primary" disabled={busy||!reason.trim()||!!bad}>Request correction</button></div></form>}
     {step<3&&<div className="modal-actions"><button type="button" className="btn" onClick={step===1?closeModal:()=>setStep(1)}>{step===1?'Cancel':'Back'}</button>

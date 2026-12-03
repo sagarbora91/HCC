@@ -180,8 +180,10 @@ public sealed class SqlBillCorrectionStore(SqlConnectionFactory connections) : I
             DECLARE @ids TABLE(correction_id BIGINT PRIMARY KEY);
             INSERT @ids SELECT correction_id FROM ivc.bill_correction WHERE property_id = @p;
             SELECT c.correction_id, o.invoice_no, c.credit_note_no, n.invoice_no, c.status, c.old_total_paise, c.new_total_paise, c.delta_paise, c.settlement, c.reason, c.requested_utc,
-                   c.requested_by, c.approval_id, a.decided_by, a.decided_utc
+                   c.requested_by, c.approval_id, a.decided_by, a.decided_utc,
+                   CASE WHEN (SELECT COUNT(*) FROM bill.folio y WHERE y.reservation_id = bf.reservation_id AND y.removed_utc IS NULL) > 1 THEN CHAR(64 + bf.folio_seq) END
             FROM ivc.bill_correction c JOIN @ids i ON i.correction_id = c.correction_id
+            JOIN bill.folio bf ON bf.folio_id = c.folio_id
             JOIN ivc.invoice o ON o.invoice_id = c.old_invoice_id LEFT JOIN ivc.invoice n ON n.invoice_id = c.new_invoice_id
             LEFT JOIN bill.approval a ON a.approval_id = c.approval_id
             ORDER BY c.correction_id DESC;
@@ -190,11 +192,11 @@ public sealed class SqlBillCorrectionStore(SqlConnectionFactory connections) : I
             """, conn);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        var heads = new List<(long Id, string Old, string? Cn, string? New, string Status, long OldT, long NewT, long Delta, string? Settle, string Reason, DateTime Req, int By, long Appr, int? DBy, DateTime? DUtc)>();
+        var heads = new List<(long Id, string Old, string? Cn, string? New, string Status, long OldT, long NewT, long Delta, string? Settle, string Reason, DateTime Req, int By, long Appr, int? DBy, DateTime? DUtc, string? Folio)>();
         while (await rd.ReadAsync(ct).ConfigureAwait(false))
             heads.Add((rd.GetInt64(0), rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2), rd.IsDBNull(3) ? null : rd.GetString(3), rd.GetString(4),
                 rd.GetInt64(5), rd.GetInt64(6), rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetString(8), rd.GetString(9), rd.GetDateTime(10),
-                rd.GetInt32(11), rd.GetInt64(12), rd.IsDBNull(13) ? null : rd.GetInt32(13), rd.IsDBNull(14) ? null : rd.GetDateTime(14)));
+                rd.GetInt32(11), rd.GetInt64(12), rd.IsDBNull(13) ? null : rd.GetInt32(13), rd.IsDBNull(14) ? null : rd.GetDateTime(14), rd.IsDBNull(15) ? null : rd.GetString(15)));
         var byId = new Dictionary<long, List<StoredBillChange>>();
         if (await rd.NextResultAsync(ct).ConfigureAwait(false))
         {
@@ -210,6 +212,6 @@ public sealed class SqlBillCorrectionStore(SqlConnectionFactory connections) : I
         }
 
         return heads.Select(h => new BillCorrectionListRow(h.Id, h.Old, h.Cn, h.New, h.Status, h.OldT, h.NewT, h.Delta, h.Settle, h.Reason, h.Req, h.By, h.Appr, h.DBy, h.DUtc,
-            byId.TryGetValue(h.Id, out var ch) ? ch : [])).ToList();
+            byId.TryGetValue(h.Id, out var ch) ? ch : [], h.Folio)).ToList();
     }
 }

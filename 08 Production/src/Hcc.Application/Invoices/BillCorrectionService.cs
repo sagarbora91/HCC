@@ -18,7 +18,7 @@ public sealed record BillChangeIn(string Kind, DateOnly? Night = null, long? New
     string? GstCategory = null, DateOnly? ServiceDate = null);
 
 /// <summary>POST /api/v1/invoices/{no}/corrections.</summary>
-public sealed record RequestBillCorrectionRequest(string InvoiceNo, IReadOnlyList<BillChangeIn> Changes, string Reason);
+public sealed record RequestBillCorrectionRequest(string InvoiceNo, IReadOnlyList<BillChangeIn> Changes, string Reason, string? Folio = null); // SF2B-INV: Folio = letter of the split-stay folio the invoice belongs to (a check, optional)
 
 public sealed record BillCorrectionRequestResult(long CorrectionId, long ApprovalId, string ApprovalVersion, long OldTotalPaise, long NewTotalPaise, long DeltaPaise, string Settlement);
 
@@ -32,7 +32,7 @@ public sealed record StoredBillChange(int Seq, string Kind, DateOnly? Night, lon
 /// <summary>The correction register (A2; W7 "Bill updation report").</summary>
 public sealed record BillCorrectionListRow(long CorrectionId, string OldInvoiceNo, string? CreditNoteNo, string? NewInvoiceNo, string Status, long OldTotalPaise,
     long NewTotalPaise, long DeltaPaise, string? Settlement, string Reason, DateTime RequestedUtc, int RequestedBy, long ApprovalId, int? DecidedBy, DateTime? DecidedUtc,
-    IReadOnlyList<StoredBillChange> Changes);
+    IReadOnlyList<StoredBillChange> Changes, string? Folio = null); // SF2B-INV: folio letter on a split stay, null on a single-folio stay
 
 public interface IBillCorrectionStore
 {
@@ -94,13 +94,23 @@ public sealed class BillCorrectionService(ICommandRunner runner, IAccessPolicy p
         return await runner.RunAsync(ctx with { Operation = OpRequest }, req, async (tx, c) =>
         {
             var invoiceId = await store.InvoiceIdByNoAsync(tx, ctx.PropertyId, (req.InvoiceNo ?? "").Trim(), c).ConfigureAwait(false)
-                ?? throw new HccException(HccErrorCode.NOT_FOUND, "Invoice not found.");
+                ?? throw (string.IsNullOrWhiteSpace(req.Folio)
+                    ? new HccException(HccErrorCode.NOT_FOUND, "Invoice not found.")
+                    : Hcc.Domain.Billing.SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Billing.SplitFolioRules.FolioNoInvoice,
+                        $"Folio {req.Folio.Trim().ToUpperInvariant()} has no tax invoice yet: nothing to correct.")); // SF2B-INV
             var inv = (await invoicesStore.ReadInvoiceAsync(tx, ctx.PropertyId, invoiceId, c).ConfigureAwait(false))!;
             if (inv.SourceKind != FolioInvoiceSource.FolioKind) throw new HccException(HccErrorCode.INVALID_TRANSITION, "Only a stay's tax invoice is corrected here.");
             var f = await billing.LockFolioAsync(tx, inv.SourceId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
             if (f.ReservationStatus != "Departed") throw new HccException(HccErrorCode.INVALID_TRANSITION, "A bill is corrected after check-out.");
-            if (split is not null && await split.LockStayAsync(tx, ctx.PropertyId, f.ReservationId, c).ConfigureAwait(false) is { } st)
-                Hcc.Domain.Billing.SplitFolioRules.EnsureNoBillCorrection(st.Snapshot); // F8-INT: a split stay is corrected by a credit note per folio
+            // SF2B-INV (owner 2 Dec 2026, SFQ-11): a split stay's folio invoice is cancelled and re-issued like any other (the invoice names the folio);
+            // when the caller names a folio letter it must be this invoice's folio. The other folios' invoices are not touched.
+            if (!string.IsNullOrWhiteSpace(req.Folio) && split is not null && await split.LockStayAsync(tx, ctx.PropertyId, f.ReservationId, c).ConfigureAwait(false) is { } st)
+            {
+                var own = st.Snapshot.Folios.FirstOrDefault(x => x.FolioId == f.FolioId);
+                if (own is null || !string.Equals(FolioRouting.Letter(own.Seq), req.Folio.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw Hcc.Domain.Billing.SplitFolioRules.Refuse(HccErrorCode.VALIDATION, Hcc.Domain.Billing.SplitFolioRules.FolioUnknown,
+                        $"Invoice {inv.InvoiceNo} does not belong to folio {req.Folio.Trim().ToUpperInvariant()}.");
+            }
             if (await store.SupersededAsync(tx, invoiceId, c).ConfigureAwait(false))
                 throw new HccException(HccErrorCode.INVALID_TRANSITION, $"Invoice {inv.InvoiceNo} was already superseded: correct its latest revision.");
             if (await store.PendingForFolioAsync(tx, f.FolioId, c).ConfigureAwait(false)

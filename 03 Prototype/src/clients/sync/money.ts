@@ -416,7 +416,7 @@ export const money:SyncArea={
         const b=s.bookings.find(x=>x.id===String(cmd.id??''));if(!b)return undefined;
         if(b.status!=='Departed')return 'A tax invoice is issued after checkout.';
         // F8C-SYNC · split stay (SFQ-19 default): every folio with charges and no number yet is invoiced, in invoice order (company, Udhaar, guest: SF2A-INVORDER); a ₹0 folio never (SFQ-8)
-        if(sfIsSplit(b))return sfFoliosToInvoice(b).length?undefined:'Every folio of this stay with charges already has its tax invoice.';
+        if(sfIsSplit(b))return sfFoliosToInvoice(b).length?undefined:'Every folio of this stay with posted lines already has its tax invoice.';
         // F8C-SYNC end
         return b.invoiceNo?`Invoice ${b.invoiceNo} has already been issued for this stay.`:undefined;},
       async send(c){const b=bookingOf(c,c.cmd.id);if(sfIsSplit(b))return {result:await sfIssueInvoices(c,b)}; // F8C-SYNC
@@ -426,7 +426,7 @@ export const money:SyncArea={
         const b=s.bookings.find(x=>x.id===cmd.id);if(b&&b.status!=='Departed')return 'A credit note applies only to a departed (invoiced) stay. Use a correction while the guest is in house.';
         // F8C-SYNC · CREDIT_NOTE {folio?} on a split stay: target = that folio's invoice (SF-CONTRACT §6)
         if(b&&sfIsSplit(b)){const fol=String(cmd.folio||SF_PRIMARY),f=sfFolio(b,fol);if(!f)return `This stay has no open folio ${fol}.`;
-          if(!f.invoiceNo)return `Folio ${fol} has no tax invoice (a ₹0 folio is not invoiced): nothing to credit.`;}
+          if(!f.invoiceNo)return `Folio ${fol} has no tax invoice (it has no posted line, or the invoice is not issued yet): nothing to credit.`;}
         // F8C-SYNC end
         return undefined;},
       async send(c){const b=bookingOf(c,c.cmd.id),letter=sfLetter(b,c.cmd.folio),invoiceId=c.ids.server('invoice',sfKeyOf(b.id,letter)); // F8C-SYNC: that folio's invoice

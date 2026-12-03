@@ -28,7 +28,7 @@ export const billCorrections=registerReport({
       const b=s.bookings.find(x=>x.id===c.booking);
       const gst=(pred:(id:string)=>boolean)=>(b?.lines??[]).filter(l=>pred(l.id)).reduce((a,l)=>a+gstLineTax(l.amount,l.taxBps),0);
       const oldGst=-gst(id=>id.startsWith(c.id+'/cn')),newGst=gst(id=>id.startsWith(c.id+'/n'));
-      return {kind:'row',cells:{correctedAt:c.decidedAt!.replace('T',' ').slice(0,16),oldNo:c.oldInvoiceNo,newNo:c.newInvoiceNo??'',guest:b?.guest??'',room:b?.room??'',
+      return {kind:'row',cells:{correctedAt:c.decidedAt!.replace('T',' ').slice(0,16),oldNo:c.oldInvoiceNo,newNo:c.newInvoiceNo??'',guest:b?.guest??'',room:(b?.room??'')+(c.folio?` · folio ${c.folio}`:''),
         oldAmount:c.oldTotal,newAmount:c.newTotal,difference:c.newTotal-c.oldTotal,oldGst,newGst,reason:c.reason,correctedBy:userLabel(s,c.requestedBy),approvedBy:userLabel(s,c.approvedBy)}};
     });
     const sum=(k:string)=>rows.reduce((a,x)=>a+(x.cells[k] as number),0);

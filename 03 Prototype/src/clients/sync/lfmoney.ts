@@ -7,7 +7,7 @@ import type {BLCState,BLCCorrection,BLCChange,CTRState,CTRBill,STRState,GuestAgr
 import type {SyncArea,SyncApi,CommandCtx} from './types';
 import {mnyIsDrawer,mnyMethod,mnyPick} from '../../domain/streams/money-master';
 import {shiftClosedText} from './money';
-import {sfIsSplit,sfFolio,SF_PRIMARY} from '../../domain/streams/folio-split'; // F8C-SYNC
+import {sfIsSplit,sfFolio,sfFolioInvoiceNo,sfCmdFolio,SF_PRIMARY} from '../../domain/streams/folio-split'; // F8C-SYNC; SF2B-INV: sfFolioInvoiceNo, sfCmdFolio
 import {sfLetter,sfFolioRef} from './money-split'; // F8C-SYNC
 
 const text=(v:unknown)=>String(v??'').trim();
@@ -33,7 +33,7 @@ type SrvCorrectionChange={seq:number;kind:string;night:string|null;oldRatePaise:
   amountPaise:number|null;gstCategory:string|null;serviceDate:string|null};
 type SrvCorrection={correctionId:number;oldInvoiceNo:string;creditNoteNo:string|null;newInvoiceNo:string|null;status:string;oldTotalPaise:number;newTotalPaise:number;
   deltaPaise:number;settlement:string|null;reason:string;requestedUtc:string;requestedBy:number;approvalId:number;decidedBy:number|null;decidedUtc:string|null;
-  changes:SrvCorrectionChange[]};
+  changes:SrvCorrectionChange[];folio?:string|null /* SF2B-INV: folio letter of a split stay */};
 /** CTL-02: one stored change of the register row (the server keeps what the request saw). */
 function blcChange(c:SrvCorrectionChange):BLCChange|null{
   if(c.kind==='room-rate'&&c.night)return {kind:'room-rate',night:String(c.night).slice(0,10),oldRate:c.oldRatePaise??0,newRate:c.newRatePaise??0};
@@ -41,9 +41,9 @@ function blcChange(c:SrvCorrectionChange):BLCChange|null{
   if(c.kind==='add-line')return {kind:'add-line',label:c.label??'',amount:c.amountPaise??0,gstCategory:c.gstCategory??'',date:String(c.serviceDate??'').slice(0,10)};
   return null;
 }
-export function billCorrectionsFromServer(rows:SrvCorrection[],bookings:{id:string;invoiceNo?:string}[]):BLCState{
-  const bookingOf=(inv:string)=>bookings.find(b=>b.invoiceNo===inv)?.id??'';
-  return {corrections:rows.map(r=>({id:String(r.correctionId),booking:bookingOf(r.oldInvoiceNo),oldInvoiceNo:r.oldInvoiceNo,
+export function billCorrectionsFromServer(rows:SrvCorrection[],bookings:{id:string;invoiceNo?:string;folios?:{invoiceNo?:string;invoiceRevisions?:{no:string}[]}[]}[]):BLCState{
+  const bookingOf=(inv:string)=>bookings.find(b=>b.invoiceNo===inv||b.folios?.some(f=>f.invoiceNo===inv||f.invoiceRevisions?.some(x=>x.no===inv)))?.id??''; // SF2B-INV: a folio's own number
+  return {corrections:rows.map(r=>({id:String(r.correctionId),booking:bookingOf(r.oldInvoiceNo),...(r.folio?{folio:r.folio}:{}),oldInvoiceNo:r.oldInvoiceNo,
     ...(r.creditNoteNo?{creditNoteNo:r.creditNoteNo}:{}),...(r.newInvoiceNo?{newInvoiceNo:r.newInvoiceNo}:{}),
     changes:(r.changes??[]).map(blcChange).filter((x):x is BLCChange=>x!==null),reason:r.reason,requestedBy:protoUserId(r.requestedBy),at:utcToClock(r.requestedUtc),
     approvalId:protoId(r.approvalId),...(r.status==='Issued'&&r.decidedBy!=null?{approvedBy:protoUserId(r.decidedBy)}:{}),...(r.decidedUtc?{decidedAt:utcToClock(r.decidedUtc)}:{}),
@@ -162,13 +162,16 @@ export const lfmoney:SyncArea={
         companyId:st.companyId?serverId(st.companyId,'Company'):undefined},discountPaise:Number(k.discount?.amount??0),discountReason:text(k.discount?.reason)||undefined,remark:text(k.remark)||undefined});}},
     {type:'CTR_BILL_VOID_REQUEST',reload:[],async send(c){await c.api.command('RequestCounterBillVoid',{billId:serverId(c.cmd.id,'CounterBill'),reason:text(c.cmd.reason)});}},
     {type:'BILL_CORRECTION_REQUEST',reload:['bookings'],
-      // F8C-SYNC (SFQ-11): refused on a split stay before any request, in the prototype's words (server: SF_SPLIT_BILL_CORRECTION)
+      // SF2B-INV (owner 2 Dec 2026, SFQ-11): on a split stay the command names a folio (default A); that folio's invoice is corrected
       precheck(cmd,s){const b=s.bookings.find(x=>x.id===text(cmd.booking));
-        return b&&sfIsSplit(b)?'This stay has a split bill (one invoice per folio): correct it with a credit note on the folio concerned.':undefined;},
+        if(!b||!sfIsSplit(b))return undefined;
+        const f=sfCmdFolio(b,cmd.folio??cmd.folioSeq);if(f===false)return `This stay has no open folio ${text(cmd.folio??cmd.folioSeq)}.`;
+        return sfFolioInvoiceNo(b,f||SF_PRIMARY)?undefined:`Folio ${f||SF_PRIMARY} has no tax invoice yet: nothing to correct.`;},
       async send(c){const k=c.cmd;const b=c.state.bookings.find(x=>x.id===text(k.booking));
-      if(!b?.invoiceNo)throw new HccClientError('VALIDATION','This stay has no invoice to correct.');
+      const invNo=b&&sfIsSplit(b)?sfFolioInvoiceNo(b,String(sfCmdFolio(b,k.folio??k.folioSeq)||SF_PRIMARY)):b?.invoiceNo;
+      if(!b||!invNo)throw new HccClientError('VALIDATION','This stay has no invoice to correct.');
       const changes=(Array.isArray(k.changes)?k.changes:[]).map((x:Record<string,unknown>)=>x.kind==='room-rate'?{kind:'room-rate',night:x.night,newRatePaise:Number(x.newRate)}
         :x.kind==='remove-line'?{kind:'remove-line',chargeId:serverId(x.lineId as string,'Charge')}:{kind:'add-line',label:x.label,amountPaise:Number(x.amount),gstCategory:x.gstCategory,serviceDate:x.date});
-      await c.api.command('RequestBillCorrection',{invoiceNo:b.invoiceNo,changes,reason:text(k.reason)});}},
+      await c.api.command('RequestBillCorrection',{invoiceNo:invNo,...(b&&sfIsSplit(b)?{folio:String(sfCmdFolio(b,k.folio??k.folioSeq)||SF_PRIMARY)}:{}),changes,reason:text(k.reason)});}},
   ],
 };

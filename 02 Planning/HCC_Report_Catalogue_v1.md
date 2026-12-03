@@ -2449,7 +2449,7 @@ Columns of new entries are what HCC should show, from HCC's real data. The HTML 
 - **Notes:** The legal invoice itself is a document of the invoice module; layout must match. This is its register.
 
 #### rpt.tax.bill-corrections - Bill corrections
-- **Purpose:** Bills corrected after check-out: old and new invoice, amounts, who and why.
+- **Purpose:** Bills corrected after check-out: old and new invoice, amounts, who and why. On a split stay (owner 2 Dec 2026, SFQ-11; SF2B-INV) one folio's invoice is cancelled and re-issued: the Room cell then names the folio ("106 · folio B"); the column set is unchanged.
 - **Status:** planned. **Priority:** P1. **Money flag:** y (gate PERM-RPT-002).
 - **Parameters:**
 
@@ -4314,7 +4314,7 @@ Added 5 Nov 2026 by `claude/meas` (plan `02 Planning/HCC_Measurement_Reports_Pla
 - **Parameters:** Months ahead (1-12); Channel. Date class D-NOW (no date: state now).
 - **Columns in order:** Month; Rooms on books; Last year same snapshot; Revenue on books (incl. GST); Last year revenue (incl. GST); Pace %; Pickup last 7 days; Lead-time bucket. (Money columns: flagged y one by one in the lane; removed, not blanked, for roles without the money gate (rule M); Housekeeping, Maintenance and Stock-only roles never see them, DEC-061.)
 - **Exception rule (red row):** Pace worse than minus 10 % against last year.
-- **Revenue basis (owner 2 Dec 2026, MEAS answer 15):** both revenue columns include GST, computed per night per unit from the dated GST master (room slab, CGST + SGST half away from zero); both years use the same basis; ADR and RevPAR elsewhere stay before GST.
+- **Revenue basis (owner 2 Dec 2026, MEAS answer 15):** both revenue columns include GST, computed per night per unit from the dated GST master (room slab, CGST + SGST half away from zero); both years use the same basis; ADR and RevPAR elsewhere stay before GST. Last-year rooms come from the stored snapshot when one exists; last-year revenue always comes from the bookings (incl. GST), so the two cells can describe different room counts (SF2B inv, owner 2 Dec 2026).
 - **Who may see it:** PERM-RPT-002. Print and export: rule V.
 - **Formats:** Screen, Excel, PDF. **Phone:** yes.
 - **Data source:** bookings createdAt / cancelledAt, yld.otb_snapshot. **Capture needed:** weekly yld.otb_snapshot job (meas-forecast).

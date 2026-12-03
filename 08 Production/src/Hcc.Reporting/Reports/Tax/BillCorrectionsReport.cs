@@ -30,7 +30,8 @@ public sealed class BillCorrectionsReport(SqlPlatform platform) : IReportSelecto
     private const string Sql = """
         SELECT c.decided_utc, oi.invoice_no, ni.invoice_no, COALESCE(g.full_name, r.guest_name), rm.room_no, c.old_total_paise, c.new_total_paise,
                oi.cgst_paise + oi.sgst_paise + oi.igst_paise, ni.cgst_paise + ni.sgst_paise + ni.igst_paise, c.reason,
-               COALESCE(ur.display_name, CAST(c.requested_by AS NVARCHAR(20))), COALESCE(ua.display_name, CAST(c.approved_by AS NVARCHAR(20))), c.correction_id
+               COALESCE(ur.display_name, CAST(c.requested_by AS NVARCHAR(20))), COALESCE(ua.display_name, CAST(c.approved_by AS NVARCHAR(20))), c.correction_id,
+               CASE WHEN (SELECT COUNT(*) FROM bill.folio y WHERE y.reservation_id = f.reservation_id AND y.removed_utc IS NULL) > 1 THEN CHAR(64 + f.folio_seq) END
           FROM ivc.bill_correction c
           JOIN ivc.invoice oi ON oi.invoice_id = c.old_invoice_id
           JOIN ivc.invoice ni ON ni.invoice_id = c.new_invoice_id
@@ -72,7 +73,7 @@ public sealed class BillCorrectionsReport(SqlPlatform platform) : IReportSelecto
                 og += oldGst;
                 ng += newGst;
                 rows.Add(Row(ReportRowKind.Row, ("correctedAt", GuestsSql.Local(clock, rd.GetDateTime(0))), ("oldNo", rd.GetString(1)), ("newNo", rd.GetString(2)), ("guest", GuestsSql.Str(rd, 3)),
-                    ("room", GuestsSql.Str(rd, 4)), ("oldAmount", oldAmt), ("newAmount", newAmt), ("difference", newAmt - oldAmt), ("oldGst", oldGst), ("newGst", newGst), ("reason", rd.GetString(9)),
+                    ("room", GuestsSql.Str(rd, 4) + (rd.IsDBNull(13) ? "" : " · folio " + rd.GetString(13))), ("oldAmount", oldAmt), ("newAmount", newAmt), ("difference", newAmt - oldAmt), ("oldGst", oldGst), ("newGst", newGst), ("reason", rd.GetString(9)),
                     ("correctedBy", GuestsSql.Str(rd, 10)), ("approvedBy", GuestsSql.Str(rd, 11))));
             }
         }

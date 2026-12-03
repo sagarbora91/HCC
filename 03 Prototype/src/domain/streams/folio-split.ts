@@ -23,6 +23,7 @@ export type SFFolio={id:SFFolioId;payer:SFPayer;
   routes:SFRouteCategory[];
   /** Simulated clock and user of SF_FOLIO_OPEN. */ openedAt:string;openedBy:string;
   /** This folio's tax invoice number, allocated at checkout in the hotel's one INV series (SF-CONTRACT §5). */ invoiceNo?:string;
+  /** SF2B-INV (owner 2 Dec 2026, SFQ-11): the invoices this folio had before a bill correction re-issued it (as Booking.invoiceRevisions, per folio). */ invoiceRevisions?:{no:string;date:string;supersedes:string}[];
   /** Simulated clock of SF_FOLIO_REMOVE (only an empty folio is removed; the letter is not reused). */ removedAt?:string};
 
 /** Folios that are not removed, in letter order. */
@@ -61,7 +62,7 @@ export function sfView(b:Booking,id:string):Booking{
   const v:Booking={...b,lines,receipts};
   if(creditNotes.length)v.creditNotes=creditNotes;else delete v.creditNotes;
   if(f?.invoiceNo)v.invoiceNo=f.invoiceNo;else delete v.invoiceNo;
-  delete v.invoiceRevisions;
+  if(f?.invoiceRevisions?.length)v.invoiceRevisions=f.invoiceRevisions;else delete v.invoiceRevisions; // SF2B-INV: a re-issued folio keeps its own revisions
   const p=f?.payer;
   if(p?.kind==='company')v.company={name:p.name,...(p.gstin?{gstin:p.gstin}:{}),...(p.ref?{account:p.ref}:{})};
   else if(p?.gstin)v.company={name:p.name,gstin:p.gstin};
@@ -78,7 +79,7 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 // F8-SF-DOMAIN · helpers added by lane sf-domain (SF-CONTRACT §3, §7, §8 R8). Pure; single-folio stays keep today's answers.
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
-  'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_DEPOSIT_FOLIO','SF_FOLIO_UNKNOWN'] as const;
+  'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_DEPOSIT_FOLIO','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE'] as const; // SF2B-INV: SF_FOLIO_NO_INVOICE; SF_SPLIT_BILL_CORRECTION is no longer raised
 export type SFReason=typeof SF_REASONS[number];
 /** Commands that post room nights: never refused by D7 (SF-CONTRACT §7.3 — it would stop the day close). */
 export const SF_NIGHT_COMMANDS:readonly string[]=['POST_NIGHTS','NIGHT_POST','CLOSE_RUN','DAY_CLOSE','NEXT_DAY'];
@@ -149,3 +150,17 @@ export function sfStayInvoiceNo(folios:readonly SFFolio[]):string|undefined{
   return l.find(f=>f.id===SF_PRIMARY)?.invoiceNo??sfInvoiceOrder(l).find(f=>!!f.invoiceNo)?.invoiceNo;
 }
 // SF2A-INVORDER end
+// SF2B-INV · Rs 0 invoice, per-folio invoice number, "Issue invoice" visibility (owner 2 Dec 2026, SFQ-8; SF-CONTRACT §5.2). Mirrors the server SplitCheckoutPort.
+/** True when the folio has at least one posted line (any line, also a reversed one): there is a supply to document. A folio with no line gets no invoice. */
+export const sfFolioHasLines=(b:Booking,id:string):boolean=>b.lines.some(l=>sfLineFolio(b,l)===id);
+/** Folios of a split stay that still need a tax invoice: live, no number, at least one posted line (SFQ-8: a folio ending at Rs 0 is invoiced too), in invoice order. */
+export const sfFoliosToInvoice=(b:Booking):SFFolio[]=>sfIsSplit(b)?sfInvoiceOrder(sfFolios(b)).filter(f=>!f.invoiceNo&&sfFolioHasLines(b,f.id)):[];
+/** The tax invoice number of one folio: its own on a split stay, the stay's on a single-folio stay. Reports that list a row per folio use this, never Booking.invoiceNo. */
+export const sfFolioInvoiceNo=(b:Booking,id:string):string|undefined=>sfIsSplit(b)?sfFolio(b,id)?.invoiceNo:b.invoiceNo;
+/** Whether the "Issue invoice" button shows on a departed stay: a split stay while any folio with lines has no number, a single-folio stay while it has none. */
+export const sfIssueInvoiceDue=(b:{status:string;invoiceNo?:string;folios?:SFFolio[];lines?:Line[]}):boolean=>{
+  if(b.status!=='Departed')return false;
+  const x=b as Booking;
+  return sfIsSplit(x)?sfFoliosToInvoice(x).length>0:!b.invoiceNo;
+};
+// SF2B-INV end

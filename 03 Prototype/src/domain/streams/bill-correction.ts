@@ -14,8 +14,8 @@ const gross=(ls:readonly {amount:number;taxBps:number}[])=>ls.reduce((a,l)=>a+l.
 /** s.34(2) CGST Act window (OQ-2, CA to confirm): a credit note for an invoice of FY y-(y+1) may issue until 30 November of y+1. */
 export function blcDeadline(invoiceDate:string):string{const y=+invoiceDate.slice(0,4),m=+invoiceDate.slice(5,7);return `${(m>=4?y:y-1)+1}-11-30`;}
 /** Date of the stay's current invoice: the last issued correction's decision date, else the departure (allocated at check-out). */
-export function blcInvoiceDate(s:State,b:Booking):string{
-  const c=blcState(s).corrections.filter(c=>c.booking===b.id&&c.status==='Issued').at(-1);
+export function blcInvoiceDate(s:State,b:Booking,folio?:string):string{
+  const c=blcState(s).corrections.filter(c=>c.booking===b.id&&c.status==='Issued'&&(!folio||(c.folio??'A')===folio)).at(-1); // SF2B-INV: on a split stay, this folio's own corrections
   return c?.decidedAt?.slice(0,10)??b.departure;
 }
 /** Status as shown: a Pending record whose approval was rejected or expired reads Rejected / Expired. */
@@ -75,12 +75,13 @@ export function blcPreview(s:State,b:Booking,changes:readonly BLCChange[]):{line
   return {lines:out,oldTotal,newTotal,delta:newTotal-oldTotal,changes:norm};
 }
 /** Refusal of a BILL_CORRECTION_REQUEST for this stay (before the changes are checked), or ''. */
-export function blcRefusal(s:State,b:Booking|undefined):string{
+export function blcRefusal(s:State,b:Booking|undefined,folio?:string):string{ // SF2B-INV: folio = the folio of a split stay whose invoice (b = that folio's view) is corrected
   if(!b)return 'Booking not found.';
   if(b.status!=='Departed'||!b.invoiceNo)return 'Only a departed, invoiced stay can be corrected. Use a correction while the guest is in house.';
-  const pending=s.approvals.some(a=>a.booking===b.id&&a.status==='Pending'&&!folioApprovalExpired(s,a)&&['bill-correction','credit-note'].includes(folioKind(a)));
+  const pending=s.approvals.some(a=>a.booking===b.id&&a.status==='Pending'&&!folioApprovalExpired(s,a)&&['bill-correction','credit-note'].includes(folioKind(a))
+    &&(!folio||String((a.meta as Record<string,unknown>|undefined)?.folio??'A')===folio));
   if(pending)return 'A bill correction or credit note is already pending on this stay.';
-  const dl=blcDeadline(blcInvoiceDate(s,b));
+  const dl=blcDeadline(blcInvoiceDate(s,b,folio));
   if(s.date>dl)return `A credit note for invoice ${b.invoiceNo} could be issued only until ${dl} (s.34(2) CGST Act — CA to confirm).`;
   return '';
 }

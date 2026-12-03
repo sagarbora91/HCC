@@ -28,7 +28,7 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).
-import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolio,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo
+import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolio,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
 import {sfFail} from './folio-split';
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
@@ -107,9 +107,10 @@ const PAYMENT:Handler=k=>{
   req('payments');const x=b();open();positive(cmd.amount);
   const kind:Receipt['kind']=cmd.kind||'payment';
   // LF-BILL · PAYMENT on a departed folio for exactly the correction balance (§4)
-  const lfCorr=x.status==='Departed'?blcCorrections(s,x.id).filter(c=>c.status==='Issued').at(-1):undefined; // otherwise the existing rules answer
-  if(lfCorr&&lfCorr.newInvoiceNo===x.invoiceNo){
-    const corr=lfCorr,bal=totals(x).balance;
+  const lfFol=x.status==='Departed'&&sfIsSplit(x)?(sfCmdFolio(x,cmd.folio)||SF_PRIMARY):undefined,lfX=lfFol?sfView(x,lfFol):x; // SF2B-INV (SFQ-11): a split stay's re-issued folio is settled on that folio
+  const lfCorr=x.status==='Departed'?blcCorrections(s,x.id).filter(c=>c.status==='Issued'&&(!lfFol||(c.folio??SF_PRIMARY)===lfFol)).at(-1):undefined; // otherwise the existing rules answer
+  if(lfCorr&&lfCorr.newInvoiceNo===lfX.invoiceNo){
+    const corr=lfCorr,bal=totals(lfX).balance;
     assert(bal>0,'There is no balance due on this departed stay.','INVALID_TRANSITION');
     assert(kind==='payment','Only a payment can be received on a departed stay.','INVALID_TRANSITION');
     assert(cmd.amount===bal,`Receive exactly the balance due after the bill correction: ${money(bal)}.`);
@@ -117,7 +118,7 @@ const PAYMENT:Handler=k=>{
     const method=validMethod(k,cmd.method,cmd.reference);
     dupGuard(k,x,'payment',[{method,amount:cmd.amount}]); // AF-PAY08
     if(mnyIsDrawer(s,method))accCashEnforce(s,{kind:'receipt',party:'booking:'+x.id,scope:'booking:'+x.id,amount:cmd.amount});
-    x.receipts.push(Object.assign({id:id('RCPT'),amount:cmd.amount,method,date:s.date,kind:'payment' as const,reference:'Bill correction '+corr!.id+(String(cmd.reference??'').trim()?' · '+String(cmd.reference).trim():''),actor:uid},{at:s.clock})); // AF-PAY08: at = s.clock
+    x.receipts.push(Object.assign({id:id('RCPT'),amount:cmd.amount,method,date:s.date,kind:'payment' as const,reference:'Bill correction '+corr!.id+(String(cmd.reference??'').trim()?' · '+String(cmd.reference).trim():''),actor:uid},{at:s.clock},lfFol?{folio:lfFol}:{})); // AF-PAY08: at = s.clock; SF2B-INV: folio
     x.version++;
     return `${x.id} · payment ${money(cmd.amount)} · balance after bill correction ${corr!.id} settled`;
   }
@@ -285,7 +286,7 @@ const CREDIT_NOTE:Handler=k=>{
   assert(cmd.amount<=totals(xv).net,'Credit note cannot exceed the net charges on this folio.');
   assert(!gstAdjustmentMixed(xv),GST_ADJUSTMENT_MIXED_MSG); // F8-INT (H2)
   assert(!pendingOf(k,x,'credit-note',fol),'A credit-note request is already pending.','INVALID_TRANSITION');
-  if(sfIsSplit(x))assert(xv.invoiceNo,`Folio ${fol} has no tax invoice (a ₹0 folio is not invoiced): nothing to credit.`,'INVALID_TRANSITION');
+  if(sfIsSplit(x))assert(xv.invoiceNo,`Folio ${fol} has no tax invoice (it has no posted line, or the invoice is not issued yet): nothing to credit.`,'INVALID_TRANSITION');
   const a=request(k,x,{amount:cmd.amount,reason:String(cmd.reason).trim(),kind:'credit-note',target:xv.invoiceNo,...(sfIsSplit(x)?{meta:{command:'APPROVAL',folio:fol}}:{})});
   // F8-SF-DOMAIN end
   return `${x.id} · credit note ${money(cmd.amount)} requested · ${a.id}`;
@@ -431,13 +432,13 @@ const CHECKOUT:Handler=k=>{
     const issued:string[]=[];
     // SF2A-INVORDER · invoice order (owner 2 Dec 2026, SFQ-15): company folios, then Udhaar, then guest-payer folios (A after them), letter order within each
     for(const f of sfInvoiceOrder(x.folios!.filter(f=>!f.removedAt))){
-      if(f.invoiceNo||totals(sfView(x,f.id)).total===0)continue; // SFQ-8: a ₹0 folio gets no tax invoice
+      if(f.invoiceNo||!sfFolioHasLines(x,f.id))continue; // SF2B-INV (owner 2 Dec 2026, SFQ-8): a folio with at least one posted line gets a tax invoice, also at Rs 0; a folio with no line gets none
       f.invoiceNo=fdmAllocate(s,'INV');issued.push(`${f.id} ${f.invoiceNo}`);
     }
     if(!x.invoiceNo){const no=sfStayInvoiceNo(x.folios!);if(no)x.invoiceNo=no;}
     // SF2A-INVORDER end
     if(!s.tasks.some(t=>t.booking===x.id))s.tasks.push({id:id('task'),room:x.room,booking:x.id,assignee:'housekeeper',status:'To do',checked:[false,false,false]});
-    return x.id+' · departed; room dirty; housekeeping task created; invoices '+(issued.join(', ')||'none (₹0 folios)')+detail;
+    return x.id+' · departed; room dirty; housekeeping task created; invoices '+(issued.join(', ')||'none (no folio has a line)')+detail;
   }
   // F8-SF-DOMAIN end
   const bal=totals(x).balance;

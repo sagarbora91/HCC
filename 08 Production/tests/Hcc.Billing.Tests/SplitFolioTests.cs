@@ -31,7 +31,6 @@ public class SplitFolioTests
             Assert.Equal(10, FolioRouting.Resolve(s, k, true, null, null));
         }
         Assert.False(s.IsSplit);
-        SplitFolioRules.EnsureNoBillCorrection(s); // no refusal on a single-folio stay
         SplitFolioRules.EnsureReceiptFolio(s, "company-credit", "Company credit", 1); // today's company credit on A
     }
 
@@ -92,7 +91,7 @@ public class SplitFolioTests
         Assert.Equal("SF_FOLIO_NOT_EMPTY", Reason(() => SplitFolioRules.EnsureCanRemove(split, 2, 1, 0, false)));
         Assert.Equal("SF_FOLIO_INVOICED", Reason(() => SplitFolioRules.EnsureCanRemove(split, 2, 0, 0, true)));
         Assert.Equal(11, SplitFolioRules.EnsureCanRemove(split, 2, 0, 0, false).FolioId);
-        Assert.Equal("SF_SPLIT_BILL_CORRECTION", Reason(() => SplitFolioRules.EnsureNoBillCorrection(split)));
+        Assert.Equal("SF_FOLIO_NO_INVOICE", SplitFolioRules.FolioNoInvoice); // SF2B-INV (owner 2 Dec 2026, SFQ-11): a split stay is corrected folio by folio; the old SF_SPLIT_BILL_CORRECTION refusal is gone
     }
 
     [Fact]
