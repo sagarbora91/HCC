@@ -320,6 +320,6 @@ public sealed class SfTwoCompaniesTests
         Assert.Equal($"{NameX}, {NameY}", (string?)row["company"]);
         Assert.Equal(49_000L + 945_000L + 126_000L, row["balance"]!.GetValue<long>());
         Assert.Null(row["limit"]);                                                 // two companies: their limits are not added; the cell is blank (SF2B audit note 1)
-        Assert.Contains("folio C ", (string)row["exception"]!, StringComparison.Ordinal);
+        Assert.DoesNotContain("over by", (string)row["exception"]!, StringComparison.Ordinal); // neither company folio is over its own limit in this stay, so no per-folio line is listed (the over-limit wording is pinned in MeasDailyRulesTests)
     }
 }
