@@ -703,6 +703,19 @@ Still open: folio table scrolls sideways inside its panel at 1024 x text 1.3; ch
 - Gate PASS 41e42ef5 (npm 3331/3331, server 4682/4682), tag wave/f8e. Not pushed.
 - Open: statement opening balance (server 0, prototype company opening), company-credit counter-bill test, per-cashier filter in sales by item, dark/HC theme check of new folio CSS. (All four closed in Session 18, lane f8e-open.)
 
+## Session 21 (3 Dec 2026) - SF2A on main; wave SF2B started, stage 1 of 3 merged; work paused at the owner's usage limit
+- **Main:** local  = GitHub  = 3eb8820f (SF2A + the  commits), pushed 3 Dec on the owner's word. Knowledge graph and vault refreshed from it (68,895 nodes; community labels not refreshed).
+- **Owner rules of 3 Dec:** (1) roles: the Fable session orchestrates, **Sonnet builds and executes every lane, Opus only audits**; (2) **stop work at 90 % weekly usage**, resume after the weekly reset (Saturday 5 Dec 2026, 15:30 IST).
+- **Wave SF2B** (the split-folio changes of the owner's answers): branch , worktree , contract , evidence . Three stages, two lanes at a time, each stage from the merged head of the one before.
+- **Stage 1 is merged on ** (both lanes built by Sonnet, audited by Opus with verdict FIX, fixed by the same builder):
+  - **inv:** a folio that ends at Rs 0 still gets a tax invoice if it has a posted line (SFQ-8); a bill on a split stay can be cancelled and re-issued per folio (SFQ-11; a Rs 0 invoice cannot be corrected: ); the Issue-invoice button, own-folio invoice numbers on the refunds register and service-lines report, pickup-pace basis text.
+  - **move:**  /  moves a posted charge to another folio before check-out as a reversal + identical line, Manager or Owner approval, refused in a locked period (), a discount rides only at the same GST rate, the pair is hidden from the corrections / voids reports (SFQ-5); deposits sit on, are returned from and are applied to the payer's own folio, no cash deposit on a company folio (SFQ-12). Migration 4953.
+  - **Merge rule:** a folio emptied by moves gets no Rs 0 invoice (both sides).
+- **Checks on the merged stage 1:** server build 0 warnings / 0 errors; Billing 104/104, Invoices 58/58, Integration (F8 + Sf filter) 42/42; prototype 3476/3476; migrations lock in step (242). **Not run:** the full server suite and the gate.
+- **Owed before stage 2:** an Opus look at the last small commit (merge rule on the server, 8c8e3ec6) and at the orchestrator's conflict resolution of the two lanes (six files); the inv fix round was not re-audited either.
+- **Not started:** stage 2  (SFQ-14) +  (SFQ-3, SFQ-20); stage 3  (SFQ-2) +  (SFQ-10), whose briefs in the contract still need detailing; the full gate; DEC rows for SF2B; CLAUDE.md paragraph.
+- **Defaults taken, owner to confirm:** two company folios numbered in letter order; Udhaar before guest; several guest folios in letter order; a Rs 0 invoice cannot be corrected; a move is refused in a locked period but allowed on a closed, unlocked day. For the CA: nil invoice in GSTR-1; SFQ-2, 3, 20.
+- **Resume:** check usage, read the contract section 3, create  and  worktrees from  (junction  to ), start two Sonnet builders, Opus audits after.
 ## Session 20 (2 Dec 2026) - owner answers to the F8 and MEAS questions; wave SF2A (batch A of the changes) on `claude/sf2a`, gate PASS
 - **Owner answers (2 Dec):** all 33 F8 questions and all 26 MEAS questions answered. Records: `02 Planning/F8_Owner_Answers_2026-12-02.md` (14 changes, 19 as built, 6 CA points) and `02 Planning/MEAS_Owner_Answers_2026-12-02.md`. Late check-out fee amounts: "decide later".
 - **Setups 0.26.3** are on `claude/inst` (Session 19b). The VM trial stays paused (PC memory) until the owner's two other projects finish.
