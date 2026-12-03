@@ -161,6 +161,20 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         return (await ReadListAsync(cmd, ReadLine, ct).ConfigureAwait(false)).SingleOrDefault();
     }
 
+    // SF2B-INV (SFQ-8 with SFQ-5): charges of this folio that were moved away (original on the source folio, its reversal), in the command transaction
+    public async Task<IReadOnlySet<long>> MovedAwayChargeIdsAsync(ICommandTransaction tx, long folioId, CancellationToken ct)
+    {
+        await using var cmd = Cmd(tx, """
+            SELECT c.charge_id FROM bill.charge c
+             WHERE c.folio_id = @f AND EXISTS (SELECT 1 FROM bill.charge_move m WHERE m.original_charge_id = c.charge_id OR m.reversal_charge_id = c.charge_id);
+            """);
+        cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
+        var set = new HashSet<long>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) set.Add(rd.GetInt64(0));
+        return set;
+    }
+
     // SF2B-MOVE (SFQ-5): the moves that start or end on a folio, for the folio read (statement, sync)
     public async Task<IReadOnlyList<ChargeMoveLink>> ChargeMovesAsync(long folioId, CancellationToken ct)
     {

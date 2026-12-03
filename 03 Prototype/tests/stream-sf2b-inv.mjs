@@ -241,6 +241,34 @@ export async function register({test,M,assert}){
     assert.ok(rep.some(r=>/ · folio B$/.test(r.cells.room)));
   });
 
+  // Merge rule (SFQ-8 with SFQ-5): a charge moved away to another folio is not a supply of the folio it left.
+  test(T+'a folio emptied by moves gets no invoice and burns no number; a plain reversal (not a move) keeps the nil invoice',()=>{
+    let {s,id}=stay();
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'guest',name:'Brother (fictional)'},routes:[],reason:'Brother pays what is moved'});
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    s=execute(s,'owner',{type:'CHARGE',id,label:'Laundry',amount:50000,gst:'laundry'});
+    const lau=bk(s,id).lines.find(l=>l.label==='Laundry'&&!l.reversalOf);
+    s=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'B',reason:'Brother asked to pay his laundry'});
+    // contrast first: folio B holds the live moved-in line; a plain reversal (no movedTo) of it still counts as a line, so B keeps its nil invoice
+    const nw=bk(s,id).lines.find(l=>l.movedFrom===lau.id);
+    const plain=structuredClone(s);
+    bk(plain,id).lines.push({...nw,id:'L-plain-rev',reversalOf:nw.id,movedFrom:undefined,movedTo:undefined,amount:-nw.amount,tax:-(nw.tax??0)});
+    assert.equal(M.sfFolioHasLines(bk(plain,id),'B'),true,'night-less folio with a charge and a plain reversal has lines');
+    assert.deepEqual(M.sfFoliosToInvoice(bk(plain,id)).map(f=>f.id).sort(),['A','B'],'the nil invoice of B is still due');
+    // the move back empties B: its original is moved away, its reversal is the move reversal
+    s=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:nw.id,toFolio:'A',reason:'Moved back after a mistake'});
+    assert.equal(M.sfFolioHasLines(bk(s,id),'B'),false,'a folio emptied by moves has no live line');
+    assert.equal(M.sfFolioHasLines(bk(s,id),'A'),true);
+    s=payAll(s,id);
+    const first=nextInv(s);
+    s=execute(s,'owner',{type:'CHECKOUT',id});
+    const b=bk(s,id);
+    assert.equal(folio(b,'B').invoiceNo,undefined,'folio B gets no invoice');
+    assert.equal(folio(b,'A').invoiceNo,first,'folio A is invoiced');
+    assert.deepEqual(M.sfFoliosToInvoice(b),[],'nothing left to issue');
+    assert.equal(n(nextInv(s)),n(first)+1,'exactly one number used');
+  });
+
   test(T+'pickup-pace basis names the two sources of last year',()=>{
     assert.match(M.reportDef('rpt.revenue.pickup-pace').dateBasis,/Last-year rooms come from the stored snapshot[^.]*last-year revenue always comes from the bookings, INCLUDING GST/);
   });

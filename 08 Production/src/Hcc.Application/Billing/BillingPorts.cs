@@ -136,6 +136,17 @@ public interface IBillingStore
     /// <summary>SF2B-MOVE (SFQ-5): the moves that start or end on this folio (bill.charge_move, 4953); empty for a store without moves.</summary>
     Task<IReadOnlyList<ChargeMoveLink>> ChargeMovesAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyList<ChargeMoveLink>>([]);
 
+    /// <summary>SF2B-INV (SFQ-8 with SFQ-5): the ids of this folio's charges that belong to a moved-away pair (original or reversal in bill.charge_move), read in the command transaction; empty for a store without moves.</summary>
+    Task<IReadOnlySet<long>> MovedAwayChargeIdsAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult<IReadOnlySet<long>>(new HashSet<long>());
+
+    /// <summary>SF2B-INV: does the folio hold a live posted line (any line except a moved-away original and its move reversal)? The one test that decides whether a folio gets a tax invoice.</summary>
+    async Task<bool> FolioHasLiveLineAsync(ICommandTransaction tx, long folioId, CancellationToken ct)
+    {
+        var lines = await LinesAsync(tx, folioId, ct).ConfigureAwait(false);
+        var moved = new HashSet<long>(await MovedAwayChargeIdsAsync(tx, folioId, ct).ConfigureAwait(false));
+        return SplitFolioRules.FolioHasLiveLine(lines.Select(l => l.ChargeId), moved);
+    }
+
     /// <summary>The reservation's folio id, creating the folio (UPDLOCK + HOLDLOCK on the business key) when none exists yet.</summary>
     Task<long> EnsureFolioAsync(ICommandTransaction tx, long reservationId, CancellationToken ct);
 

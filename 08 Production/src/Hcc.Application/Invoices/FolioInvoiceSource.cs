@@ -41,6 +41,9 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
         if (f.ReservationStatus != "Departed")
             throw new HccException(HccErrorCode.INVALID_TRANSITION, "Check the guest out first: the tax invoice is issued for a settled, checked-out folio.");
         var lines = await billing.LinesAsync(tx, f.FolioId, ct).ConfigureAwait(false);
+        // SF2B merge (SFQ-8 with SFQ-5): a folio emptied by moves has nothing to invoice (refused like an empty folio)
+        if (lines.Count > 0 && !SplitFolioRules.FolioHasLiveLine(lines.Select(l => l.ChargeId), new HashSet<long>(await billing.MovedAwayChargeIdsAsync(tx, f.FolioId, ct).ConfigureAwait(false))))
+            throw new HccException(HccErrorCode.INVALID_TRANSITION, "There is nothing to invoice on this folio.");
         var figures = FolioStatement.Compute(lines, await billing.ReceiptsAsync(tx, f.FolioId, ct).ConfigureAwait(false));
         if (figures.Balance != Paise.Zero) throw new HccException(HccErrorCode.INVALID_TRANSITION, "Settle the folio exactly before issuing the tax invoice.");
         var party = await store.FolioPartyAsync(tx, f.FolioId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");

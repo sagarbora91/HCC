@@ -274,6 +274,63 @@ public sealed class F8Tests2SplitTests
         Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
     }
 
+    // SF2B-INV merge (SFQ-8 with SFQ-5): a folio whose only lines were moved away gets NO invoice; a folio with a charge and a plain reversal (not a move) still gets its nil invoice.
+    private static async Task<(CheckoutStayResult Checkout, Split Sp)> CheckOutFolioBAfterAsync(HccServer s, EndToEndTests.Staff staff, bool moveIt)
+    {
+        var (sp, _) = await CheckInSplitAsync(s, staff, routeRoom: false); // nights stay on folio A; folio B (company) holds only the laundry
+        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(s, staff, sp, d);
+        var till = await Wire.CommandAsync<TillResult>(staff.Owner, "CreateTill", new CreateTillRequest("FD-1", "Front desk"), Ct);
+        await Wire.CommandAsync<ShiftResult>(staff.Reception, "OpenShift", new OpenShiftRequest(till.TillId, 500000), Ct);
+        var laundry = await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioB, "Laundry", 50000, "laundry", null, ExplicitFolio: true), Ct);
+        if (moveIt)
+        {
+            var mv = await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(sp.ReservationId, laundry.ChargeId, 1, "Guest pays his own laundry"), Ct);
+            Assert.Equal("Moved", mv.Status);
+        }
+        else
+        {
+            var fb = await Wire.GetAsync<FolioView>(staff.Reception, $"/folios/{sp.FolioB}", Ct);
+            var rev = await Wire.CommandAsync<AdjustmentResult>(staff.Reception, "RequestAdjustment", new RequestAdjustmentRequest("correction", sp.FolioB, laundry.ChargeId, 50000, "Laundry posted by mistake (fictional)", fb.Version), Ct);
+            Assert.Equal("PendingApproval", rev.Outcome);
+            await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(rev.ApprovalId!.Value, true, "Posted by mistake", rev.ApprovalVersion!), Ct);
+        }
+        var fbNow = await Wire.GetAsync<FolioView>(staff.Reception, $"/folios/{sp.FolioB}", Ct);
+        Assert.Equal(0, fbNow.Totals.TotalPaise);
+        var fa = await Wire.GetAsync<FolioView>(staff.Reception, $"/folios/{sp.FolioA}", Ct);
+        await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(sp.FolioA, "payment", "Cash", fa.Totals.TotalPaise, null, till.TillId), Ct);
+        var checkout = await Wire.CommandAsync<CheckoutStayResult>(staff.Reception, "CheckoutStay", new CheckoutStayRequest(sp.StayId, sp.StayVersion), Ct);
+        return (checkout, sp);
+    }
+
+    [Fact]
+    public async Task F8_TESTS2_SFQ8_with_SFQ5_a_folio_emptied_by_a_move_gets_no_invoice_and_burns_no_number()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var (checkout, sp) = await CheckOutFolioBAfterAsync(s, staff, moveIt: true);
+        Assert.Single(checkout.InvoiceNos!);                                                               // folio A only
+        Assert.Equal(1, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = {sp.FolioA}", Ct));
+        Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = {sp.FolioB}", Ct));
+        Assert.Equal(1, Seq(checkout.InvoiceNos![0]));                                                     // the series starts at 1: no number was burnt for B
+        // a direct "Issue invoice" for the emptied folio is refused like an empty folio, nothing numbered
+        var (st, e) = await FailAsync(staff.Owner, "IssueInvoice", new Hcc.Contracts.Invoices.IssueInvoiceRequest("folio", sp.FolioB));
+        Assert.True((int)st is >= 400 and < 500, "client error: " + st);
+        Assert.Contains("nothing to invoice", e.Message, StringComparison.Ordinal);
+        Assert.Equal(1, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
+    }
+
+    [Fact]
+    public async Task F8_TESTS2_SFQ8_a_folio_with_a_charge_and_a_plain_reversal_still_gets_its_nil_invoice()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var (checkout, sp) = await CheckOutFolioBAfterAsync(s, staff, moveIt: false);
+        Assert.Equal(2, checkout.InvoiceNos!.Count);                                                       // company folio B first (nil), then A
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = {sp.FolioB} AND total_paise = 0", Ct));
+        Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
+    }
+
     // ── variant (d): DEC-061 walk ────────────────────────────────────────────────────────────────────────────────
     [Fact]
     public async Task F8_TESTS2_variant_d_DEC061_walk_Housekeeping_Supervisor_Maintenance_see_no_folio_money()

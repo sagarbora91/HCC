@@ -13,7 +13,7 @@ namespace Hcc.Application.Billing;
 /// F8-INT · CheckoutStay of a split stay (SF-CONTRACT §4 CHECKOUT, §5). <see cref="SettleSplitAsync"/> returns null for a single-folio
 /// reservation (I1: the caller keeps today's path). For a split stay it maps every named credit approval to the folio it was requested on,
 /// then settles every live folio through <see cref="BillingService.SettleSplitForCheckoutAsync"/> (sf-domain). After the reservation is
-/// Departed, <see cref="IssueFolioInvoicesAsync"/> issues one tax invoice per folio that has at least one posted line (also at a total of 0: SF2B-INV, SFQ-8) in invoice order (company folios, then Udhaar, then
+/// Departed, <see cref="IssueFolioInvoicesAsync"/> issues one tax invoice per folio that has at least one live posted line (also at a total of 0: SF2B-INV, SFQ-8; a folio whose only lines were moved away gets none: SFQ-5) in invoice order (company folios, then Udhaar, then
 /// guest-payer folios, letter order within each: SF2A-INVORDER, owner 2 Dec 2026 SFQ-15), inside the checkout transaction,
 /// through the existing <see cref="FolioInvoiceSource"/> (one invoice per folio_id), buyer = the folio payer (B2B with its GSTIN).
 /// </summary>
@@ -60,7 +60,7 @@ public sealed class SplitCheckoutPort(ISplitFolioStore split, IBillingStore stor
         // SF2B-INV (owner 2 Dec 2026, SFQ-8): every folio with at least one posted line is invoiced, also when its total is 0; a folio with no line gets none
         var withLines = new List<SplitCheckoutFolio>();
         foreach (var f in folios)
-            if ((await store.LinesAsync(tx, f.FolioId, ct).ConfigureAwait(false)).Count > 0) withLines.Add(f);
+            if (await store.FolioHasLiveLineAsync(tx, f.FolioId, ct).ConfigureAwait(false)) withLines.Add(f); // SF2B merge (SFQ-8 with SFQ-5): a charge moved away is not a supply of this folio
         foreach (var f in SplitFolioRules.InInvoiceOrder(withLines, f => f.PayerKind, f => f.Seq))
         {
             var b2b = !string.IsNullOrWhiteSpace(f.PayerGstin);
