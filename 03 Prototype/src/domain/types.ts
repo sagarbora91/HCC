@@ -458,7 +458,7 @@ export type BLCChange=
   |{kind:'room-rate';night:string;oldRate:number;newRate:number}
   |{kind:'remove-line';lineId:string}
   |{kind:'add-line';label:string;amount:number;gstCategory:string;date:string;extraId?:string};
-export type BLCCorrection={id:string;booking:string;oldInvoiceNo:string;creditNoteNo?:string;newInvoiceNo?:string;changes:BLCChange[];
+export type BLCCorrection={id:string;booking:string;/** SF2B-INV (owner 2 Dec 2026, SFQ-11): the folio whose invoice is corrected, on a split stay only. */folio?:string;oldInvoiceNo:string;creditNoteNo?:string;newInvoiceNo?:string;changes:BLCChange[];
   reason:string;requestedBy:string;at:string;approvalId:string;approvedBy?:string;decidedAt?:string;status:'Pending'|'Issued'|'Rejected'|'Expired';
   oldTotal:number;newTotal:number;delta:number;settlement?:'refund-due'|'balance-due'|'none'};
 export type BLCState={corrections:BLCCorrection[]};   // s.billCorrectionX

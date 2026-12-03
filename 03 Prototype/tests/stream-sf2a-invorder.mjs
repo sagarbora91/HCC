@@ -104,7 +104,7 @@ export async function register({test,M,assert}){
     assert.deepEqual(['C','D','A','B'].map(f=>n(folio(b,f).invoiceNo)),[0,1,2,3].map(i=>n(first)+i));
   });
 
-  test(T+'a ₹0 folio still gets no invoice (SFQ-8 unchanged); Booking.invoiceNo falls back to the first number in invoice order',()=>{
+  test(T+'a folio with no line at all still gets no invoice (SFQ-8: only a folio WITH lines is invoiced, also at Rs 0); Booking.invoiceNo falls back to the first number in invoice order',()=>{
     let {s,id,co,ug}=stay();
     s=openUd(s,id,ug,['extras']);  // B
     s=openCo(s,id,co,['room']);    // C
@@ -115,7 +115,7 @@ export async function register({test,M,assert}){
     const first=nextInv(s);
     s=execute(s,'owner',{type:'CHECKOUT',id});
     const b=bk(s,id);
-    assert.equal(folio(b,'A').invoiceNo,undefined,'no invoice for a ₹0 folio');
+    assert.equal(folio(b,'A').invoiceNo,undefined,'no invoice for a folio with no line');
     assert.deepEqual([folio(b,'C').invoiceNo,n(folio(b,'B').invoiceNo)],[first,n(first)+1]);
     assert.equal(b.invoiceNo,folio(b,'C').invoiceNo,'Booking.invoiceNo = the company invoice (A has none)');
     assert.equal(n(nextInv(s)),n(first)+2);

@@ -3,6 +3,7 @@
 import {registerReport} from '../catalogue';
 import {lineTax} from '../../gst';
 import {guestNameOf} from '../guests/shared';
+import {sfFolioInvoiceNo,sfLineFolio} from '../../streams/folio-split'; // SF2B-INV
 import {T,I,D,M,row,plural,rangeGuard,roomOnNight,isServiceLine,serviceGroup,natural,type ServiceGroup} from './common';
 
 export const SERVICE_COLS=[D('date','Date'),T('room','Room'),T('guest','Guest','guestName'),T('item','Item'),T('group','Group'),I('qty','Qty'),M('rate','Rate'),M('amount','Amount'),M('tax','Tax'),
@@ -23,7 +24,7 @@ export const serviceLines=registerReport({
       .filter(x=>(g==='all'||x.grp===g)&&(!q||x.l.label.toLowerCase().includes(q)))
       .sort((a,c)=>a.l.date.localeCompare(c.l.date)||natural(roomOnNight(a.b,a.l.date),roomOnNight(c.b,c.l.date))||a.l.id.localeCompare(c.l.id));
     const rows=items.map(({b,l,grp})=>row('row',{date:l.date,room:roomOnNight(b,l.date),guest:guestNameOf(s,b),item:l.label,group:LABEL[grp],qty:1,rate:l.amount,amount:l.amount,tax:lineTax(l),
-      source:/ · bill /.test(l.label)?'room-service POS':'folio',billRef:b.invoiceNo??''}));
+      source:/ · bill /.test(l.label)?'room-service POS':'folio',billRef:sfFolioInvoiceNo(b,sfLineFolio(b,l))??''})); // SF2B-INV: the invoice of the line's own folio
     for(const k of ['food','laundry','other','extras'] as ServiceGroup[]){
       const xs=items.filter(x=>x.grp===k);if(!xs.length)continue;
       rows.push(row('subtotal',{item:`${LABEL[k]} · ${plural(xs.length,'line')}`,qty:xs.length,amount:xs.reduce((a,x)=>a+x.l.amount,0),tax:xs.reduce((a,x)=>a+lineTax(x.l),0)},LABEL[k]));

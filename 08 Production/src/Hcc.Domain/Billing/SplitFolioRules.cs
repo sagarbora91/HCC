@@ -14,8 +14,9 @@ public static class SplitFolioRules
 {
     public const string FolioLimit = "SF_FOLIO_LIMIT", RouteTaken = "SF_ROUTE_TAKEN", CompanyFolio = "SF_COMPANY_FOLIO",
         CompanyMismatch = "SF_COMPANY_MISMATCH", GroupMember = "SF_GROUP_MEMBER", PayerKindReason = "SF_PAYER_KIND",
-        FolioNotEmpty = "SF_FOLIO_NOT_EMPTY", FolioInvoiced = "SF_FOLIO_INVOICED", SplitBillCorrection = "SF_SPLIT_BILL_CORRECTION",
-        DepositFolio = "SF_DEPOSIT_FOLIO", FolioUnknown = "SF_FOLIO_UNKNOWN";
+        FolioNotEmpty = "SF_FOLIO_NOT_EMPTY", FolioInvoiced = "SF_FOLIO_INVOICED",
+        DepositFolio = "SF_DEPOSIT_FOLIO", FolioUnknown = "SF_FOLIO_UNKNOWN",
+        FolioNoInvoice = "SF_FOLIO_NO_INVOICE", NilInvoiceCorrection = "SF_NIL_INVOICE_CORRECTION"; // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
 
     /// <summary>D7 refusal wording: <c>CompanyCreditRules.Message(..., what)</c>.</summary>
     public const string CreditWhat = "split folio";
@@ -133,13 +134,6 @@ public static class SplitFolioRules
         }
         if (f.PayerKind == "company" && string.Equals(method, "Cash", StringComparison.OrdinalIgnoreCase))
             throw Refuse(HccErrorCode.VALIDATION, CompanyFolio, "A company folio is not paid in cash (bank transfer, UPI or card).");
-    }
-
-    /// <summary>LF A2 bill correction is refused on a split stay (SFQ-11): use a credit note per folio.</summary>
-    public static void EnsureNoBillCorrection(FolioRoutingSnapshot snap)
-    {
-        ArgumentNullException.ThrowIfNull(snap);
-        if (snap.IsSplit) throw Refuse(HccErrorCode.INVALID_TRANSITION, SplitBillCorrection, "This stay has a split bill: correct it with a credit note on the folio concerned.");
     }
 
     // ---- D7 (SF-CONTRACT §7) ----

@@ -129,6 +129,6 @@ export const mobileModals=Object.assign({},...registrations.map(r=>r.mobile?.mod
 export const extraPages=Object.assign({},...registrations.map(r=>r.pages||{})) as Record<string,React.ComponentType>;
 export const extraModals=Object.assign({},...registrations.map(r=>r.modals||{})) as Record<string,React.ComponentType<ModalProps>>;
 export const extraWide=registrations.flatMap(r=>r.wideModals||[]);
-export const bookingActionSlots=registrations.map(r=>r.bookingActions).filter(Boolean) as React.ComponentType<{b:Booking}>[];
+export const bookingActionSlots=registrations.map(r=>r.bookingActions).filter(Boolean) as React.ComponentType<{b:Booking;folio?:string}>[]; // SF2B-INV: folio = the folio on screen of a split stay
 export const extraNav=registrations.flatMap(r=>r.nav||[]);
 export const extraLanding=Object.assign({},...registrations.map(r=>r.landing||{})) as Record<string,string>;

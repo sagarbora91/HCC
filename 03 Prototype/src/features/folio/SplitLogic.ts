@@ -60,11 +60,11 @@ export function sfSettleSheet(s:State,b:Booking):{rows:SfSettleRow[];balance:num
     ...rows.filter(r=>r.status==='refund').map(r=>`Folio ${r.id}: credit balance ${money(-r.balance)} — refund the excess receipt first.`)];
   return {rows,balance:sum('balance'),total:sum('total'),paid:sum('paid'),deposit,blockers,clear:b.status==='In house'&&!blockers.length,invoices:sfInvoiceDocs(b).map(d=>d.no)};
 }
-/** Invoice numbers per folio of a departed (or part-invoiced) stay. A folio with no number and a zero total shows "no invoice (₹0 folio)" (SFQ-8). */
+/** Invoice numbers per folio of a departed (or part-invoiced) stay. A departed folio with no number and no posted line shows "No invoice (no charges)" (SFQ-8: a Rs 0 folio with lines is invoiced). */
 export function sfInvoiceRows(b:Booking):{folio:string;label:string;no:string;total:number}[]{
   const split=sfIsSplit(b);
   return sfFolios(b).map(f=>{const v=split?sfView(b,f.id):b,t=totals(v);
-    return {folio:f.id,label:sfFolioLabel(f,b.guest),no:f.invoiceNo??(!split?b.invoiceNo:undefined)??(b.status==='Departed'&&t.total===0?'No invoice (₹0 folio)':'Not yet issued'),total:t.total};});
+    return {folio:f.id,label:sfFolioLabel(f,b.guest),no:f.invoiceNo??(!split?b.invoiceNo:undefined)??(b.status==='Departed'&&split&&!v.lines.length?'No invoice (no charges)':'Not yet issued'),total:t.total};});
 }
 
 /** Routes still free for a new folio (categories no other live folio holds, folio A not counted: A takes what is left). */

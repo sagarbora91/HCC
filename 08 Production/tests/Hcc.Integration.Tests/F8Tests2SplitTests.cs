@@ -17,7 +17,7 @@ namespace Hcc.Integration.Tests;
 /// refusal (M3), M1 (a night posted on A, then the room routed to B), the folio-join audit on the real HTTP lists (a split stay is not
 /// listed twice) and the DEC-061 walk for Housekeeping, Supervisor and Maintenance. Variant (c) (SF-CONTRACT §5.7c) relies on the posting-time D7 check of F8-FIX (M2). Tests only, no product
 /// code. Fictional data; company GSTIN 27AAPFU0939F1ZV (valid check digit). Owner-question defaults used: SFQ-6 (night posting is never
-/// refused), SFQ-11 (bill correction refused on a split stay), SFQ-13 (Manager credit limit ₹10,000 per company folio).
+/// refused), SFQ-11 (bill correction on a split stay: cancel and re-issue that folio's invoice, SF2B-INV), SFQ-13 (Manager credit limit ₹10,000 per company folio).
 /// </summary>
 [Trait("Category", "Sql")]
 public sealed class F8Tests2SplitTests
@@ -162,8 +162,9 @@ public sealed class F8Tests2SplitTests
     }
 
     // ── M3: bill correction on a split stay is refused (SFQ-11) ──────────────────────────────────────────────────
+    // SF2B-INV (owner 2 Dec 2026, SFQ-11): the old test pinned "bill correction refused on a split stay"; the rule is now: that folio's invoice is cancelled and re-issued.
     [Fact]
-    public async Task F8_TESTS2_M3_bill_correction_on_a_split_stay_is_refused_use_a_credit_note_per_folio()
+    public async Task F8_TESTS2_M3_bill_correction_on_a_split_stay_cancels_and_reissues_that_folios_invoice_only()
     {
         await using var s = await HccServer.StartAsync(Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
@@ -173,20 +174,104 @@ public sealed class F8Tests2SplitTests
         await Wire.CommandAsync<ShiftResult>(staff.Reception, "OpenShift", new OpenShiftRequest(till.TillId, 500000), Ct);
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioA, "Laundry", 50000, "laundry"), Ct); // folio A needs a line, else it gets no invoice (SFQ-8)
         await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(sp.FolioA, "payment", "Cash", 59000, null, till.TillId), Ct);
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioB, "Minibar (fictional)", 20000, "other", ExplicitFolio: true), Ct); // a service line on folio B
         var fb = await Wire.GetAsync<FolioView>(staff.Reception, $"/folios/{sp.FolioB}", Ct);
-        var req = await Wire.CommandAsync<AdjustmentResult>(staff.Reception, "RequestAdjustment", new RequestAdjustmentRequest("credit", sp.FolioB, null, 945000, "Bill to Deccan Agro (fictional)", fb.Version), Ct);
+        var req = await Wire.CommandAsync<AdjustmentResult>(staff.Reception, "RequestAdjustment", new RequestAdjustmentRequest("credit", sp.FolioB, null, fb.Totals.BalancePaise, "Bill to Deccan Agro (fictional)", fb.Version), Ct);
         await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(req.ApprovalId!.Value, true, "Company account", req.ApprovalVersion!), Ct);
         var checkout = await Wire.CommandAsync<CheckoutStayResult>(staff.Reception, "CheckoutStay", new CheckoutStayRequest(sp.StayId, sp.StayVersion, req.ApprovalId.Value), Ct);
         Assert.Equal(2, checkout.InvoiceNos!.Count);
-
-        foreach (var no in checkout.InvoiceNos)
+        var noB = checkout.InvoiceNos[0]; // company folio first (SFQ-15)
+        var noA = checkout.InvoiceNos[1];
+        var totalA = Convert.ToInt64(await s.ScalarAsync($"SELECT total_paise FROM ivc.invoice WHERE invoice_no = '{noA}'", Ct));
+        // service-lines report: each row shows the invoice number of its own folio (SF2B-INV)
+        var bd = Convert.ToDateTime(await s.ScalarAsync("SELECT business_date FROM inv.property", Ct), CultureInfo.InvariantCulture).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        using (var rr = await staff.Owner.GetAsync(ApiConventions.BasePath + $"/reports/rpt.guests.service-lines?all=true&from=2026-10-24&to={bd}", Ct))
         {
-            var (st, err) = await FailAsync(staff.Owner, "RequestBillCorrection",
-                new Hcc.Application.Invoices.RequestBillCorrectionRequest(no, [new Hcc.Application.Invoices.BillChangeIn("add-line", Label: "Late fee", AmountPaise: 10000, GstCategory: "laundry", ServiceDate: new DateOnly(2026, 10, 26))], "Test correction"));
-            Assert.True((int)st is >= 400 and < 500, "client error, not a 500: " + st);
-            Assert.True(ReasonOf(err) == "SF_SPLIT_BILL_CORRECTION" || err.Message.Contains("credit note", StringComparison.OrdinalIgnoreCase), "refusal names the split rule: " + err.Message);
+            var body = await rr.Content.ReadAsStringAsync(Ct);
+            Assert.True(rr.IsSuccessStatusCode, body);
+            var rows = System.Text.Json.Nodes.JsonNode.Parse(body)!["rows"]!.AsArray().Select(x => x!["cells"]!).ToList();
+            Assert.Equal(noA, (string?)rows.Single(r => (string?)r?["item"] == "Laundry")["billRef"]);
+            Assert.Equal(noB, (string?)rows.Single(r => ((string?)r?["item"] ?? "").StartsWith("Minibar", StringComparison.Ordinal))["billRef"]);
         }
+
+        // refusals: a folio letter that is not this invoice's folio; a folio with no invoice yet
+        var change = new Hcc.Application.Invoices.BillChangeIn("add-line", Label: "Late fee", AmountPaise: 10000, GstCategory: "laundry", ServiceDate: new DateOnly(2026, 10, 26));
+        var (st1, e1) = await FailAsync(staff.Reception, "RequestBillCorrection", new Hcc.Application.Invoices.RequestBillCorrectionRequest(noB, [change], "Test correction", "A"));
+        Assert.True((int)st1 is >= 400 and < 500, "client error, not a 500: " + st1);
+        Assert.Equal("SF_FOLIO_UNKNOWN", ReasonOf(e1));
+        var (st2, e2) = await FailAsync(staff.Reception, "RequestBillCorrection", new Hcc.Application.Invoices.RequestBillCorrectionRequest("HPE/2627/9999", [change], "Test correction", "B"));
+        Assert.True((int)st2 is >= 400 and < 500, "client error, not a 500: " + st2);
+        Assert.Equal("SF_FOLIO_NO_INVOICE", ReasonOf(e2));
         Assert.Equal(0, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice WHERE revision > 1", Ct));
+
+        // re-issue folio B: Reception asks, the Owner approves (same rules as a single-folio correction)
+        var rq = await Wire.CommandAsync<Hcc.Application.Invoices.BillCorrectionRequestResult>(staff.Reception, "RequestBillCorrection",
+            new Hcc.Application.Invoices.RequestBillCorrectionRequest(noB, [change], "Late fee forgotten (fictional)", "B"), Ct);
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(rq.ApprovalId, true, "Approved", rq.ApprovalVersion), Ct);
+
+        Assert.Equal(1, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice WHERE revision > 1", Ct));
+        Assert.Equal(2, await s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_id = {sp.FolioB}", Ct)); // old B (superseded) + new B
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_id = {sp.FolioA}", Ct));  // folio A: no new invoice
+        Assert.Equal(totalA, Convert.ToInt64(await s.ScalarAsync($"SELECT total_paise FROM ivc.invoice WHERE invoice_no = '{noA}'", Ct)));
+        var newB = (string)(await s.ScalarAsync($"SELECT invoice_no FROM ivc.invoice WHERE source_id = {sp.FolioB} AND revision = 2", Ct))!;
+        Assert.NotEqual(noB, newB);
+        Assert.Equal(Seq(noA) + 1, Seq(newB)); // the new number is the next in the one INV series
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM ivc.bill_correction WHERE folio_id = {sp.FolioB} AND status = 'Issued'", Ct));
+        Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM ivc.bill_correction WHERE folio_id = {sp.FolioA}", Ct));
+        // the register shows the folio letter; a second correction of the superseded number is refused
+        var list = await Wire.GetAsync<IReadOnlyList<Hcc.Application.Invoices.BillCorrectionListRow>>(staff.Owner, "/invoices/corrections", Ct);
+        Assert.Equal("B", Assert.Single(list).Folio);
+        var (st3, e3) = await FailAsync(staff.Reception, "RequestBillCorrection", new Hcc.Application.Invoices.RequestBillCorrectionRequest(noB, [change], "Again", "B"));
+        Assert.True((int)st3 is >= 400 and < 500, "the superseded invoice cannot be corrected again: " + st3);
+        Assert.Contains("already superseded", e3.Message, StringComparison.Ordinal);
+        // the re-issued invoice keeps the company buyer and GSTIN (B2B)
+        Assert.Equal(CompanyGstin, (string)(await s.ScalarAsync($"SELECT buyer_gstin FROM ivc.invoice WHERE invoice_no = '{newB}'", Ct))!);
+        Assert.Equal("B2B", (string)(await s.ScalarAsync($"SELECT supply_type FROM ivc.invoice WHERE invoice_no = '{newB}'", Ct))!);
+        Assert.Equal("Deccan Agro Ltd (fictional)", (string)(await s.ScalarAsync($"SELECT buyer_name FROM ivc.invoice WHERE invoice_no = '{newB}'", Ct))!);
+    }
+
+    private static int Seq(string invoiceNo) => int.Parse(invoiceNo[(invoiceNo.LastIndexOf('/') + 1)..], CultureInfo.InvariantCulture);
+
+    // SF2B-INV (owner 2 Dec 2026, SFQ-8): a folio that ends at Rs 0 still gets a tax invoice; a folio with no line at all gets none.
+    [Fact]
+    public async Task F8_TESTS2_SFQ8_a_folio_with_lines_at_zero_total_is_invoiced_an_empty_folio_is_not()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var (sp, _) = await CheckInSplitAsync(s, staff);
+        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1)) await PostNightAsync(s, staff, sp, d);
+        var till = await Wire.CommandAsync<TillResult>(staff.Owner, "CreateTill", new CreateTillRequest("FD-1", "Front desk"), Ct);
+        await Wire.CommandAsync<ShiftResult>(staff.Reception, "OpenShift", new OpenShiftRequest(till.TillId, 500000), Ct);
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(sp.FolioA, "Laundry", 50000, "laundry"), Ct);
+        await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(sp.FolioA, "payment", "Cash", 59000, null, till.TillId), Ct);
+        // folio C: a guest payer with no line at all
+        await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(sp.ReservationId, "guest", null, null, "Empty Payer (fictional)", null, [], "Nothing posted here"), Ct);
+        // folio B: three nights, then a full (100 %) discount: net 0 and tax 0, but lines are posted
+        var fb = await Wire.GetAsync<FolioView>(staff.Reception, $"/folios/{sp.FolioB}", Ct);
+        var disc = await Wire.CommandAsync<AdjustmentResult>(staff.Owner, "RequestAdjustment", new RequestAdjustmentRequest("discount", sp.FolioB, null, 900000, "Complimentary company stay (fictional)", fb.Version), Ct);
+        Assert.Equal("Posted", disc.Outcome);
+        var fb2 = await Wire.GetAsync<FolioView>(staff.Reception, $"/folios/{sp.FolioB}", Ct);
+        Assert.Equal(0, fb2.Totals.TotalPaise);
+
+        var checkout = await Wire.CommandAsync<CheckoutStayResult>(staff.Reception, "CheckoutStay", new CheckoutStayRequest(sp.StayId, sp.StayVersion), Ct);
+        Assert.Equal(2, checkout.InvoiceNos!.Count);                                                       // B at Rs 0 and A: not the empty C
+        Assert.Equal(0L, Convert.ToInt64(await s.ScalarAsync($"SELECT total_paise FROM ivc.invoice WHERE invoice_no = '{checkout.InvoiceNos[0]}'", Ct)));
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE invoice_no = '{checkout.InvoiceNos[0]}' AND source_id = {sp.FolioB}", Ct)); // company folio first
+        Assert.True(await s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice_line WHERE invoice_id = (SELECT invoice_id FROM ivc.invoice WHERE source_id = {sp.FolioB})", Ct) >= 4, "its lines print");
+        Assert.Equal(Seq(checkout.InvoiceNos[0]) + 1, Seq(checkout.InvoiceNos[1]));
+        Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
+        // the Rs 0 invoice adds nothing to the GST totals
+        Assert.Equal(0L, Convert.ToInt64(await s.ScalarAsync($"SELECT cgst_paise + sgst_paise + igst_paise + taxable_paise FROM ivc.invoice WHERE source_id = {sp.FolioB}", Ct)));
+        // a Rs 0 invoice cannot be corrected: refused at the request, no correction or approval left, invoices and series untouched
+        var apprBefore = await s.CountAsync("SELECT COUNT(*) FROM bill.approval", Ct);
+        var (stN, eN) = await FailAsync(staff.Reception, "RequestBillCorrection", new Hcc.Application.Invoices.RequestBillCorrectionRequest(checkout.InvoiceNos[0],
+            [new Hcc.Application.Invoices.BillChangeIn("add-line", Label: "Late fee", AmountPaise: 10000, GstCategory: "laundry", ServiceDate: new DateOnly(2026, 10, 26))], "Complimentary stay billed later (fictional)", "B"));
+        Assert.True((int)stN is >= 400 and < 500, "client error: " + stN);
+        Assert.Equal("SF_NIL_INVOICE_CORRECTION", ReasonOf(eN));
+        Assert.Contains("nothing to credit", eN.Message, StringComparison.Ordinal);
+        Assert.Equal(apprBefore, await s.CountAsync("SELECT COUNT(*) FROM bill.approval", Ct));
+        Assert.Equal(0, await s.CountAsync("SELECT COUNT(*) FROM ivc.bill_correction", Ct));
+        Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM ivc.invoice", Ct));
     }
 
     // ── variant (d): DEC-061 walk ────────────────────────────────────────────────────────────────────────────────

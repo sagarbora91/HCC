@@ -8,56 +8,76 @@ import {totals} from '../../../domain/selectors';
 import {rbacCanRequestCorrection} from '../../../domain/streams/rbac';
 import {folioExpiresAt} from '../../../domain/streams/folio';
 import {fdmAllocate} from '../../../domain/streams/frontdesk-master';
-import {sfIsSplit} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN
+import {sfIsSplit,sfView,sfFolio,sfCmdFolio,sfStayInvoiceNo,sfFolioLetter,SF_PRIMARY} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN; SF2B-INV
 import {sfFail} from './folio-split'; // F8-SF-DOMAIN
 import {blcPreview,blcRefusal,blcLive,blcInvoiceDate,blcState} from '../../../domain/streams/bill-correction';
 
+/** SF2B-INV: the folio a bill correction names (cmd.folio letter or cmd.folioSeq 1..4, default A); undefined on a single-folio stay (today's path). */
+function blcCmdFolio(x:Booking,cmd:Record<string,unknown>):string|undefined{
+  if(!sfIsSplit(x))return undefined;
+  const raw=cmd.folio??cmd.folioSeq;
+  const f=sfCmdFolio(x,sfFolioLetter(cmd.folio,cmd.folioSeq));
+  if(f===false)sfFail('VALIDATION','SF_FOLIO_UNKNOWN',`This stay has no open folio ${String(raw)}.`);
+  return f||SF_PRIMARY;
+}
 const BILL_CORRECTION_REQUEST:Handler=k=>{
   // PERM-FOL-010 folio.billCorrection.request (PERM-FOL-005 holders); approve = Owner.
   const {s,cmd,open,assert,fail,uid}=k;
   if(!rbacCanRequestCorrection(s,uid))fail('FORBIDDEN','Access denied: billing permission or the Accountant role is required.');
   open();
   const x=s.bookings.find(b=>b.id===cmd.booking||b.id===cmd.id);assert(x,'Booking not found.','NOT_FOUND');
-  // F8-SF-DOMAIN · a split stay is corrected by a credit note per folio (SF-CONTRACT §3, SFQ-11)
-  if(sfIsSplit(x!))sfFail('INVALID_TRANSITION','SF_SPLIT_BILL_CORRECTION','This stay has a split bill (one invoice per folio): correct it with a credit note on the folio concerned.');
-  // F8-SF-DOMAIN end
-  const refusal=blcRefusal(s,x);if(refusal)fail(/s\.34/.test(refusal)?'DAY_CLOSED':'INVALID_TRANSITION',refusal);
+  // SF2B-INV · a split stay is corrected folio by folio: the command names the folio (folio / folioSeq, default A), only that folio's invoice is cancelled and re-issued (owner 2 Dec 2026, SFQ-11)
+  const fol=blcCmdFolio(x!,cmd);
+  const xv=fol?sfView(x!,fol):x!;
+  if(fol&&!xv.invoiceNo)sfFail('INVALID_TRANSITION','SF_FOLIO_NO_INVOICE',`Folio ${fol} has no tax invoice yet: nothing to correct.`);
+  // /SF2B-INV
+  // SF2B-INV audit 1 (orchestrator ruling): a Rs 0 invoice has nothing to credit; refused at the request on both sides (server BillCorrectionService), single-folio and split stays alike
+  if(xv.invoiceNo&&xv.status==='Departed'&&blcLive(xv).reduce((t,l)=>t+l.amount,0)===0)sfFail('INVALID_TRANSITION','SF_NIL_INVOICE_CORRECTION','This bill is for Rs 0, so there is nothing to credit. Raise a new charge or ask the Owner.');
+  const refusal=blcRefusal(s,xv,fol);if(refusal)fail(/s\.34/.test(refusal)?'DAY_CLOSED':'INVALID_TRANSITION',refusal);
   const reason=String(cmd.reason??'').trim();assert(reason,'A reason is required.');
-  const p=blcPreview(s,x!,cmd.changes);if('error' in p)fail('VALIDATION',p.error);
+  const p=blcPreview(s,xv,cmd.changes);if('error' in p)fail('VALIDATION',p.error);
   const pv=p as Exclude<typeof p,{error:string}>;
   const a:Approval={id:k.id('APR'),booking:x!.id,actor:uid,version:x!.version,status:'Pending',expiresAt:folioExpiresAt(s.clock),amount:Math.abs(pv.delta),
-    reason:reason.slice(0,200),kind:'bill-correction',target:x!.invoiceNo,meta:{command:'APPROVAL',oldTotal:pv.oldTotal,newTotal:pv.newTotal,delta:pv.delta}};
+    reason:reason.slice(0,200),kind:'bill-correction',target:xv.invoiceNo,meta:{command:'APPROVAL',oldTotal:pv.oldTotal,newTotal:pv.newTotal,delta:pv.delta,...(fol?{folio:fol}:{})}};
   s.approvals.push(a);
-  const c:BLCCorrection={id:k.id('BLC'),booking:x!.id,oldInvoiceNo:x!.invoiceNo!,changes:pv.changes,reason:a.reason,requestedBy:uid,at:s.clock,approvalId:a.id,
+  const c:BLCCorrection={id:k.id('BLC'),booking:x!.id,...(fol?{folio:fol}:{}),oldInvoiceNo:xv.invoiceNo!,changes:pv.changes,reason:a.reason,requestedBy:uid,at:s.clock,approvalId:a.id,
     status:'Pending',oldTotal:pv.oldTotal,newTotal:pv.newTotal,delta:pv.delta};
   (s.billCorrectionX??(s.billCorrectionX={corrections:[]})).corrections.push(c);
   a.meta={...a.meta,correction:c.id};
-  return `${x!.id} · correction of ${x!.invoiceNo} requested · ${money(pv.oldTotal)} → ${money(pv.newTotal)} (${pv.delta>=0?'+':''}${money(pv.delta)}) · ${a.id}`;
+  return `${x!.id} · correction of ${xv.invoiceNo}${fol?` (folio ${fol})`:''} requested · ${money(pv.oldTotal)} → ${money(pv.newTotal)} (${pv.delta>=0?'+':''}${money(pv.delta)}) · ${a.id}`;
 };
 
 /** Execute an approved correction (called from the APPROVAL handler, Owner only). Returns the detail suffix. */
 export function blcExecute(k:Kit,x:Booking,a:Approval):string{
   const {s,assert,fail,uid}=k;
   const c=blcState(s).corrections.find(c=>c.approvalId===a.id);assert(c,'The correction record no longer exists.','NOT_FOUND');
-  const refusal=blcRefusal(s,{...x,id:'\u0000'} as Booking);if(refusal&&/s\.34/.test(refusal))fail('DAY_CLOSED',refusal); // window re-checked at approval
-  assert(x.status==='Departed'&&x.invoiceNo===c!.oldInvoiceNo,'The invoice changed after this request. Reject it and request again.','STALE_VERSION');
-  const p=blcPreview(s,x,c!.changes);if('error' in p)fail('INVALID_TRANSITION',p.error);
+  const fol=c!.folio&&sfIsSplit(x)?c!.folio:undefined,stampF=fol?{folio:fol}:{}; // SF2B-INV: the folio whose invoice is re-issued (split stay)
+  const xv=fol?sfView(x,fol):x;
+  const refusal=blcRefusal(s,{...xv,id:'\u0000'} as Booking,fol);if(refusal&&/s\.34/.test(refusal))fail('DAY_CLOSED',refusal); // window re-checked at approval
+  assert(x.status==='Departed'&&xv.invoiceNo===c!.oldInvoiceNo,'The invoice changed after this request. Reject it and request again.','STALE_VERSION');
+  const p=blcPreview(s,xv,c!.changes);if('error' in p)fail('INVALID_TRANSITION',p.error);
   const pv=p as Exclude<typeof p,{error:string}>;
-  const live=blcLive(x),oldNo=x.invoiceNo!,oldDate=blcInvoiceDate(s,x);
+  const live=blcLive(xv),oldNo=xv.invoiceNo!,oldDate=blcInvoiceDate(s,xv,fol);
   // (a) credit note for the whole current invoice: a reversal of every live line, at its own GST rate (exact tax), on the business date.
   const crn=fdmAllocate(s,'CRN');
-  live.forEach((l,i)=>x.lines.push({id:`${c!.id}/cn${i+1}`,label:`Credit note ${crn} · ${l.label}`,amount:-l.amount,date:s.date,kind:'adjustment',taxBps:l.taxBps,reversalOf:l.id,approvalId:a.id}));
+  live.forEach((l,i)=>x.lines.push({id:`${c!.id}/cn${i+1}`,label:`Credit note ${crn} · ${l.label}`,amount:-l.amount,date:s.date,kind:'adjustment',taxBps:l.taxBps,reversalOf:l.id,approvalId:a.id,...stampF}));
   const net=live.reduce((t,l)=>t+l.amount,0);
-  (x.creditNotes??=[]).push({id:k.id('CN'),no:crn,amount:net,reason:`Bill correction ${c!.id} · ${a.reason}`,date:s.date,approvalId:a.id,lineId:`${c!.id}/cn1`});
+  (x.creditNotes??=[]).push({id:k.id('CN'),no:crn,amount:net,reason:`Bill correction ${c!.id} · ${a.reason}`,date:s.date,approvalId:a.id,lineId:`${c!.id}/cn1`,...stampF});
   // (b) the corrected folio as new lines (ids `<correction>/n<i>` tie them to the new invoice for GSTR-1).
-  pv.lines.forEach((l,i)=>x.lines.push({...l,id:`${c!.id}/n${i+1}`}));
+  pv.lines.forEach((l,i)=>x.lines.push({...l,id:`${c!.id}/n${i+1}`,...stampF}));
   // (c) the new tax invoice, revision + 1.
   const inv=fdmAllocate(s,'INV');
+  if(fol){ // SF2B-INV: the folio keeps the revision list and the new number; the stay's back-compat number follows (folio A's, else the first in order)
+    const f=sfFolio(x,fol)!;const prev=f.invoiceRevisions?.at(-1)?.no;
+    (f.invoiceRevisions??=[]).push({no:oldNo,date:oldDate,supersedes:prev&&prev!==oldNo?prev:''});
+    f.invoiceNo=inv;x.version++;x.invoiceNo=sfStayInvoiceNo(x.folios!)??x.invoiceNo;
+  }else{
   const prev=x.invoiceRevisions?.at(-1)?.no;
   (x.invoiceRevisions??=[]).push({no:oldNo,date:oldDate,supersedes:prev&&prev!==oldNo?prev:''});
   x.invoiceNo=inv;x.version++;
+  }
   // (d) the record.
-  const delta=totals(x).balance;
+  const delta=totals(fol?sfView(x,fol):x).balance;
   Object.assign(c!,{creditNoteNo:crn,newInvoiceNo:inv,approvedBy:uid,decidedAt:s.clock,status:'Issued',oldTotal:pv.oldTotal,newTotal:pv.newTotal,delta:pv.delta,
     settlement:delta<0?'refund-due':delta>0?'balance-due':'none'} satisfies Partial<BLCCorrection>);
   a.status='Executed';a.meta={...a.meta,creditNote:crn,invoice:inv};

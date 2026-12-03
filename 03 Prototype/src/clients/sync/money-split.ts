@@ -14,7 +14,7 @@
 // Money is never computed here: per-folio figures are totals(sfView(b,f)) over the server's own lines, reconciled paise-exact per folio.
 import type {Booking,Line,Receipt,Approval,State,Command} from '../../services/mock';
 import {totals} from '../../services/mock';
-import {sfIsSplit,sfFolios,sfView,SF_PRIMARY,SF_FOLIO_IDS,SF_ROUTE_CATEGORIES,sfInvoiceOrder,sfStayInvoiceNo,
+import {sfIsSplit,sfFolios,sfView,SF_PRIMARY,SF_FOLIO_IDS,SF_ROUTE_CATEGORIES,sfInvoiceOrder,sfStayInvoiceNo,sfFoliosToInvoice as sfFoliosToInvoiceDomain,
   type SFFolio,type SFFolioId,type SFPayer,type SFRouteCategory} from '../../domain/streams/folio-split';
 import {folioApprovalExpired,folioKind} from '../../domain/streams/folio';
 import {HccClientError} from '../errors';
@@ -154,16 +154,16 @@ export function sfCheckoutCreditApprovals(s:State,b:Booking):number[]{
   }
   return out;
 }
-/** CHECKOUT of a split stay issued no invoice numbers although a folio has a non-zero total: the hotel GSTIN is not set (SFQ-19 default). */
+/** CHECKOUT of a split stay issued no invoice numbers although a folio has posted lines: the hotel GSTIN is not set (SFQ-19 default). */
 export function sfInvoiceWarning(b:Booking,invoiceNos:readonly string[]|null|undefined):string|undefined{
   if(invoiceNos&&invoiceNos.length)return undefined;
-  if(!sfFolios(b).some(f=>totals(sfView(b,f.id)).total!==0))return undefined;
+  if(!sfFolios(b).some(f=>sfView(b,f.id).lines.length>0))return undefined; // SF2B-INV: a Rs 0 folio with lines is invoiced too
   return 'Checkout completed — the guest is checked out and the room is released. The folio tax invoices were not numbered (the hotel GSTIN is not set on the server). '
     +'Once it is set, open the departed stay and choose “Issue invoice”: each folio with charges is invoiced, company folio first, the guest after.';
 }
-/** Folios of a departed split stay that still need a tax invoice: non-zero total, no number yet, in invoice order — company, Udhaar, guest,
- *  letter order within each (SFQ-8, SFQ-19; SF2A-INVORDER, owner 2 Dec 2026 SFQ-15). */
-export const sfFoliosToInvoice=(b:Booking)=>sfInvoiceOrder(sfFolios(b)).filter(f=>!f.invoiceNo&&totals(sfView(b,f.id)).total!==0);
+/** Folios of a departed split stay that still need a tax invoice: at least one posted line (also at Rs 0, SFQ-8 owner 2 Dec 2026), no number yet, in invoice
+ *  order — company, Udhaar, guest, letter order within each (SFQ-19; SF2A-INVORDER, SFQ-15). */
+export const sfFoliosToInvoice=sfFoliosToInvoiceDomain; // SF2B-INV (SFQ-8): every folio with at least one posted line, also at Rs 0 (domain/streams/folio-split.ts)
 /** INVOICE_ISSUE on a split stay: IssueInvoice per folio in invoice order (step invoice-<letter>), buyer = the folio payer — B2B with its GSTIN,
  *  else B2C without a buyer (as SplitCheckoutPort.IssueFolioInvoicesAsync). The server returns an existing folio invoice on a repeat. */
 export async function sfIssueInvoices(c:CommandCtx,b:Booking):Promise<unknown[]>{

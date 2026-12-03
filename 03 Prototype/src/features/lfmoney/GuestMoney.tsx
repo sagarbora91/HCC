@@ -1,16 +1,16 @@
 // LF-UI · booking-dialog actions, agreed-rate + credit sections of the guest profile, and the Cashier "Credit guests" list.
 import React from 'react';
 import {useHcc} from '../../app/context';
-import {money,udGuestOutstanding,gcrUsed,blcCorrections,strChangesFor,type Booking} from '../../services/mock';
+import {money,udGuestOutstanding,gcrUsed,blcCorrections,strChangesFor,sfIsSplit,sfInvoiceDocs,type Booking} from '../../services/mock';
 import {Pill} from '../../components/ui';
 
-export function LfBookingActions({b}:{b:Booking}){
+export function LfBookingActions({b,folio}:{b:Booking;folio?:string}){
   const {s,permission,open}=useHcc();
-  const rate=b.status==='In house'&&permission('billing'),fix=b.status==='Departed'&&!!b.invoiceNo&&permission('billing');
+  const rate=b.status==='In house'&&permission('billing'),fix=b.status==='Departed'&&(sfIsSplit(b)?sfInvoiceDocs(b).length>0:!!b.invoiceNo)&&permission('billing'); // SF2B-INV: a split stay with any folio invoice
   if(!rate&&!fix)return null;
   const corr=blcCorrections(s,b.id);const chg=strChangesFor(s,b.id);
   return <>{rate&&<button type="button" className="btn" onClick={()=>open({type:'stay-rate',id:b.id})}>Rate / guests{chg.length?` (${chg.length})`:''}</button>}
-    {fix&&<button type="button" className="btn" onClick={()=>open({type:'bill-correct',id:b.id})}>Correct this bill{corr.length?` (${corr.length})`:''}</button>}</>;
+    {fix&&<button type="button" className="btn" onClick={()=>open(sfIsSplit(b)&&folio?{type:'bill-correct',id:b.id,room:folio}:{type:'bill-correct',id:b.id})}>Correct this bill{corr.length?` (${corr.length})`:''}</button>}</>;
 }
 
 /** Owner-visible money fields of a guest profile: agreed rates (B1) and the credit account (B2). */
