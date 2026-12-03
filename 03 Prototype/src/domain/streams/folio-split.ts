@@ -7,7 +7,7 @@ import type {GRPState} from './groups'; // F8-SF-DOMAIN (type only: no runtime i
 
 /** Who pays a folio (SF-CONTRACT §2). 'group' is declared for the server mirror only: F8 refuses a split on a group member (§2.4, SFQ-10). */
 export type SFPayerKind='guest'|'company'|'group'|'udhaar';
-/** Routing categories (SF-CONTRACT §3, the groups module's own vocabulary): room = room nights, meal-plan lines and discounts; extras = the rest. */
+/** Routing categories (SF-CONTRACT §3, the groups module's own vocabulary): room = room nights and discounts; extras = the rest, incl. a meal plan posted as its own line (SF2B-MEALS20, SFQ-3). */
 export type SFRouteCategory='room'|'extras';
 export const SF_ROUTE_CATEGORIES:readonly SFRouteCategory[]=['room','extras'];
 /** Folio letters in order; A is the primary (guest) folio and always exists. Maximum four folios per stay (SFQ-1 default). */
@@ -36,9 +36,9 @@ export function sfFolios(b:Booking):SFFolio[]{
   return [{id:SF_PRIMARY,payer:{kind:'guest',name:b.guest,...(b.company?.gstin?{gstin:b.company.gstin}:{})},routes:[...SF_ROUTE_CATEGORIES],openedAt:'',openedBy:''}];
 }
 export const sfFolio=(b:Booking,id:string):SFFolio|undefined=>sfFolios(b).find(f=>f.id===id);
-/** Category of a NEW line for routing (SF-CONTRACT §3): room nights, meal-plan lines and discounts → room; any other charge → extras.
+/** Category of a NEW line for routing (SF-CONTRACT §3): room nights and discounts → room; a meal-plan line and any other charge → extras (SF2B-MEALS20, SFQ-3).
  *  An adjustment (reversal, credit note, correction) is never routed: it follows its original (sfLineFolio) or the folio its command names. */
-export function sfRouteCategory(l:Pick<Line,'kind'|'planCode'>):SFRouteCategory{return l.kind==='room'||l.kind==='discount'||!!l.planCode?'room':'extras';}
+export function sfRouteCategory(l:Pick<Line,'kind'|'planCode'|'planBundled'>):SFRouteCategory{return (!l.planCode||!!l.planBundled)&&(l.kind==='room'||l.kind==='discount'||!!l.planBundled)?'room':'extras';} // SF2B-MEALS20 fix round 1 (owner 2 Dec 2026, SFQ-3): a SEPARATE meal plan line is routed as extras (the guest pays it); a BUNDLED plan (CP) is one composite supply with its night and stays with the night (room)
 /** The live folio a new line of category `cat` posts to (the folio whose routes include it, else A). */
 export function sfRouteTarget(b:Booking,cat:SFRouteCategory):SFFolioId{return live(b).find(f=>f.id!==SF_PRIMARY&&f.routes.includes(cat))?.id??SF_PRIMARY;}
 /** The folio a posted line belongs to: its own `folio`; else, for a reversal, the folio of the line it reverses; else A. */
@@ -80,7 +80,8 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_COMPANY_TWICE','SF_COMPANY_INACTIVE','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION', // SF2B-INV: SF_FOLIO_NO_INVOICE, SF_NIL_INVOICE_CORRECTION; SF_SPLIT_BILL_CORRECTION is no longer raised
-  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
+  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT',
+  'SF_ADJUST_PICK_LINE','SF_ADJUST_LINE','SF_ADJUST_CAP','SF_ADJUST_TWICE','SF_ADJUST_SUM'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
 // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): SF_COMPANY_MISMATCH is no longer raised (the booking's company may differ from a company folio's company); SF_COMPANY_FOLIO is no longer raised for a second company folio
 // (it still means: company credit on a folio that is not a company folio, cash on a company folio, or a request that does not name which of two company folios); new: SF_COMPANY_TWICE, SF_COMPANY_INACTIVE.
 export type SFReason=typeof SF_REASONS[number];
@@ -127,7 +128,7 @@ export function sfCompanyLines(s:State,b:Booking,companyId:string):Line[]{
   return billedTo(s,b,companyId)?b.lines:[];
 }
 /** Folio a NEW line (one without `folio`) belongs to (SF-CONTRACT §3): reversal → its original's folio; closed-day correction → the folio of
- *  the line it corrects; any other adjustment → A; meal-plan line → the folio of that night's room line; late check-out half day → route(extras);
+ *  the line it corrects; any other adjustment → A; meal-plan line → route(extras) (SF2B-MEALS20); late check-out half day → route(extras);
  *  else the route of its category. On a stay without folios: 'A'. */
 export function sfNewLineFolio(b:Booking,l:Line):SFFolioId{
   if(l.folio)return l.folio as SFFolioId;
@@ -135,7 +136,8 @@ export function sfNewLineFolio(b:Booking,l:Line):SFFolioId{
   if(l.reversalOf)return sfLineFolio(b,l) as SFFolioId;
   if(l.correctionOf){const o=b.lines.find(x=>x.id===l.correctionOf);return (o?sfLineFolio(b,o):SF_PRIMARY) as SFFolioId;}
   if(l.kind==='adjustment')return SF_PRIMARY;
-  if(l.planCode){const n=b.lines.find(x=>x.kind==='room'&&x.date===l.date&&!x.reversalOf&&x.folio);if(n)return n.folio as SFFolioId;return sfRouteTarget(b,'room');}
+  // SF2B-MEALS20 (SFQ-3): a SEPARATE plan line goes through the route of `extras` (sfRouteCategory); a BUNDLED plan line (CP, composite supply with the night) keeps the old rule: the folio of that night's room line, else route(room). A reversal / rate re-post of a plan line stays on that line's own folio (reversalOf above).
+  if(l.planCode&&l.planBundled){const n=b.lines.find(x=>x.kind==='room'&&x.date===l.date&&!x.reversalOf&&x.folio);if(n)return n.folio as SFFolioId;return sfRouteTarget(b,'room');}
   if(l.id===`late-half:${b.id}`)return sfRouteTarget(b,'extras');
   return sfRouteTarget(b,sfRouteCategory(l));
 }
@@ -227,7 +229,8 @@ export function sfMoveLeavesDiscount(b:Booking,from:string,moved:Line[]):string|
   const gone=new Set(moved.map(l=>l.id));
   const live=b.lines.filter(l=>sfLineFolio(b,l)===from&&!l.reversalOf&&!gone.has(l.id)&&!b.lines.some(r=>r.reversalOf===l.id));
   if(live.reduce((a,l)=>a+l.amount,0)<0)return SF_MOVE_LEAVES_DISCOUNT_TEXT;
-  const stranded=live.some(d=>d.kind==='discount'&&!live.some(c=>c.kind!=='discount'&&c.kind!=='adjustment'&&c.taxBps===d.taxBps));
+  // SF2B-MEALS20 (SFQ-20): a discount that names its charge (`adjusts`) is stranded exactly when that charge is not live on the folio; a discount without a link keeps the stage-1 rule (any live charge at its rate)
+  const stranded=live.some(d=>d.kind==='discount'&&(d.adjusts?!live.some(c=>c.id===d.adjusts):!live.some(c=>c.kind!=='discount'&&c.kind!=='adjustment'&&c.taxBps===d.taxBps)));
   return stranded?SF_MOVE_LEAVES_DISCOUNT_TEXT:null;
 }
 /** True when a folio holds nothing: no receipt and no live line (a moved-away pair counts as nothing posted). Used by SF_FOLIO_REMOVE (SFQ-17 with SFQ-5). */

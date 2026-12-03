@@ -234,7 +234,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         var anyInvoiced = false;
         foreach (var f in stay.Snapshot.Live)
             if ((await split.FolioUseAsync(tx, f.FolioId, ct).ConfigureAwait(false)).Invoiced) anyInvoiced = true;
-        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps)).ToList();
+        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps, x.Line.AdjustsChargeId)).ToList();
         var to = SplitFolioRules.EnsureCanMove(stay.Snapshot, stay.Status, anyInvoiced, reason, toSeq, movable);
         // The pair keeps the date of supply, so a line dated in a locked accounting day (a locked GST month locks every day of it) or a locked financial year is refused.
         foreach (var d in picked.Select(x => x.Line.ServiceDate).Distinct())
@@ -245,7 +245,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
 
         var fromFolio = picked[0].Folio.FolioId;
         SplitFolioRules.EnsureNotLeavingDiscount(
-            all.Where(x => x.Folio.FolioId == fromFolio && x.Line.ReversesChargeId is null && !reversed.Contains(x.Line.ChargeId)).Select(x => new SplitFolioRules.LiveLine(x.Line.ChargeId, x.Line.Kind, x.Line.TaxBps, x.Line.Amount.Value)),
+            all.Where(x => x.Folio.FolioId == fromFolio && x.Line.ReversesChargeId is null && !reversed.Contains(x.Line.ChargeId)).Select(x => new SplitFolioRules.LiveLine(x.Line.ChargeId, x.Line.Kind, x.Line.TaxBps, x.Line.Amount.Value, x.Line.AdjustsChargeId)),
             picked.Select(x => x.Line.ChargeId).ToHashSet());
 
         return new Plan(picked, to, picked[0].Folio, (reason ?? "").Trim());
@@ -257,13 +257,16 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         var now = Now;
         var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, stay.ReservationId, ct).ConfigureAwait(false);
         var moved = new List<ChargeMoved>();
+        var newIdOf = new Dictionary<long, long>(); // SF2B-MEALS20: old charge id → its new line, so a moved discount keeps naming the charge it reduces
         foreach (var (l, from) in plan.Lines)
         {
             var reversal = new NewCharge(from.FolioId, l.Kind, l.ServiceDate, Clip($"Moved to folio {plan.To.Letter} · {l.Label}"), -l.Amount, l.TaxBps, -l.Tax, l.ChargeId, approvalId, requestedBy, now, ExplicitFolio: true);
             var reversalId = await billing.InsertChargeAsync(tx, reversal, ct).ConfigureAwait(false);
             var ownApproval = await split.ChargeApprovalIdAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
-            var copy = new NewCharge(plan.To.FolioId, l.Kind, l.ServiceDate, l.Label, l.Amount, l.TaxBps, l.Tax, null, ownApproval, requestedBy, now, ExplicitFolio: true);
+            var copy = new NewCharge(plan.To.FolioId, l.Kind, l.ServiceDate, l.Label, l.Amount, l.TaxBps, l.Tax, null, ownApproval, requestedBy, now, ExplicitFolio: true,
+                AdjustsChargeId: l.AdjustsChargeId is { } named ? newIdOf.GetValueOrDefault(named, named) : null); // the reversal never carries the link
             var newId = await billing.InsertChargeAsync(tx, copy, ct).ConfigureAwait(false);
+            newIdOf[l.ChargeId] = newId;
             await split.CopyChargeCatalogueAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // the extra item / meal plan / quantity of the original
             if (gstSnapshots is not null)
             {

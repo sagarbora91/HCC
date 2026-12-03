@@ -31,6 +31,13 @@ public sealed record CreditLine(int LineNo, int InvoiceLineNo, GstCategory Categ
 public sealed record RequestedCreditLine(int InvoiceLineNo, Paise Taxable);
 
 /// <summary>
+/// SF2B-MEALS20 (SFQ-20, owner 2 Dec 2026): what a folio source says about line-by-line credit. <paramref name="NeedsLine"/>: the invoice belongs to a split stay's folio with no room night and several GST
+/// rates, so an amount credit (spread over the lines) is refused and the lines must be named. <paramref name="LinkedDiscount"/>: per invoice line, the net of live discounts that name its charge (lowers
+/// the cap of a named line). <paramref name="Blocked"/>: invoice lines whose charge may not be reduced (a discount, credit, correction or reversal, or an already reversed charge). Null = another source: today's rules.
+/// </summary>
+public sealed record CreditAdjustContext(bool NeedsLine, IReadOnlyDictionary<int, Paise> LinkedDiscount, IReadOnlySet<int> Blocked);
+
+/// <summary>
 /// Credit-note rules. Prototype (handlers/folio.ts CREDIT_NOTE / APPROVAL): only after departure (the invoice exists), a reason, the
 /// amount never above the net charges still on the invoice, one pending request at a time, Owner approval (DEC-063 G3). Production:
 /// the credit note reverses tax line by line at each line's own stored rate — the full mode credits every remaining line exactly; the
@@ -63,16 +70,18 @@ public static class CreditNoteRules
 
     public static Paise RemainingValue(IEnumerable<CreditableLine> lines) => lines.Aggregate(Paise.Zero, (a, l) => a + l.RemainingTaxable + l.RemainingTax);
 
-    public static IReadOnlyList<CreditLine> Plan(IReadOnlyList<CreditableLine> lines, CreditMode mode, Paise? amount, IReadOnlyList<RequestedCreditLine>? requested, bool interState)
+    public static IReadOnlyList<CreditLine> Plan(IReadOnlyList<CreditableLine> lines, CreditMode mode, Paise? amount, IReadOnlyList<RequestedCreditLine>? requested, bool interState,
+        CreditAdjustContext? adjust = null)
     {
         ArgumentNullException.ThrowIfNull(lines);
+        if (adjust is { NeedsLine: true } && mode == CreditMode.Amount) throw Hcc.Domain.Billing.LineAdjustmentRules.PickLineRefusal(); // SF2B-MEALS20 (SFQ-20): a mixed-rate folio with no room night credits line by line
         var remaining = RemainingTaxable(lines);
         if (remaining <= Paise.Zero) throw Invalid("Nothing is left to credit on this invoice.");
         var parts = mode switch
         {
             CreditMode.Full => lines.Where(l => l.RemainingTaxable != Paise.Zero).Select(l => (l, l.RemainingTaxable)).ToList(),
             CreditMode.Amount => Spread(lines, amount ?? throw HccException.Validation("Enter the taxable amount to credit."), remaining),
-            _ => Named(lines, requested ?? throw HccException.Validation("Choose the invoice lines to credit."), remaining),
+            _ => Named(lines, requested ?? throw HccException.Validation("Choose the invoice lines to credit."), remaining, adjust),
         };
 
         var result = new List<CreditLine>();
@@ -189,16 +198,20 @@ public static class CreditNoteRules
         return Gap(swapped, cgstLeft, sgstLeft) < Gap(s, cgstLeft, sgstLeft) ? swapped : s;
     }
 
-    private static List<(CreditableLine, Paise)> Named(IReadOnlyList<CreditableLine> lines, IReadOnlyList<RequestedCreditLine> requested, Paise remaining)
+    private static List<(CreditableLine, Paise)> Named(IReadOnlyList<CreditableLine> lines, IReadOnlyList<RequestedCreditLine> requested, Paise remaining, CreditAdjustContext? adjust)
     {
         if (requested.Count == 0) throw HccException.Validation("Choose at least one invoice line to credit.");
-        if (requested.Select(r => r.InvoiceLineNo).Distinct().Count() != requested.Count) throw HccException.Validation("Name each invoice line once.");
+        if (requested.Select(r => r.InvoiceLineNo).Distinct().Count() != requested.Count)
+            throw adjust is null ? HccException.Validation("Name each invoice line once.") : Hcc.Domain.Billing.LineAdjustmentRules.TwiceRefusal(); // SF2B-MEALS20: typed, the words of the prototype
         var list = new List<(CreditableLine, Paise)>();
         foreach (var r in requested)
         {
             var l = lines.FirstOrDefault(x => x.Line.LineNo == r.InvoiceLineNo) ?? throw HccException.Validation($"Invoice line {r.InvoiceLineNo} does not exist.");
+            if (adjust is not null && (l.Line.Taxable <= Paise.Zero || adjust.Blocked.Contains(l.Line.LineNo))) throw Hcc.Domain.Billing.LineAdjustmentRules.LineRefusal(); // SF2B-MEALS20 (SFQ-20)
             if (l.Line.Taxable <= Paise.Zero) throw HccException.Validation($"Line {r.InvoiceLineNo} is a discount or reversal; only a full credit note reverses it.");
             if (r.Taxable <= Paise.Zero) throw HccException.Validation("Each credited amount must be more than zero.");
+            // SF2B-MEALS20 (SFQ-20): on a folio source the cap per line is its net after earlier credits AND the live discounts that name it (typed, the prototype's words)
+            if (adjust is not null && r.Taxable > l.RemainingTaxable - adjust.LinkedDiscount.GetValueOrDefault(l.Line.LineNo)) throw Hcc.Domain.Billing.LineAdjustmentRules.CapRefusal();
             if (r.Taxable > l.RemainingTaxable) throw HccException.Validation($"Line {r.InvoiceLineNo} has only {l.RemainingTaxable} left to credit.");
             list.Add((l, r.Taxable));
         }

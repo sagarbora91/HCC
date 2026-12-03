@@ -90,7 +90,7 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         }
 
         var snap = await ReadSnapshotAsync(tx.Command, reservationId, false, ct).ConfigureAwait(false);
-        return FolioRouting.Resolve(snap, c.Kind, false, reversesFolio, null);
+        return FolioRouting.Resolve(snap, c.Kind, c.MealPlan, reversesFolio, null); // SF2B-MEALS20 (SFQ-3): a plan line is routed as extras
     }
 
     // ---- ISplitFolioStore ----

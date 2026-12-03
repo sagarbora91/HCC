@@ -19,7 +19,7 @@ import {rbacCanDiscount} from '../../../domain/streams/rbac';
 import {folioExpiresAt,folioKind,folioApprovalExpired} from '../../../domain/streams/folio';
 import {mstFail} from '../../../domain/streams/masters';
 import {catExtra,catExtraPrice,catReason,catReasonLimits,catCheckPlan,catPlanLabel,CAT_QTY_MAX} from '../../../domain/streams/catalogue';
-import {handlers as folio} from './folio';
+import {handlers as folio,discountApprovalMeta} from './folio'; // SF2B-MEALS20: discountApprovalMeta
 
 const CAT_CHARGE:Handler=k=>{
   const {s,cmd,req,b,financial,positive,assert,id}=k;
@@ -44,8 +44,8 @@ const CAT_CHARGE:Handler=k=>{
 };
 
 /** Approval request bound to the folio version (same shape as folio.ts request()). */
-function requestApproval(k:Kit,bookingId:string,version:number,amount:number,reason:string,reasonCode:string):Approval{
-  const a:Approval={id:k.id('APR'),booking:bookingId,actor:k.uid,version,status:'Pending',expiresAt:folioExpiresAt(k.s.clock),amount,reason,meta:{command:'APPROVAL',reasonCode}};
+function requestApproval(k:Kit,bookingId:string,version:number,amount:number,reason:string,reasonCode:string,extra:Record<string,unknown>={}):Approval{
+  const a:Approval={id:k.id('APR'),booking:bookingId,actor:k.uid,version,status:'Pending',expiresAt:folioExpiresAt(k.s.clock),amount,reason,meta:{command:'APPROVAL',reasonCode,...extra}};
   k.s.approvals.push(a);return a;
 }
 
@@ -64,7 +64,8 @@ const CAT_DISCOUNT:Handler=k=>{
   if(lim.approvalAbove!==undefined&&cmd.amount>lim.approvalAbove&&user.role!=='Owner'){
     assert(cmd.amount<=totals(x).net,'Discount cannot exceed existing net charges.');
     assert(!s.approvals.some(a=>a.booking===x.id&&folioKind(a)==='discount'&&a.status==='Pending'&&!folioApprovalExpired(s,a)),'A discount request is already pending.','INVALID_TRANSITION');
-    requestApproval(k,x.id,x.version,cmd.amount,reason,r!.code);
+    const adjMeta=discountApprovalMeta(k,x); // SF2B-MEALS20 (SFQ-20): folio and named line, checked now and again at the approval
+    requestApproval(k,x.id,x.version,cmd.amount,reason,r!.code,adjMeta);
     return `${x.id} · approval requested (${r!.code}: above ${(r!.approvalAbovePct??0)/100} % of the charges)`;
   }
   const lines=x.lines.length,approvals=s.approvals.length;

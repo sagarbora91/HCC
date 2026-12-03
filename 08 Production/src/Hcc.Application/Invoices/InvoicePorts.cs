@@ -31,7 +31,8 @@ public sealed record InvoiceSourceDocument(string Kind, long SourceId, string Re
     IReadOnlyList<SourceLine> Lines, InvoiceDocType Series = InvoiceDocType.TaxInvoice);
 
 /// <summary>One credit-note line to post back to the source account (positive amounts; the source books them as reductions).</summary>
-public sealed record CreditPosting(int CreditLineNo, long? SourceLineId, GstCategory Category, int Bps, Paise Taxable, Paise Tax, Paise Cgst, Paise Sgst);
+public sealed record CreditPosting(int CreditLineNo, long? SourceLineId, GstCategory Category, int Bps, Paise Taxable, Paise Tax, Paise Cgst, Paise Sgst,
+    bool LinkSource = false); // SF2B-MEALS20 (SFQ-20): a credit note that names its lines links each credit line to the charge it reduces (bill.charge.adjusts_charge_id)
 
 /// <summary>
 /// Invoice source port. The folio source (<see cref="FolioInvoiceSource"/>) serves checked-out, settled stay folios; W3-4's group master
@@ -53,6 +54,9 @@ public interface IInvoiceSource
 
     /// <summary>Takes the same lock as <see cref="LoadForIssueAsync"/> (credit notes serialize with folio changes).</summary>
     Task LockAsync(ICommandTransaction tx, int propertyId, long sourceId, CancellationToken ct);
+
+    /// <summary>SF2B-MEALS20 (SFQ-20): line-by-line credit facts of this source (a split stay's mixed-rate folio with no room night needs its lines named). Null = no such rule: today's credit-note rules.</summary>
+    Task<CreditAdjustContext?> AdjustmentContextAsync(ICommandTransaction tx, InvoiceRecord inv, CancellationToken ct) => Task.FromResult<CreditAdjustContext?>(null);
 
     /// <summary>Books the credit note on the source account in the same transaction; returns the posting id per line (null = not posted).</summary>
     Task<IReadOnlyList<long?>> PostCreditAsync(ICommandTransaction tx, int propertyId, long sourceId, string creditNoteNo, string reason, DateOnly date,

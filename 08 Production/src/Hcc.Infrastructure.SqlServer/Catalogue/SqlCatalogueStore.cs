@@ -277,7 +277,8 @@ public sealed class SqlCatalogueStore : ICatalogueStore
         // A night posted before the plan was chosen keeps no plan line (prototype: the plan applies from the next room night posted).
         await using var cmd = CatSql.Sql(tx).Command("""
             SELECT f.folio_id, r.reservation_id, m.meal_plan_id, m.code, m.gst_treatment, c.amount_paise, r.adults + r.children,
-                   (SELECT TOP 1 pp.amount_paise FROM bill.meal_plan_price pp WHERE pp.meal_plan_id = m.meal_plan_id AND pp.effective_from <= @d ORDER BY pp.effective_from DESC)
+                   (SELECT TOP 1 pp.amount_paise FROM bill.meal_plan_price pp WHERE pp.meal_plan_id = m.meal_plan_id AND pp.effective_from <= @d ORDER BY pp.effective_from DESC),
+                   (SELECT p1.folio_id FROM bill.folio p1 WHERE p1.reservation_id = r.reservation_id AND p1.folio_seq = 1)
               FROM bill.folio f WITH (UPDLOCK, HOLDLOCK)
               JOIN inv.reservation r ON r.reservation_id = f.reservation_id
               JOIN bill.reservation_meal_plan rm ON rm.reservation_id = r.reservation_id
@@ -285,7 +286,7 @@ public sealed class SqlCatalogueStore : ICatalogueStore
               JOIN bill.charge c ON c.folio_id = f.folio_id AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL
              WHERE r.property_id = @p AND r.status = 'InHouse' AND c.posted_utc >= rm.updated_utc
                AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id)
-               AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night n WITH (UPDLOCK, HOLDLOCK) WHERE n.folio_id = f.folio_id AND n.service_date = @d)
+               AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night n WITH (UPDLOCK, HOLDLOCK) WHERE n.reservation_id = r.reservation_id AND n.service_date = @d) -- SF2B-MEALS20 fix 4: per reservation + date, not per folio
              ORDER BY f.folio_id;
             """);
         cmd.P("@p", SqlDbType.Int, propertyId);
@@ -294,16 +295,17 @@ public sealed class SqlCatalogueStore : ICatalogueStore
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await rd.ReadAsync(ct).ConfigureAwait(false))
             list.Add(new PlanNightCandidate(rd.GetInt64(0), rd.GetInt64(1), rd.GetInt32(2), rd.GetString(3), rd.GetString(4), rd.GetInt64(5), Math.Max(1, Convert.ToInt32(rd.GetValue(6), CultureInfo.InvariantCulture)),
-                rd.IsDBNull(7) ? null : rd.GetInt64(7)));
+                rd.IsDBNull(7) ? null : rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetInt64(8)));
         return list;
     }
 
-    public async Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, DateOnly serviceDate, long chargeId, CancellationToken ct = default)
+    public async Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, long reservationId, DateOnly serviceDate, long chargeId, CancellationToken ct = default)
     {
         await using var cmd = CatSql.Sql(tx).Command("""
-            IF EXISTS (SELECT 1 FROM bill.meal_plan_night WITH (UPDLOCK, HOLDLOCK) WHERE folio_id = @f AND service_date = @d) SELECT 0;
-            ELSE BEGIN INSERT bill.meal_plan_night(folio_id, service_date, charge_id) VALUES (@f, @d, @c); SELECT 1; END
+            IF EXISTS (SELECT 1 FROM bill.meal_plan_night WITH (UPDLOCK, HOLDLOCK) WHERE reservation_id = @r AND service_date = @d) SELECT 0;
+            ELSE BEGIN INSERT bill.meal_plan_night(folio_id, service_date, charge_id, reservation_id) VALUES (@f, @d, @c, @r); SELECT 1; END
             """);
+        cmd.P("@r", SqlDbType.BigInt, reservationId);
         cmd.P("@f", SqlDbType.BigInt, folioId);
         cmd.P("@d", SqlDbType.Date, serviceDate.ToDateTime(TimeOnly.MinValue));
         cmd.P("@c", SqlDbType.BigInt, chargeId);

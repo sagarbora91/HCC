@@ -79,7 +79,10 @@ public static class DocumentBuilders
         // A moved-in line later reversed by a plain correction prints together with that reversal, so the rows add up to the Total row.
         var noted = v.Lines.Where(l => l.MoveNote is not null).Select(l => l.ChargeId).ToHashSet();
         var live = v.Lines.Where(l => (!l.Reversed && l.ReversesChargeId is null) || l.MoveNote is not null || (l.ReversesChargeId is { } rv && noted.Contains(rv))).ToList();
-        var rows = live.Select(l => { var (cg, sg) = Split(l.TaxPaise); return Doc.Row(("desc", l.MoveNote is null ? l.Label : $"{l.Label} ({l.MoveNote})"), ("date", l.ServiceDate), ("net", l.AmountPaise), ("rate", l.TaxBps / 100.0), ("cgst", cg), ("sgst", sg), ("total", l.AmountPaise + l.TaxPaise)); }).ToList();
+        // SF2B-MEALS20 (SFQ-20): a discount or credit line that names its charge prints "(reduces <that charge>)" so the reader sees which line and which GST rate it reduced.
+        var labelOf = v.Lines.ToDictionary(x => x.ChargeId, x => x.Label);
+        string Reduces(FolioLineView l) => l.AdjustsChargeId is { } a && labelOf.TryGetValue(a, out var target) ? $" (reduces {target})" : "";
+        var rows = live.Select(l => { var (cg, sg) = Split(l.TaxPaise); return Doc.Row(("desc", (l.MoveNote is null ? l.Label : $"{l.Label} ({l.MoveNote})") + Reduces(l)), ("date", l.ServiceDate), ("net", l.AmountPaise), ("rate", l.TaxBps / 100.0), ("cgst", cg), ("sgst", sg), ("total", l.AmountPaise + l.TaxPaise)); }).ToList();
         var t = v.Totals;
         var (tcg, tsg) = Split(live.Sum(l => l.TaxPaise));
         rows.Add(Doc.Row(ReportRowKind.Total, ("desc", "Total"), ("net", t.NetPaise), ("cgst", tcg), ("sgst", tsg), ("total", t.TotalPaise)));

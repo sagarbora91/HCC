@@ -8,6 +8,10 @@ import {money,totals,gstPct,gstLineTax,gstForFolioAdjustment,GST_CHARGE_CATEGORI
   catExtras,catExtra,catChargePrefill,catChargeBps,catReasonsFor,catReason,catReasonLimits,catPlanOptions,catPlan,catPlanLabel,catPlanAddOn,
   catPlanGuests,catPlanQuote,catMealsLabel,catChargeSplit,catPlanReport,catDiscountReport,catReportCsv,CAT_UNITS,CAT_QTY_MAX} from '../../services/mock';
 import type {Booking} from '../../services/mock';
+import {sfIsSplit,sfView,sfRouteTarget} from '../../services/mock'; // SF2B-MEALS20 (SFQ-20)
+import {gstAdjustmentMixed} from '../../domain/gst';
+import {DiscountLinePicker} from './AdjustLines';
+import {sfFolioOfModal} from './SplitLogic';
 import type {FeatureRegistration} from '../../app/registry';
 import {bookingRef} from '../../domain/bookingRef';
 import {useHcc} from '../../app/context';
@@ -73,12 +77,15 @@ export function CatDiscountModal({id}:{id?:string}){
   if(!b)return <Missing/>;
   const reasons=catReasonsFor(s,user.role),r=code&&code!==OTHER?catReason(s,code):undefined;
   const lim=rbacDiscountLimit(s,uid),caps=r?catReasonLimits(r,b):undefined,a=paise(amt);
+  const cf=sfFolioOfModal(b,modal?.room),dv=cf?sfView(b,cf):sfIsSplit(b)?sfView(b,sfRouteTarget(b,'room')):b,needLine=gstAdjustmentMixed(dv),[lineId,setLineId]=useState(''); // SF2B-MEALS20 (SFQ-20): the folio of the dialog; the line picker only when the folio needs it
   const post=(e:React.FormEvent)=>{e.preventDefault();
     if(!code)return setProblem('Choose a reason, or “Other”.');
     if(!Number.isSafeInteger(a)||a<=0)return setProblem('Enter an amount greater than zero.');
     if(code===OTHER&&!note.trim())return setProblem('A reason is required.');
-    void run(r?{type:'CAT_DISCOUNT',id:b.id,amount:a,reasonCode:r.code,...(note.trim()?{note:note.trim()}:{}),key:modal!.key}
-      :{type:'DISCOUNT',id:b.id,amount:a,reason:note.trim(),key:modal!.key},'Discount recorded or submitted for approval',{after:()=>booking(b.id)});};
+    if(needLine&&!lineId)return setProblem('Choose the line the discount reduces.'); // SF2B-MEALS20
+    const on={...(sfIsSplit(b)&&cf?{folio:cf}:{}),...(needLine?{lineId}:{})}; // SF2B-MEALS20
+    void run(r?{type:'CAT_DISCOUNT',id:b.id,amount:a,reasonCode:r.code,...(note.trim()?{note:note.trim()}:{}),...on,key:modal!.key}
+      :{type:'DISCOUNT',id:b.id,amount:a,reason:note.trim(),...on,key:modal!.key},'Discount recorded or submitted for approval',{after:()=>booking(b.id)});};
   return <><div className="modal-heading"><h2>Add a discount</h2><p>{b.guest} · {bookingRef(b)} · charges {money(Math.max(0,totals(b).net))}</p></div>
     <form className="form cat-form" onSubmit={post} noValidate>
       <label>Reason<select value={code} onChange={e=>{setCode(e.target.value);setProblem('');}}>
@@ -86,7 +93,7 @@ export function CatDiscountModal({id}:{id?:string}){
       {caps&&<p className="footnote">“{r!.name}”: at most {(r!.maxPct??10000)/100} % of the charges ({money(caps.max)}){caps.approvalAbove!==undefined?` · approval above ${(r!.approvalAbovePct??0)/100} % (${money(caps.approvalAbove)})${user.role==='Owner'?' — the Owner decides directly':''}`:''}.</p>}
       <label>Amount before GST (₹)<input type="number" inputMode="decimal" min="0.01" step="0.01" required value={amt} onChange={e=>setAmt(e.target.value)}/></label>
       <label>{code===OTHER?'Reason for discount':'Note (optional)'}<input maxLength={code===OTHER?120:100} value={note} placeholder={code===OTHER?'e.g. Service recovery':'e.g. Late towels'} onChange={e=>setNote(e.target.value)}/></label>
-      <p className="footnote">GST on the discount follows the room-night rate ({gstPct(gstForFolioAdjustment(s,b,s.date).bps)}).</p>
+      {needLine?<DiscountLinePicker v={dv} value={lineId} onChange={setLineId}/>:<p className="footnote">GST on the discount follows the room-night rate ({gstPct(gstForFolioAdjustment(s,b,s.date).bps)}).</p>}{/* SF2B-MEALS20 */}
       <div className="info-note"><ShieldCheck size={16}/>{lim===undefined?'No discount limit for the Owner — it posts at once.':<>Your limit is {money(lim)}. Above it, another authorized user must approve within 24 simulated hours.</>} Any folio change while it is pending invalidates the request.</div>
       {problem&&<p className="field-error" role="alert">{problem}</p>}
       <div className="cat-manage"><MstLink spec="discountReasons" label="Manage list… · Discount reasons"/></div>

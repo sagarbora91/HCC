@@ -37,7 +37,7 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
                 : asReversal is not null ? $"Reversal of the move to folio {asReversal.ToLetter}{By(asReversal)}"
                 : asNew is not null ? $"Moved from folio {asNew.FromLetter}{By(asNew)}" : null;
             return new FolioLineView(l.ChargeId, BillingCodes.Code(l.Kind), l.ServiceDate, l.Label, l.Amount.Value, l.TaxBps, l.Tax.Value,
-                l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId), movedTo, movedFrom, note, m?.ApprovedBy);
+                l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId), movedTo, movedFrom, note, m?.ApprovedBy, l.AdjustsChargeId); // SF2B-MEALS20: the link
         }).ToList();
         var receipts = snap.Receipts.Select(r =>
         {

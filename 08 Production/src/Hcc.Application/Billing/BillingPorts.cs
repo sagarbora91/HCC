@@ -75,7 +75,8 @@ public sealed record FolioHeader(long FolioId, int PropertyId, long ReservationI
 }
 
 public sealed record NewCharge(long FolioId, ChargeKind Kind, DateOnly ServiceDate, string Label, Paise Amount, int TaxBps, Paise Tax,
-    long? ReversesChargeId, long? ApprovalId, int PrincipalId, DateTime PostedUtc, bool ExplicitFolio = false)
+    long? ReversesChargeId, long? ApprovalId, int PrincipalId, DateTime PostedUtc, bool ExplicitFolio = false,
+    long? AdjustsChargeId = null, Hcc.Domain.Billing.MealPlanLine MealPlan = Hcc.Domain.Billing.MealPlanLine.None) // SF2B-MEALS20: AdjustsChargeId = the charge a discount / credit line reduces (SFQ-20); MealPlan = the kind of plan line (separate: routed as extras, bundled: with its night, SFQ-3)
 {
     // F8-SF-SERVER: ExplicitFolio = true posts on FolioId exactly. False (the default): when FolioId is the primary folio of a reservation that has
     // more than one live folio, the store routes the charge (FolioRouting.Resolve: reversal -> the original's folio, else the category route).
@@ -141,6 +142,9 @@ public interface IBillingStore
 
     /// <summary>SF2B-INV (SFQ-8 with SFQ-5): the ids of this folio's charges that belong to a moved-away pair (original or reversal in bill.charge_move), read in the command transaction; empty for a store without moves.</summary>
     Task<IReadOnlySet<long>> MovedAwayChargeIdsAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult<IReadOnlySet<long>>(new HashSet<long>());
+
+    /// <summary>SF2B-MEALS20 (SFQ-20): does this folio belong to a stay with more than one live folio? Only a split stay refuses an unnamed adjustment on a mixed-rate folio with no room night; false for a store without folios.</summary>
+    Task<bool> IsSplitStayAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>SF2B-INV: does the folio hold a live posted line (any line except a moved-away original and its move reversal)? The one test that decides whether a folio gets a tax invoice.</summary>
     async Task<bool> FolioHasLiveLineAsync(ICommandTransaction tx, long folioId, CancellationToken ct)

@@ -164,6 +164,7 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
         var mode = CreditNoteRules.ParseMode(req.Mode);
         Paise? amount = null;
         IReadOnlyList<RequestedCreditLine> requested = [];
+        IReadOnlyList<CreditLineRequest> rawLines = []; // SF2B-MEALS20: a line may be named by its folio charge (ChargeId), resolved to the invoice line inside the transaction
         switch (mode)
         {
             case CreditMode.Amount:
@@ -173,6 +174,7 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
             case CreditMode.Lines:
                 if (req.Lines is not { Count: > 0 } ls) throw HccException.Validation("Choose the invoice lines to credit.");
                 if (ls.Count > 50) throw HccException.Validation("Name at most 50 lines.");
+                rawLines = ls;
                 requested = ls.Select(l => new RequestedCreditLine(l.InvoiceLineNo, Paise.FromWire(l.TaxablePaise).EnsureReceiptAmount())).ToList();
                 break;
         }
@@ -190,9 +192,14 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
                 await store.UpdateRequestAsync(tx, pending.RequestId, pending.Version, "Expired", null, null, null, null, c).ConfigureAwait(false);
             }
 
+            // SF2B-MEALS20 (SFQ-20): a line named by its folio charge becomes that invoice line; a charge that is not on this invoice is refused with the typed reason
+            var planned = rawLines.Count == 0 ? requested : rawLines.Select(l => l.ChargeId is { } cid
+                ? new RequestedCreditLine(inv.Lines.FirstOrDefault(x => x.SourceLineId == cid)?.LineNo ?? throw LineAdjustmentRules.LineRefusal(), Paise.FromWire(l.TaxablePaise).EnsureReceiptAmount())
+                : new RequestedCreditLine(l.InvoiceLineNo, Paise.FromWire(l.TaxablePaise).EnsureReceiptAmount())).ToList();
+            var adjust = await source.AdjustmentContextAsync(tx, inv, c).ConfigureAwait(false);
             // Validate the plan now (limits, rounding); it is planned again at approval against the then-current credits.
-            CreditNoteRules.Plan(await CreditableAsync(tx, inv, c).ConfigureAwait(false), mode, amount, requested, inv.Recipient.InterState);
-            var row = await store.InsertRequestAsync(tx, new NewCreditNoteRequest(ctx.PropertyId, inv.InvoiceId, mode, amount, requested, reason, owner, ctx.PrincipalId,
+            CreditNoteRules.Plan(await CreditableAsync(tx, inv, c).ConfigureAwait(false), mode, amount, planned, inv.Recipient.InterState, adjust);
+            var row = await store.InsertRequestAsync(tx, new NewCreditNoteRequest(ctx.PropertyId, inv.InvoiceId, mode, amount, planned, reason, owner, ctx.PrincipalId,
                 now, now + ApprovalRules.TimeToLive), c).ConfigureAwait(false);
             if (owner)
             {
@@ -280,7 +287,8 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
     private async Task<(CreditNoteRecord Note, string RequestVersion)> IssueCoreAsync(ICommandTransaction tx, InvoiceRecord inv, CreditNoteRequestRow r, int approvedBy,
         CancellationToken ct, string? decisionReason = null, string? origin = null)
     {
-        var lines = CreditNoteRules.Plan(await CreditableAsync(tx, inv, ct).ConfigureAwait(false), r.Mode, r.Amount, r.Lines, inv.Recipient.InterState);
+        var adjust = await Source(inv.SourceKind).AdjustmentContextAsync(tx, inv, ct).ConfigureAwait(false); // SF2B-MEALS20 (SFQ-20): checked again at the approval
+        var lines = CreditNoteRules.Plan(await CreditableAsync(tx, inv, ct).ConfigureAwait(false), r.Mode, r.Amount, r.Lines, inv.Recipient.InterState, adjust);
         var figures = CreditNoteRules.Totals(lines);
         var supplier = await store.SupplierAsync(tx, inv.PropertyId, ct).ConfigureAwait(false);
         var date = supplier.BusinessDate;
@@ -289,7 +297,7 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
         var (prefix, seq) = await store.NextNumberAsync(tx, inv.PropertyId, fy, InvoiceDocType.CreditNote, InvoiceNumbering.ValidatePrefix(inForce?.Prefix ?? InvoiceNumbering.DefaultPrefix(InvoiceDocType.CreditNote), InvoiceDocType.CreditNote), Now, ct, inForce?.StartNo ?? 1).ConfigureAwait(false);
         var number = InvoiceNumbering.Format(prefix, fy, seq, inForce?.Padding);
         var byLine = inv.Lines.ToDictionary(l => l.LineNo);
-        var postings = lines.Select(l => new CreditPosting(l.LineNo, byLine[l.InvoiceLineNo].SourceLineId, l.Category, l.Bps, l.Taxable, l.Tax, l.Cgst, l.Sgst)).ToList();
+        var postings = lines.Select(l => new CreditPosting(l.LineNo, byLine[l.InvoiceLineNo].SourceLineId, l.Category, l.Bps, l.Taxable, l.Tax, l.Cgst, l.Sgst, r.Mode == CreditMode.Lines)).ToList();
         var chargeIds = await Source(inv.SourceKind).PostCreditAsync(tx, inv.PropertyId, inv.SourceId, number, r.Reason, date, postings, ct).ConfigureAwait(false);
         var now = Now;
         var note = new CreditNoteRecord(0, inv.PropertyId, number, fy, seq, date, inv.InvoiceId, r.RequestId, r.Mode, r.Reason, lines, chargeIds, figures,

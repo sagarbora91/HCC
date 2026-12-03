@@ -72,6 +72,8 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
   extraId?:string;
   /** Meal plan code of a plan line posted with the room night (MA-2). */
   planCode?:string;
+  /** SF2B-MEALS20: true on the plan line of a `bundled` plan (CP): one composite supply with its night, so it stays on the night's folio (SFQ-3); absent = a separate plan (routed as extras). */
+  planBundled?:boolean;
   /** Discount reason code (CAT_DISCOUNT); absent on a free-text reason. */
   discountReason?:string;
   // F8
@@ -84,6 +86,9 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
   /** On the new line of a move: the id of the original line it was moved from (that line stays, reversed, on the source folio). */ movedFrom?:string;
   /** Production sync: the user who approved the move (the server's bill.charge_move.approved_by); the prototype reads the approver from `approvalId`. */ moveApprover?:string;
   // /SF2B-MOVE
+  // SF2B-MEALS20 (SFQ-20, owner 2 Dec 2026): a discount or credit line that names the posted charge it reduces (line-by-line adjustment on a mixed-rate folio with no room night).
+  /** The id of the posted charge this discount / credit line reduces; it takes that charge's `taxBps`. Absent = a discount of the folio as a whole (today). Never on a reversal. */ adjusts?:string;
+  // /SF2B-MEALS20
 };
 export type Receipt={id:string;amount:number;method:string;date:string;kind:'payment'|'deposit'|'deposit-return'|'refund'|'company-credit'|'deposit-apply'|'ota-credit'|'guest-credit';reference:string;actor:string; // ACC-2 flows (contract §4): deposit applied at check-out (A6a), folio balance to the OTA (A13)
   // ── Receipt · stream A fields (add below this line) ──

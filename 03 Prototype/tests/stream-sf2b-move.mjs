@@ -324,7 +324,7 @@ export async function register({test,M,assert}){
     s=execute(s,'reception',MV(id,lastLine.id));
     const apr=s.approvals.find(a=>a.kind==='line-move'&&a.status==='Pending');
     assert.ok(apr,'a pending move');
-    s=execute(s,'owner',{type:'DISCOUNT',id,amount:20000,reason:'Loyalty'});
+    s=execute(s,'owner',{type:'DISCOUNT',id,amount:20000,reason:'Loyalty',lineId:lastLine.id}); // SF2B-MEALS20 fix 5: the moved-away originals are no rate on the folio, so the folio is mixed: the discount names the line the pending move takes
     // the stay's version moved on, so the plain approval is stale; refresh the request's version to reach the re-check inside the move itself
     s={...s,approvals:s.approvals.map(x=>x.id===apr.id?{...x,version:bk(s,id).version}:x)};
     assert.equal(reason(()=>execute(s,'manager',{type:'APPROVAL',id:apr.id,approve:true})),'SF_MOVE_LEAVES_DISCOUNT');

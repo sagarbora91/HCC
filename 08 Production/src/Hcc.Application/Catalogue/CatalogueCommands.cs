@@ -406,15 +406,22 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
                     ? await gst.RoomNightAsync(tx, ctx.PropertyId, date, new Paise(x.RoomAmountPaise) + amount, c).ConfigureAwait(false)
                     : await gst.ChargeAsync(tx, ctx.PropertyId, date, GstCategory.Food, c).ConfigureAwait(false);
                 var label = CatalogueRules.PlanLineLabel(x.PlanCode, x.Guests, each, date);
-                var line = new NewCharge(x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now,
-                    ExplicitFolio: true); // F8-INT: SF-CONTRACT §3 / SFQ-3 — the plan line sits on its room night's folio (x.FolioId = the folio of that night's room line)
+                // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3; fix round 1): a SEPARATE plan (seed MAP / AP) is its own supply: the line is addressed to the reservation's primary folio and the store routes it
+                // as `extras` (MealPlanLine.Separate), so with company = room and guest = extras the guest's folio gets the plan line. A BUNDLED plan (CP, composite supply with the night) keeps the old rule:
+                // explicit folio = the folio of that night's room line (the CP rate stays whole on the company's folio). A reservation with one folio is unchanged.
+                // A night's plan line is posted like the night: the D7 posting guard is not applied (the night run is never stopped by the limit, SF-CONTRACT §7.3). Lines already posted stay where they are.
+                var bundled = x.GstTreatment == "bundled";
+                var line = bundled
+                    ? new NewCharge(x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now, ExplicitFolio: true, MealPlan: MealPlanLine.Bundled)
+                    : new NewCharge(x.PrimaryFolioId ?? x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now, MealPlan: MealPlanLine.Separate);
                 var chargeId = await billing.InsertChargeAsync(tx, line, c).ConfigureAwait(false);
-                if (!await store.InsertPlanNightAsync(tx, x.FolioId, date, chargeId, c).ConfigureAwait(false))
+                if (!await store.InsertPlanNightAsync(tx, x.FolioId, x.ReservationId, date, chargeId, c).ConfigureAwait(false))
                     throw new HccException(HccErrorCode.STALE_VERSION, "Plan lines were posted at the same time. Run again.");
                 await RecordGstAsync(tx, chargeId, g, line.Tax, c).ConfigureAwait(false);
                 await store.LinkChargeAsync(tx, chargeId, null, x.MealPlanId, null, null, c).ConfigureAwait(false);
-                await billing.TouchFolioAsync(tx, x.FolioId, c).ConfigureAwait(false);
-                await tx.PublishAsync("ChargePosted", x.FolioId, new { folioId = x.FolioId, chargeId, kind = "service", serviceDate = date, amountPaise = amount.Value, taxPaise = line.Tax.Value }, c).ConfigureAwait(false);
+                var landed = (await billing.ChargeFolioAsync(tx, chargeId, c).ConfigureAwait(false))?.FolioId ?? x.FolioId; // the folio the route chose
+                await billing.TouchFolioAsync(tx, landed, c).ConfigureAwait(false);
+                await tx.PublishAsync("ChargePosted", landed, new { folioId = landed, chargeId, kind = "service", serviceDate = date, amountPaise = amount.Value, taxPaise = line.Tax.Value }, c).ConfigureAwait(false);
                 posted.Add(chargeId);
             }
 
@@ -456,12 +463,20 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
             if (amount.Value > caps.Max)
                 throw HccException.Validation($"“{r.Name}” allows at most {maxBps / 100m:0.##} % of the charges ({new Paise(caps.Max)} on this folio).");
             if (amount > figures.Net) throw HccException.Validation("Discount cannot exceed existing net charges.");
+            var named = LineAdjustmentRules.CheckDiscount(await billing.IsSplitStayAsync(tx, f.FolioId, c).ConfigureAwait(false), lines, req.LineChargeId, amount); // SF2B-MEALS20 (SFQ-20): same rule and words as BillingService
             var reason = note.Length > 0 ? $"{r.Name} · {note}" : r.Name;
             var forced = caps.ApprovalAbove is { } t && amount.Value > t && !mine.Contains("OWN");
             if (!forced && await WithinLimitAsync(ctx, amount, c).ConfigureAwait(false))
             {
-                var g = await AdjustmentRateAsync(tx, ctx, f, lines, c).ConfigureAwait(false);
-                var line = new NewCharge(f.FolioId, ChargeKind.Discount, f.BusinessDate, "Discount · " + reason, -amount, g.Bps, GstMath.LineTax(-amount, g.Bps), null, null, ctx.PrincipalId, Now);
+                GstRate g;
+                if (named is not null) // SF2B-MEALS20: a named line gives the discount that charge's own rate snapshot
+                {
+                    var ns = snapshots is null ? null : await snapshots.FindAsync(tx, named.ChargeId, c).ConfigureAwait(false);
+                    g = new GstRate(named.TaxBps, ns?.Itc ?? false, ns?.Category ?? GstCategory.Other, "Follows the rate of the named line");
+                }
+                else g = await AdjustmentRateAsync(tx, ctx, f, lines, c).ConfigureAwait(false);
+                var line = new NewCharge(f.FolioId, ChargeKind.Discount, f.BusinessDate, "Discount · " + reason, -amount, g.Bps, GstMath.LineTax(-amount, g.Bps), null, null, ctx.PrincipalId, Now,
+                    ExplicitFolio: true, AdjustsChargeId: named?.ChargeId); // SF2B-MEALS20 fix 2: a discount stays on the folio whose lines were checked (named line's rule, NeedsLine, caps), as BillingService's DISCOUNT does; the sync client names the folio of `room` when none is given
                 var chargeId = await billing.InsertChargeAsync(tx, line, c).ConfigureAwait(false);
                 await RecordGstAsync(tx, chargeId, g, line.Tax, c).ConfigureAwait(false);
                 await store.LinkChargeAsync(tx, chargeId, null, null, r.Id, null, c).ConfigureAwait(false);
@@ -475,7 +490,7 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
             var approvals = await billing.ApprovalsForFolioAsync(tx, f.FolioId, c).ConfigureAwait(false);
             if (approvals.Any(x => x.Action == AdjustmentAction.Discount && x.Status == ApprovalStatus.Pending && !ApprovalRules.IsExpired(x.Status, x.Action, x.ExpiresUtc, now)))
                 throw Invalid("A discount request is already pending.");
-            var (approvalId, approvalVersion) = await billing.InsertApprovalAsync(tx, new NewApproval(ctx.PropertyId, AdjustmentAction.Discount, f.FolioId, null, "folio", f.FolioId,
+            var (approvalId, approvalVersion) = await billing.InsertApprovalAsync(tx, new NewApproval(ctx.PropertyId, AdjustmentAction.Discount, f.FolioId, null, named is null ? "folio" : "charge", named?.ChargeId ?? f.FolioId,
                 amount, f.Version, null, null, reason, ctx.PrincipalId, now, now + ApprovalRules.TimeToLive), c).ConfigureAwait(false);
             await store.LinkApprovalAsync(tx, approvalId, r.Id, c).ConfigureAwait(false);
             await tx.AuditAsync("ADJUSTMENT_REQUESTED", "approval:" + approvalId.ToString(CultureInfo.InvariantCulture),

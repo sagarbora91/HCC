@@ -32,9 +32,10 @@ type Doc=Gstr1Document;type Note=Gstr1Note;
 
 /** SAC of a folio line: room nights, discounts and adjustments are the room supply; service lines by their category (as the server). */
 const sacOfLine=(l:Line)=>l.kind==='service'||l.kind==='food'?GSTR1_SAC[gstCategoryOfLabel(l.label)]!:GSTR1_SAC.room!; // ACC-2: a food line is a service line here (same SAC rule as the server)
-const docLine=(l:Line):DocLine=>{const tax=gstLineTax(l.amount,l.taxBps),x=gstSplit(tax);return {sac:sacOfLine(l),bps:l.taxBps,taxable:l.amount,cgst:x.cgst,sgst:x.sgst,label:l.label};};
+// SF2B-MEALS20 (SFQ-20): a discount / credit line that names its charge carries that charge's SAC (the server takes the charge's GST category), so a credit of a laundry line is a laundry-service credit
+const docLine=(l:Line,b?:Booking):DocLine=>{const tax=gstLineTax(l.amount,l.taxBps),x=gstSplit(tax),named=l.adjusts&&b?b.lines.find(o=>o.id===l.adjusts):undefined;return {sac:sacOfLine(named??l),bps:l.taxBps,taxable:l.amount,cgst:x.cgst,sgst:x.sgst,label:l.label};};
 /** Credit-note lines are posted on the folio as negative lines; the note credits their positive value. */
-const creditLine=(l:Line):DocLine=>{const d=docLine(l);return {...d,taxable:-d.taxable,cgst:-d.cgst,sgst:-d.sgst};};
+const creditLine=(l:Line,b?:Booking):DocLine=>{const d=docLine(l,b);return {...d,taxable:-d.taxable,cgst:-d.cgst,sgst:-d.sgst};};
 const isCreditLine=(b:Booking,l:Line)=>!!l.approvalId&&!!b.creditNotes?.some(c=>c.approvalId===l.approvalId);
 
 /** The summary for the documents dated from…to (YYYY-MM-DD, inclusive). A folio sample invoice is dated its departure (it is allocated at checkout). */
@@ -62,9 +63,9 @@ export function gstr1Documents(s:State,from:string,to:string):{docs:Gstr1Documen
     for(const [no,ls] of byNo){
       const c=blcState(s).corrections.find(c=>c.status==='Issued'&&c.newInvoiceNo===no);
       const date=c?.decidedAt?.slice(0,10)??b.departure;
-      if(within(date))docs.push({no,series:'INV',supply,lines:ls.map(docLine),meta:{date,party:b.company?.name||b.guest,gstin:b.company?.gstin??'',room:roomOf(b),booking:b.id,source:'folio'}});
+      if(within(date))docs.push({no,series:'INV',supply,lines:ls.map(l=>docLine(l,b)),meta:{date,party:b.company?.name||b.guest,gstin:b.company?.gstin??'',room:roomOf(b),booking:b.id,source:'folio'}});
     }
-    for(const c of b.creditNotes??[])if(within(c.date))notes.push({no:c.no,supply,lines:b.lines.filter(l=>l.approvalId===c.approvalId).map(creditLine),against:b.invoiceNo!,meta:{date:c.date,party:b.company?.name||b.guest,gstin:b.company?.gstin??'',room:roomOf(b),booking:b.id,source:'folio'}});
+    for(const c of b.creditNotes??[])if(within(c.date))notes.push({no:c.no,supply,lines:b.lines.filter(l=>l.approvalId===c.approvalId).map(l=>creditLine(l,b)),against:b.invoiceNo!,meta:{date:c.date,party:b.company?.name||b.guest,gstin:b.company?.gstin??'',room:roomOf(b),booking:b.id,source:'folio'}});
   }
   for(const o of posSlice(s).orders){
     const st=o.settlement;if(!st?.invoiceNo)continue;

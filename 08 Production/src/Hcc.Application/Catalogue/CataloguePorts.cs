@@ -53,7 +53,7 @@ public sealed record PlanReservation(long ReservationId, string Status, string? 
 
 /// <summary>An in-house folio whose room night of the date is posted and that has a plan without its plan line yet.</summary>
 public sealed record PlanNightCandidate(long FolioId, long ReservationId, int MealPlanId, string PlanCode, string GstTreatment, long RoomAmountPaise,
-    int Guests, long? AddOnPaise);
+    int Guests, long? AddOnPaise, long? PrimaryFolioId = null); // SF2B-MEALS20 (SFQ-3): the reservation's primary folio (seq 1), the folio the plan line is addressed to so that the store routes it as extras
 
 /// <summary>Write side (inside the command transaction; master rows locked UPDLOCK + HOLDLOCK).</summary>
 public interface ICatalogueStore
@@ -89,8 +89,8 @@ public interface ICatalogueStore
 
     Task<IReadOnlyList<PlanNightCandidate>> PlanNightCandidatesAsync(ICommandTransaction tx, int propertyId, DateOnly serviceDate, CancellationToken ct = default);
 
-    /// <summary>Records the plan line of a folio night; false when one exists already (repeat-safe).</summary>
-    Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, DateOnly serviceDate, long chargeId, CancellationToken ct = default);
+    /// <summary>Records the plan line of a reservation night (SF2B-MEALS20 fix 4: keyed by reservation + date, so a night moved to another folio gets no second plan line); false when one exists already (repeat-safe).</summary>
+    Task<bool> InsertPlanNightAsync(ICommandTransaction tx, long folioId, long reservationId, DateOnly serviceDate, long chargeId, CancellationToken ct = default);
 }
 
 /// <summary>Read side (own connection).</summary>

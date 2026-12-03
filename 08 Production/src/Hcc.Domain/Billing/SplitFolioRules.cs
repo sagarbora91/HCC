@@ -145,7 +145,7 @@ public static class SplitFolioRules
 
     // SF2B-MOVE · move a posted charge to another folio of the same stay (SFQ-5, owner 2 Dec 2026; SF-CONTRACT deviation 6 rewritten, §4)
     /// <summary>A posted charge as the move rules see it. <paramref name="Reversed"/> = a reversal row exists for it.</summary>
-    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed, int TaxBps = 0);
+    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed, int TaxBps = 0, long? AdjustsChargeId = null); // SF2B-MEALS20: AdjustsChargeId = the charge a discount names (SFQ-20)
 
     /// <summary>The refusal of a move whose line falls in a locked accounting day, GST month or financial year (one typed reason; unlock first). A closed but not locked
     /// business day is allowed: the pair nets to zero there and keeps the date of supply.</summary>
@@ -162,7 +162,7 @@ public static class SplitFolioRules
     }
 
     /// <summary>A live line of the source folio as the leaves-discount check sees it (amount = net, a discount is negative).</summary>
-    public sealed record LiveLine(long ChargeId, ChargeKind Kind, int TaxBps, long AmountPaise);
+    public sealed record LiveLine(long ChargeId, ChargeKind Kind, int TaxBps, long AmountPaise, long? AdjustsChargeId = null); // SF2B-MEALS20: AdjustsChargeId = the charge a discount names (SFQ-20)
 
     /// <summary>After <paramref name="movedChargeIds"/> leave the source folio, it must not hold a live discount without a live charge line at that discount's GST rate,
     /// and its live net must stay at or above zero (SFQ-5 with SFQ-8). <paramref name="sourceLive"/> = the source folio's live lines before the move (no reversal, not reversed).
@@ -173,7 +173,10 @@ public static class SplitFolioRules
         ArgumentNullException.ThrowIfNull(movedChargeIds);
         var left = sourceLive.Where(l => !movedChargeIds.Contains(l.ChargeId)).ToList();
         var stranded = left.Sum(l => l.AmountPaise) < 0
-            || left.Any(d => d.Kind == ChargeKind.Discount && !left.Any(c => c.Kind != ChargeKind.Discount && c.Kind != ChargeKind.Correction && c.TaxBps == d.TaxBps));
+            // SF2B-MEALS20 (SFQ-20): a discount that names its charge is stranded exactly when that charge leaves; a discount without a link keeps the stage-1 rule (any live charge at its rate)
+            || left.Any(d => d.Kind == ChargeKind.Discount && (d.AdjustsChargeId is { } named
+                ? !left.Any(c => c.ChargeId == named)
+                : !left.Any(c => c.Kind != ChargeKind.Discount && c.Kind != ChargeKind.Correction && c.TaxBps == d.TaxBps)));
         if (stranded)
             throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLeavesDiscount, "This charge has a discount on the same folio. Move the discount with it (name it), or the folio would be left with a discount and nothing to reduce.");
     }
@@ -208,6 +211,8 @@ public static class SplitFolioRules
             if (l.Kind == ChargeKind.Correction) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "A credit note or correction line follows its original: it cannot be moved on its own.");
             if (i == 0 && l.Kind == ChargeKind.Discount) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "A discount moves with the line it reduces: name it when you move that line.");
             if (i > 0 && l.Kind != ChargeKind.Discount) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "Only a discount line moves with the charge it reduces.");
+            if (i > 0 && l.AdjustsChargeId is { } named && named != lines[0].ChargeId) // SF2B-MEALS20 (SFQ-20): the discount's own link
+                throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "That discount reduces another line: it moves only with the charge it names.");
             if (i > 0 && l.TaxBps != lines[0].TaxBps)
                 throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveDiscountRate, "A discount moves with a charge only at the same GST rate as the charge (a discount at another rate would leave a mixed-rate discount on a folio).");
             if (lines.Take(i).Any(x => x.ChargeId == l.ChargeId)) throw Refuse(HccErrorCode.VALIDATION, MoveLine, "A line is named twice.");

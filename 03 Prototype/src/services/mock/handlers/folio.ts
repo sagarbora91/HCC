@@ -4,10 +4,10 @@
 import type {Handler,Kit} from '../commands';
 import {HccError} from '../../../domain/errors';
 import {deskCheckoutLate} from './desk'; // LF-DESK
-import type {Approval,Booking,Receipt} from '../../../domain/types';
+import type {Approval,Booking,Line,Receipt} from '../../../domain/types'; // SF2B-MEALS20: Line
 import {money,addDays} from '../../../domain/money';
 import {totals} from '../../../domain/selectors';
-import {gstForCharge,gstCategoryOfLabel,gstForFolioAdjustment,gstExactPieces,GST_CHARGE_CATEGORIES,gstAdjustmentMixed,GST_ADJUSTMENT_MIXED_MSG} from '../../../domain/gst'; // F8-INT: H2
+import {gstForCharge,gstCategoryOfLabel,gstForFolioAdjustment,gstExactPieces,GST_CHARGE_CATEGORIES,gstAdjustmentMixed,GST_ADJUSTMENT_MIXED_MSG,gstAdjustableLine,gstLineRemaining,GST_ADJUST_LINE_MSG,GST_ADJUST_CAP_MSG} from '../../../domain/gst'; // F8-INT: H2; SF2B-MEALS20
 import {rbacCanDiscount,rbacDiscountLimit,rbacApprovalLimit,rbacCanRequestCorrection,RBAC_OWNER_DECIDES} from '../../../domain/streams/rbac';
 import {cbIsLocked,cbLockedMessage} from '../../../domain/streams/cashbook';
 import {mnyMethod,mnyMethodFor,mnyIsDrawer,mnySameMethod} from '../../../domain/streams/money-master';
@@ -50,6 +50,40 @@ function sfCompanyCreditCheck(k:Kit,x:Booking,folio:string,amount:number){
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN end
+// SF2B-MEALS20 · line-by-line discount and credit note (owner 2 Dec 2026, SFQ-20; for the CA). On a folio with no room night and several GST rates the command names the
+// charge it reduces (`lineId`; a credit note may name several with an amount each): the adjustment takes that charge's own taxBps, is capped by what is left of that charge
+// and carries the link (`Line.adjusts`). Anywhere else a named line is allowed too; with no line named a room-night or single-rate folio keeps today's rule, and a mixed-rate
+// no-room folio is refused (SF_ADJUST_PICK_LINE). Run when requested and again when approved. Server twins: BillingService.PostDiscountAsync, InvoiceService + CreditNoteRules.
+function adjustLine(k:Kit,xv:Booking,lineId:unknown,amount:number):Line|undefined{
+  const id=String(lineId??'').trim();
+  if(!id){if(gstAdjustmentMixed(xv))sfFail('VALIDATION','SF_ADJUST_PICK_LINE',GST_ADJUSTMENT_MIXED_MSG);return undefined;}
+  const l=gstAdjustableLine(xv,id);
+  if(!l)sfFail('VALIDATION','SF_ADJUST_LINE',GST_ADJUST_LINE_MSG);
+  if(amount>gstLineRemaining(xv,l!).net)sfFail('VALIDATION','SF_ADJUST_CAP',GST_ADJUST_CAP_MSG);
+  void k;return l;
+}
+/** CAT_DISCOUNT above its reason's approval threshold files the approval itself: the same folio and line checks as DISCOUNT, so the request carries `folio` and `lineId` (checked again at the approval). */
+export function discountApprovalMeta(k:Kit,x:Booking):{folio?:string;lineId?:string}{
+  const fol=sfIsSplit(x)?cmdFolio(k,x,sfRouteTarget(x,'room')):SF_PRIMARY,adj=adjustLine(k,sfView(x,fol),k.cmd.lineId,k.cmd.amount);
+  return {...(sfIsSplit(x)?{folio:fol}:{}),...(adj?{lineId:adj.id}:{})};
+}
+type CnPart={line?:Line;amount:number};
+/** The parts of a credit note: one per named line (own rate, own cap), or one unnamed part when no line is named. */
+function creditParts(k:Kit,xv:Booking,total:number,named:unknown,lineId:unknown):CnPart[]{
+  const list=Array.isArray(named)?(named as {lineId?:unknown;amount?:unknown}[]):String(lineId??'').trim()?[{lineId,amount:total}]:[];
+  if(!list.length){adjustLine(k,xv,undefined,total);return [{amount:total}];}
+  const seen=new Set<string>(),parts:CnPart[]=[];
+  for(const e of list){
+    const id=String(e?.lineId??'').trim(),amount=Number(e?.amount);
+    if(seen.has(id))sfFail('VALIDATION','SF_ADJUST_TWICE','Name each line once.');
+    seen.add(id);
+    k.assert(Number.isSafeInteger(amount)&&amount>0,'Each line needs an amount above zero.');
+    parts.push({line:adjustLine(k,xv,id,amount),amount});
+  }
+  if(parts.reduce((a,p)=>a+p.amount,0)!==total)sfFail('VALIDATION','SF_ADJUST_SUM','The credit note amount must equal the sum of the amounts named for its lines.');
+  return parts;
+}
+// /SF2B-MEALS20
 import {strCanApprove,strRefusal,strOverThreshold,strThresholdBps,strAgreedRate} from '../../../domain/streams/stay-rate'; // LF-RATE (+ AF2-CTL01)
 import {strApply} from './stay-rate'; // LF-RATE
 import {blcExecute} from './bill-correction'; // LF-BILL
@@ -188,14 +222,14 @@ const DISCOUNT:Handler=k=>{
   const x=b();financial(x);positive(cmd.amount);assert(cmd.reason?.trim(),'A reason is required.');
   const fol=sfIsSplit(x)?cmdFolio(k,x,sfRouteTarget(x,'room')):SF_PRIMARY,xv=sfView(x,fol); // F8-SF-DOMAIN: cap = that folio's net
   assert(cmd.amount<=totals(xv).net,'Discount cannot exceed existing net charges.');
-  assert(!gstAdjustmentMixed(xv),GST_ADJUSTMENT_MIXED_MSG); // F8-INT (H2)
+  const adj=adjustLine(k,xv,cmd.lineId,cmd.amount); // F8-INT (H2) → SF2B-MEALS20 (SFQ-20): a mixed-rate folio with no room night needs the line named
   const limit=rbacDiscountLimit(s,uid);
   if(limit!==undefined&&cmd.amount>limit){
     assert(!pendingOf(k,x,'discount',fol),'A discount request is already pending.','INVALID_TRANSITION');
-    request(k,x,{amount:cmd.amount,reason:cmd.reason,kind:undefined,...(sfIsSplit(x)?{meta:{command:'APPROVAL',folio:fol}}:{})}); // F8-SF-DOMAIN: meta.folio
+    request(k,x,{amount:cmd.amount,reason:cmd.reason,kind:undefined,...(sfIsSplit(x)||adj?{meta:{command:'APPROVAL',...(sfIsSplit(x)?{folio:fol}:{}),...(adj?{lineId:adj.id}:{})}}:{})}); // F8-SF-DOMAIN: meta.folio; SF2B-MEALS20: meta.lineId
     return x.id+' · approval requested';
   }
-  x.lines.push({id:id('discount'),label:'Discount · '+cmd.reason,amount:-cmd.amount,date:s.date,kind:'discount',taxBps:gstForFolioAdjustment(s,xv,s.date).bps,...stamp(x,fol)});x.version++; // F8-SF-DOMAIN
+  x.lines.push({id:id('discount'),label:'Discount · '+cmd.reason,amount:-cmd.amount,date:s.date,kind:'discount',taxBps:adj?adj.taxBps:gstForFolioAdjustment(s,xv,s.date).bps,...(adj?{adjusts:adj.id}:{}),...stamp(x,fol)});x.version++; // F8-SF-DOMAIN; SF2B-MEALS20
   return x.id+' · discount posted';
 };
 
@@ -289,10 +323,11 @@ const CREDIT_NOTE:Handler=k=>{
   // F8-SF-DOMAIN · CREDIT_NOTE {folio?}: cap = that folio's net, target = that folio's invoice (SF-CONTRACT §6)
   const fol=sfIsSplit(x)?cmdFolio(k,x):SF_PRIMARY,xv=sfView(x,fol);
   assert(cmd.amount<=totals(xv).net,'Credit note cannot exceed the net charges on this folio.');
-  assert(!gstAdjustmentMixed(xv),GST_ADJUSTMENT_MIXED_MSG); // F8-INT (H2)
+  const parts=creditParts(k,xv,cmd.amount,cmd.lines,cmd.lineId); // F8-INT (H2) → SF2B-MEALS20 (SFQ-20): one part per named line; a mixed-rate folio with no room night needs the lines named
   assert(!pendingOf(k,x,'credit-note',fol),'A credit-note request is already pending.','INVALID_TRANSITION');
   if(sfIsSplit(x))assert(xv.invoiceNo,`Folio ${fol} has no tax invoice (it has no posted line, or the invoice is not issued yet): nothing to credit.`,'INVALID_TRANSITION');
-  const a=request(k,x,{amount:cmd.amount,reason:String(cmd.reason).trim(),kind:'credit-note',target:xv.invoiceNo,...(sfIsSplit(x)?{meta:{command:'APPROVAL',folio:fol}}:{})});
+  const named=parts.filter(p=>p.line).map(p=>({lineId:p.line!.id,amount:p.amount})); // SF2B-MEALS20
+  const a=request(k,x,{amount:cmd.amount,reason:String(cmd.reason).trim(),kind:'credit-note',target:xv.invoiceNo,...(sfIsSplit(x)||named.length?{meta:{command:'APPROVAL',...(sfIsSplit(x)?{folio:fol}:{}),...(named.length?{lines:named}:{})}}:{})});
   // F8-SF-DOMAIN end
   return `${x.id} · credit note ${money(cmd.amount)} requested · ${a.id}`;
 };
@@ -320,8 +355,8 @@ const APPROVAL:Handler=k=>{
       financial(x!);stale();
       const fol=sfIsSplit(x!)?metaFolio(a!):SF_PRIMARY,xv=sfView(x!,fol); // F8-SF-DOMAIN: the folio named at the request
       assert(totals(xv).net>=a!.amount,'Discount exceeds the current charges.');
-      assert(!gstAdjustmentMixed(xv),GST_ADJUSTMENT_MIXED_MSG); // F8-INT (H2)
-      x!.lines.push({id:id('discount'),label:'Approved discount · '+a!.reason,amount:-a!.amount,date:s.date,kind:'discount',taxBps:gstForFolioAdjustment(s,xv,s.date).bps,...stamp(x!,fol)});x!.version++;
+      const adj=adjustLine(k,xv,(a!.meta as Record<string,unknown>|undefined)?.lineId,a!.amount); // F8-INT (H2) → SF2B-MEALS20 (SFQ-20): the line named at the request, checked again
+      x!.lines.push({id:id('discount'),label:'Approved discount · '+a!.reason,amount:-a!.amount,date:s.date,kind:'discount',taxBps:adj?adj.taxBps:gstForFolioAdjustment(s,xv,s.date).bps,...(adj?{adjusts:adj.id}:{}),...stamp(x!,fol)});x!.version++;
     }else if(kind==='refund'){
       assert(x,'Booking not found.','NOT_FOUND');stale();
       const r=x!.receipts.find(r=>r.id===a!.target);assert(r,'The original receipt no longer exists.','NOT_FOUND');
@@ -362,14 +397,26 @@ const APPROVAL:Handler=k=>{
       assert(x&&x.status==='Departed','A credit note applies only to a departed stay.','INVALID_TRANSITION');stale();
       const fol=sfIsSplit(x!)?metaFolio(a!):SF_PRIMARY,xv=sfView(x!,fol); // F8-SF-DOMAIN: the credited folio (SF-CONTRACT §6); identity on a single-folio stay
       assert(a!.amount<=totals(xv).net,'Credit note cannot exceed the net charges on this folio.');
-      assert(!gstAdjustmentMixed(xv),GST_ADJUSTMENT_MIXED_MSG); // F8-INT (H2)
+      const parts=creditParts(k,xv,a!.amount,(a!.meta as Record<string,unknown>|undefined)?.lines,undefined); // F8-INT (H2) → SF2B-MEALS20 (SFQ-20): the lines named at the request, checked again
       const no=fdmAllocate(s,'CRN'); // MA-5: numbering series (seeded CRN series continues s.creditNoteSeqC)
-      const lid=id('credit'),bps=gstForFolioAdjustment(s,xv,s.date).bps,t=totals(xv);
-      // A03a-04: crediting the folio's whole remaining net, all at the credit's rate, credits exactly the tax still on it (never a paisa
-      // more after an earlier credit whose tax was exactly half a paisa): pieces that each follow the per-line rule.
-      const whole=a!.amount===t.net&&xv.lines.every(l=>l.taxBps===bps);
-      const pieces=(whole&&gstExactPieces(-a!.amount,bps,-t.tax))||[-a!.amount];
-      pieces.forEach((amount,i)=>x!.lines.push({id:i?id('credit'):lid,label:`Credit note ${no} · ${a!.reason}`,amount,date:s.date,kind:'adjustment',taxBps:bps,approvalId:a!.id,...stamp(x!,fol)}));
+      let lid='';
+      const post=(amount:number,bps:number,adjusts?:string)=>{const cid=id('credit');if(!lid)lid=cid;
+        x!.lines.push({id:cid,label:`Credit note ${no} · ${a!.reason}`,amount,date:s.date,kind:'adjustment',taxBps:bps,approvalId:a!.id,...(adjusts?{adjusts}:{}),...stamp(x!,fol)});};
+      for(const p of parts){
+        if(p.line){
+          // SF2B-MEALS20: one credit line per named charge, at that charge's own rate (tax half away from zero per line); crediting a charge's whole remainder credits exactly the tax still on it (A03a-04)
+          const rem=gstLineRemaining(xv,p.line),bps=p.line.taxBps;
+          const pieces=(p.amount===rem.net&&gstExactPieces(-p.amount,bps,-rem.tax))||[-p.amount];
+          pieces.forEach(amount=>post(amount,bps,p.line!.id));
+          continue;
+        }
+        const bps=gstForFolioAdjustment(s,xv,s.date).bps,t=totals(xv);
+        // A03a-04: crediting the folio's whole remaining net, all at the credit's rate, credits exactly the tax still on it (never a paisa
+        // more after an earlier credit whose tax was exactly half a paisa): pieces that each follow the per-line rule.
+        const whole=p.amount===t.net&&xv.lines.every(l=>l.taxBps===bps);
+        const pieces=(whole&&gstExactPieces(-p.amount,bps,-t.tax))||[-p.amount];
+        pieces.forEach(amount=>post(amount,bps));
+      }
       (x!.creditNotes??=[]).push({id:id('CN'),no,amount:a!.amount,reason:a!.reason,date:s.date,approvalId:a!.id,lineId:lid,...(sfIsSplit(x!)?{folio:fol}:{})});
       x!.version++;a!.status='Executed';a!.meta={...a!.meta,creditNote:no};extra=' · '+no+' issued';
     }

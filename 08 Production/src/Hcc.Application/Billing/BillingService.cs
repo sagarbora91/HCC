@@ -266,16 +266,17 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
                 {
                     if (!f.IsOpen) throw Invalid("This booking is no longer open.");
                     if (amount > figures.Net) throw HccException.Validation("Discount cannot exceed existing net charges.");
+                    var named = LineAdjustmentRules.CheckDiscount(await store.IsSplitStayAsync(tx, f.FolioId, ct2).ConfigureAwait(false), lines, req.LineChargeId, amount); // SF2B-MEALS20 (SFQ-20): the named line, its cap, or the refusal of a mixed-rate folio
                     var withinLimit = await WithinLimitAsync(caller, BillingPermissions.Discount, amount, ct2).ConfigureAwait(false);
                     if (withinLimit)
                     {
-                        var (chargeId, version) = await PostDiscountAsync(tx, caller, f, amount, "Discount · " + reason, null, ct2).ConfigureAwait(false);
+                        var (chargeId, version) = await PostDiscountAsync(tx, caller, f, amount, "Discount · " + reason, null, named, ct2).ConfigureAwait(false);
                         await tx.AuditAsync("DISCOUNT_POSTED", Target("folio", f.FolioId), $"{amount} · {reason} · within limit", ct2).ConfigureAwait(false);
                         return new AdjustmentResult("Posted", null, null, chargeId, version);
                     }
 
                     if (Pending(AdjustmentAction.Discount)) throw Invalid("A discount request is already pending.");
-                    (targetKind, targetId) = ("folio", f.FolioId);
+                    (targetKind, targetId) = named is null ? ("folio", f.FolioId) : ("charge", named.ChargeId); // SF2B-MEALS20: a line-by-line discount names its charge as the approval's target
                     break;
                 }
 
@@ -384,7 +385,8 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
                 {
                     if (!f.IsOpen) throw Invalid("This booking is no longer open.");
                     if (a.Amount > figures.Net) throw HccException.Validation("Discount exceeds the current charges.");
-                    var (chargeId, version) = await PostDiscountAsync(tx, caller, f, a.Amount, "Approved discount · " + a.Reason, a.ApprovalId, ct2).ConfigureAwait(false);
+                    var named = LineAdjustmentRules.CheckDiscount(await store.IsSplitStayAsync(tx, f.FolioId, ct2).ConfigureAwait(false), lines, a.TargetKind == "charge" ? a.TargetId : null, a.Amount); // SF2B-MEALS20 (SFQ-20): checked again at the approval
+                    var (chargeId, version) = await PostDiscountAsync(tx, caller, f, a.Amount, "Approved discount · " + a.Reason, a.ApprovalId, named, ct2).ConfigureAwait(false);
                     folioVersion = version;
                     change = new ApprovalChange(ApprovalStatus.Executed, caller.PrincipalId, now, decisionReason, caller.PrincipalId, now, chargeId);
                     break;
@@ -701,15 +703,21 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
     }
 
     private async Task<(long ChargeId, string Version)> PostDiscountAsync(ICommandTransaction tx, Caller caller, FolioHeader f, Paise amount, string label,
-        long? approvalId, CancellationToken ct)
+        long? approvalId, PostedLine? named, CancellationToken ct)
     {
         // A discount is a negative line posted before tax (DEC-039) that reduces the room supply: it takes the GST rate of that date's
         // room-night line, else the latest earlier one, else the folio's latest, else the room rule at the booked rate (prototype
         // gstForFolioAdjustment; apportionment across mixed-rate folios: CA to confirm).
-        var g = await AdjustmentRateAsync(tx, caller, f, ct).ConfigureAwait(false);
+        GstRate g;
+        if (named is not null) // SF2B-MEALS20 (SFQ-20): a named line gives the discount that charge's own rate snapshot (category and ITC as that charge)
+        {
+            var snap = gstSnapshots is null ? null : await gstSnapshots.FindAsync(tx, named.ChargeId, ct).ConfigureAwait(false);
+            g = new GstRate(named.TaxBps, snap?.Itc ?? false, snap?.Category ?? GstCategory.Other, "Follows the rate of the named line");
+        }
+        else g = await AdjustmentRateAsync(tx, caller, f, ct).ConfigureAwait(false);
         var bps = g.Bps;
         var line = new NewCharge(f.FolioId, ChargeKind.Discount, f.BusinessDate, Clip(label, 200), -amount, bps, GstMath.LineTax(-amount, bps), null, approvalId, caller.PrincipalId, Now,
-            ExplicitFolio: true); // F8-INT: a discount stays on the folio whose net capped it and whose rate it took (SF-CONTRACT §3 discount)
+            ExplicitFolio: true, AdjustsChargeId: named?.ChargeId); // F8-INT: a discount stays on the folio whose net capped it and whose rate it took (SF-CONTRACT §3 discount); SF2B-MEALS20: the link
         var id = await store.InsertChargeAsync(tx, line, ct).ConfigureAwait(false);
         await RecordGstAsync(tx, id, g, line.Tax, ct).ConfigureAwait(false);
         var version = await store.TouchFolioAsync(tx, f.FolioId, ct).ConfigureAwait(false);
@@ -731,12 +739,12 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
 
         // F8-INT (money review H2, prototype twin gstAdjustmentMixed): a folio of a split stay without room nights takes the one rate its lines
         // share; with mixed rates there is no single adjustment rate (CA apportionment, SFQ-20) and the discount is refused.
-        if (split is not null && await split.LockStayAsync(tx, caller.PropertyId, f.ReservationId, ct).ConfigureAwait(false) is { Snapshot.IsSplit: true })
+        // SF2B-MEALS20 (SFQ-20): the refusal is typed and tells the user to pick the line (a discount that names a line never gets here); the split test is a plain read (the folio is locked).
+        if (await store.IsSplitStayAsync(tx, f.FolioId, ct).ConfigureAwait(false))
         {
             var rates = lines.Where(l => l.Kind is not ChargeKind.Correction && l.ReversesChargeId is null && !lines.Any(r => r.ReversesChargeId == l.ChargeId))
                 .Select(l => l.TaxBps).Distinct().ToList();
-            if (rates.Count > 1)
-                throw Invalid("This folio has no room night and its lines carry different GST rates: a discount on it has no single GST rate. Ask the Owner (SFQ-20: apportionment is for the CA).");
+            if (rates.Count > 1) throw LineAdjustmentRules.PickLineRefusal();
             if (rates.Count == 1) return new GstRate(rates[0], false, GstCategory.Other, "Follows the rate of the folio's lines");
         }
 
