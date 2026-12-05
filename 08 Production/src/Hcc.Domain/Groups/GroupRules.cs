@@ -242,7 +242,8 @@ public static class GroupEstimate
     /// Estimated unpaid value of a stay: posted lines + unposted agreed nights (GST per night), less net payments (payments − refunds;
     /// company credit stays owed). Departed stays add no unposted nights. Never below zero.
     /// </summary>
-    public static Paise Exposure(string status, IReadOnlyCollection<PostedLine> posted, IReadOnlyCollection<(DateOnly Night, Paise Rate, int Bps)> agreed, Paise netPaid)
+    public static Paise Exposure(string status, IReadOnlyCollection<PostedLine> posted, IReadOnlyCollection<(DateOnly Night, Paise Rate, int Bps)> agreed, Paise netPaid,
+        IReadOnlyCollection<(DateOnly Night, Paise Net, Paise Tax)>? planLines = null)
     {
         ArgumentNullException.ThrowIfNull(posted);
         ArgumentNullException.ThrowIfNull(agreed);
@@ -258,6 +259,15 @@ public static class GroupEstimate
                 net += rate;
                 tax += GstMath.LineTax(rate, bps);
             }
+
+            // SF2B-ESTIMATE (meals20 audit finding 3): the meal-plan lines of the nights not yet posted (the caller already left out nights with a live room line on any folio
+            // or a plan line already posted; amounts and tax computed per line, half away from zero), as the prototype's sfFolioExposure counts them.
+            if (planLines is not null)
+                foreach (var (_, pnet, ptax) in planLines)
+                {
+                    net += pnet;
+                    tax += ptax;
+                }
         }
 
         var owed = net + tax - netPaid;

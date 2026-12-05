@@ -87,6 +87,26 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
                               AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id))
          ORDER BY n.reservation_id, n.night;
         -- F8-SF-DOMAIN end
+        -- SF2B-ESTIMATE (meals20 audit finding 3): the meal-plan line of every night not yet posted, for THIS company folio only: a SEPARATE plan (MAP, AP) while the folio holds `extras`,
+        -- a BUNDLED plan (CP) while it holds `room` (routes = highest seq, as above). Nights with a live room line on any folio, or with a plan line already posted (bill.meal_plan_night), are
+        -- not unposted. The price is the dated one (PostMealPlanNights); guests = max(1, adults + children). The GST is taken by the application layer (food rate / room slab of rate + add-on).
+        SELECT n.reservation_id, n.night, ISNULL(pp.amount_paise, 0), CASE WHEN r.adults + r.children < 1 THEN 1 ELSE r.adults + r.children END,
+               CASE WHEN m.gst_treatment = 'bundled' THEN 1 ELSE 0 END, n.rate_paise
+          FROM @s s
+          JOIN inv.reservation r ON r.reservation_id = s.reservation_id
+          JOIN inv.reservation_night n ON n.reservation_id = s.reservation_id
+          JOIN bill.reservation_meal_plan rm ON rm.reservation_id = s.reservation_id
+          JOIN bill.meal_plan m ON m.meal_plan_id = rm.meal_plan_id
+          CROSS APPLY (SELECT TOP (1) p.amount_paise FROM bill.meal_plan_price p WHERE p.meal_plan_id = m.meal_plan_id AND p.effective_from <= n.night ORDER BY p.effective_from DESC) pp
+         WHERE s.folio_id IS NOT NULL AND r.status <> 'Departed' AND pp.amount_paise > 0
+           AND (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = CASE WHEN m.gst_treatment = 'bundled' THEN 'room' ELSE 'extras' END
+                 ORDER BY fr.seq DESC) = s.folio_id
+           AND NOT EXISTS (SELECT 1 FROM bill.charge x JOIN bill.folio xf ON xf.folio_id = x.folio_id
+                            WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night
+                              AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id))
+           AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night mn WHERE mn.reservation_id = n.reservation_id AND mn.service_date = n.night)
+         ORDER BY n.reservation_id, n.night;
+        -- /SF2B-ESTIMATE
         SELECT g.group_id FROM grp.group_account g WHERE g.company_id = @c AND g.property_id = @p AND g.status = 'Open' ORDER BY g.group_id;
         """;
 
@@ -132,10 +152,15 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
         while (await rd.ReadAsync(ct).ConfigureAwait(false))
             nights.Add((rd.GetInt64(0), D(rd, 1), new Paise(rd.GetInt64(2)), rd.GetInt32(3)));
         await rd.NextResultAsync(ct).ConfigureAwait(false);
+        var plans = new List<(long ReservationId, CompanyPlanNight Row)>();
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+            plans.Add((rd.GetInt64(0), new CompanyPlanNight(D(rd, 1), rd.GetInt64(2), Convert.ToInt32(rd.GetValue(3), System.Globalization.CultureInfo.InvariantCulture), rd.GetInt32(4) == 1, rd.GetInt64(5))));
+        await rd.NextResultAsync(ct).ConfigureAwait(false);
         var groups = new List<long>();
         while (await rd.ReadAsync(ct).ConfigureAwait(false)) groups.Add(rd.GetInt64(0));
         var stays = heads.Select(h => new CompanyStayRow(h.Id, h.No, h.Guest, h.Status, lines.Where(l => l.ReservationId == h.Id).Select(l => l.Line).ToList(), h.Paid, h.Credit,
-            nights.Where(n => n.ReservationId == h.Id).Select(n => (n.Night, n.Rate, n.Bps)).ToList())).ToList();
+            nights.Where(n => n.ReservationId == h.Id).Select(n => (n.Night, n.Rate, n.Bps)).ToList(),
+            plans.Where(p => p.ReservationId == h.Id).Select(p => p.Row).ToList())).ToList();
         return new CompanyCreditFacts(businessDate, credits, payments, stays, groups);
     }
 

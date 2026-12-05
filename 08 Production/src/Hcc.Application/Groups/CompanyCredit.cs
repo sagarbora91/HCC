@@ -2,6 +2,7 @@ using System.Globalization;
 using Hcc.Application.Access;
 using Hcc.Application.Closing;
 using Hcc.Application.Commands;
+using Hcc.Application.Tax;
 using Hcc.Contracts;
 using Hcc.Contracts.Accounting;
 using Hcc.Contracts.Groups;
@@ -9,6 +10,7 @@ using Hcc.Domain.Billing;
 using Hcc.Domain.Errors;
 using Hcc.Domain.Groups;
 using Hcc.Domain.Money;
+using Hcc.Domain.Tax;
 
 namespace Hcc.Application.Groups;
 
@@ -30,7 +32,14 @@ public sealed record CompanyPaymentRow(long PaymentId, DateOnly BusinessDate, st
 /// folio (to the company's receivable, or a group master's transfer) and the agreed nights (P2 snapshot: rate + GST rate).
 /// </summary>
 public sealed record CompanyStayRow(long ReservationId, string PublicNo, string Guest, string Status, IReadOnlyList<PostedLine> Lines, Paise GuestPaid,
-    Paise CompanyCredit, IReadOnlyList<(DateOnly Night, Paise Rate, int Bps)> Agreed);
+    Paise CompanyCredit, IReadOnlyList<(DateOnly Night, Paise Rate, int Bps)> Agreed, IReadOnlyList<CompanyPlanNight>? PlanNights = null);
+
+/// <summary>
+/// SF2B-ESTIMATE: one unposted night of a split stay whose meal-plan line belongs to THIS company folio (a separate plan while the folio holds <c>extras</c>, a bundled plan while it
+/// holds <c>room</c>). <paramref name="AddOnPaise"/> = the plan's dated price per head, <paramref name="Guests"/> = max(1, adults + children), <paramref name="NightRatePaise"/> = the
+/// agreed night's rate (the basis of the composite slab of a bundled plan).
+/// </summary>
+public sealed record CompanyPlanNight(DateOnly Night, long AddOnPaise, int Guests, bool Bundled, long NightRatePaise);
 
 /// <summary>Everything the exposure of one company needs, read in one batch (inside the command transaction or on the store's own connection).</summary>
 public sealed record CompanyCreditFacts(DateOnly BusinessDate, IReadOnlyList<CompanyCreditReceiptRow> Credits, IReadOnlyList<CompanyPaymentRow> Payments,
@@ -70,7 +79,7 @@ public interface ICompanyCreditGuard
 /// <see cref="ICommandRunner"/> (Idempotency-Key, audit, outbox: <c>CompanyPaymentRecorded</c>, booked by accounting as Dr tender · Cr company receivables).
 /// </summary>
 public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies, ICompanyCreditStore store, IGroupStore groups, IAccessPolicy policy,
-    TimeProvider clock, IBusinessDayGuard? days = null, MoneyMasters.IPaymentMethodSource? methods = null) : ICompanyCreditGuard
+    TimeProvider clock, IBusinessDayGuard? days = null, MoneyMasters.IPaymentMethodSource? methods = null, IGstRateResolver? gst = null) : ICompanyCreditGuard
 {
     public const string OpPayment = "RecordCompanyPayment";
 
@@ -99,7 +108,8 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
         var stays = Paise.Zero;
         foreach (var s in f.Stays)
         {
-            var e = GroupEstimate.Exposure(s.Status, s.Lines, s.Agreed, s.GuestPaid + s.CompanyCredit);
+            var (agreed, planLines) = await WithPlanAsync(tx, propertyId, s, ct).ConfigureAwait(false);
+            var e = GroupEstimate.Exposure(s.Status, s.Lines, agreed, s.GuestPaid + s.CompanyCredit, planLines);
             items.Add(new CompanyExposureItem("stay", s.ReservationId, s.PublicNo, e));
             stays += e;
         }
@@ -115,6 +125,34 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
         }
 
         return new CompanyExposure(receivable < Paise.Zero ? Paise.Zero : receivable, stays, masters, items);
+    }
+
+    /// <summary>
+    /// SF2B-ESTIMATE: the unposted nights' plan lines of a company folio, priced as they will be posted (<c>PostMealPlanNights</c>): a separate plan = add-on × heads + tax at the food rate of the
+    /// night; a bundled plan = add-on × heads + tax at the room slab of (night rate + add-on), and the night itself takes that slab too. Without a GST resolver (test wiring) nothing is added.
+    /// </summary>
+    private async Task<(IReadOnlyList<(DateOnly Night, Paise Rate, int Bps)> Agreed, IReadOnlyList<(DateOnly Night, Paise Net, Paise Tax)>? Plan)> WithPlanAsync(ICommandTransaction? tx,
+        int propertyId, CompanyStayRow s, CancellationToken ct)
+    {
+        if (gst is null || s.PlanNights is not { Count: > 0 } plan) return (s.Agreed, null);
+        var agreed = s.Agreed.ToList();
+        var lines = new List<(DateOnly, Paise, Paise)>();
+        foreach (var n in plan)
+        {
+            var amount = new Paise(checked(n.AddOnPaise * n.Guests));
+            if (amount <= Paise.Zero) continue;
+            int bps;
+            if (n.Bundled)
+            {
+                bps = (await gst.RoomNightAsync(tx, propertyId, n.Night, new Paise(n.NightRatePaise) + amount, ct).ConfigureAwait(false)).Bps;
+                var i = agreed.FindIndex(a => a.Night == n.Night);
+                if (i >= 0) agreed[i] = (agreed[i].Night, agreed[i].Rate, bps);
+            }
+            else bps = (await gst.ChargeAsync(tx, propertyId, n.Night, GstCategory.Food, ct).ConfigureAwait(false)).Bps;
+            lines.Add((n.Night, amount, GstMath.LineTax(amount, bps)));
+        }
+
+        return (agreed, lines);
     }
 
     /// <summary>A group master's exposure: member lines already routed to the master + attrition with GST − master receipts; never below 0.</summary>

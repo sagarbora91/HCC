@@ -1,0 +1,158 @@
+using System.Globalization;
+using System.Net;
+using Hcc.Contracts;
+using Hcc.Contracts.Billing;
+using Hcc.Contracts.Catalogue;
+using Hcc.Contracts.Groups;
+using Hcc.Contracts.Inventory;
+using Hcc.Contracts.Reservations;
+using Hcc.Contracts.Stays;
+using Hcc.Integration.Tests.Harness;
+
+namespace Hcc.Integration.Tests;
+
+/// <summary>
+/// [SF2B-ESTIMATE] meals20 audit finding 3, over HTTP on SQL Server: the server's estimate of a company folio (<c>SqlCompanyCreditStore</c> → <c>CompanyCredit</c>) adds the meal-plan line
+/// of every night not yet posted, so the posting guard is as strict as the prototype's <c>sfFolioExposure</c>. Stay: room 201, 24-27 Oct 2026 (3 nights of 3,000 + 5 % = 3,150 each,
+/// 9,450 in all), a plan priced from 24 Oct. Separate plan SEPX (MAP-like, 200 per guest night, food rate 5 %): only to the folio holding `extras`. Bundled plan CPX (CP-like): with the
+/// night, to the folio holding `room`, at the room slab of (rate + add-on). Fictional data; company GSTINs 27AAPFU0939F1ZV and 27AABCM4521K1ZI.
+/// </summary>
+[Trait("Category", "Sql")]
+public sealed class Sf2bEstimateTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private const string GstinX = "27AAPFU0939F1ZV", GstinY = "27AABCM4521K1ZI";
+    private const long ThreeNights = 945_000;
+
+    private sealed record Stay(long ReservationId, CheckInResult CheckIn, long FolioA, long FolioB, long FolioC, long CompanyX, long CompanyY);
+
+    /// <summary>In-house stay; company folio B (company X) takes <paramref name="routesB"/>; optionally a company folio C (company Y) takes <paramref name="routesC"/>. Nothing posted.</summary>
+    private static async Task<Stay> OpenAsync(HccServer s, EndToEndTests.Staff staff, string phone, string[] routesB, string? code, string gst, long addOnPaise, string[]? routesC = null, long limitX = 50_000_000)
+    {
+        var room = await s.CountAsync("SELECT room_id FROM inv.room WHERE room_no = '201'", Ct);
+        var guest = "Estimate Guest (fictional)";
+        var quote = await Wire.CommandAsync<QuoteResult>(staff.Reception, "QuoteStay", new QuoteStayRequest("2026-10-24", "2026-10-27", 1, 0, room), Ct);
+        var booking = await Wire.CommandAsync<ReservationResult>(staff.Reception, "CreateReservation", new CreateReservationRequest(quote.QuoteId, quote.Version, new GuestInput(guest, phone), room), Ct);
+        var details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        await Wire.CommandAsync<RegisterGuestResult>(staff.Reception, "RegisterGuest", new RegisterGuestRequest(booking.ReservationId, details.Version,
+            new GuestDraftDto(guest, phone, Address: "4 Ganj Golai, Latur (fictional)", Nationality: "Indian", IdType: "Aadhaar", IdLast4: "1601")), Ct);
+        details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        var stay = await Wire.CommandAsync<CheckInResult>(staff.Reception, "CheckIn", new CheckInRequest(booking.ReservationId, details.Version), Ct);
+        var x = await Wire.CommandAsync<CompanyResult>(staff.Owner, "SaveCompany", new SaveCompanyRequest(null, null, "Deccan Agro Ltd (fictional)", GstinX, City: "Latur", CreditLimitPaise: limitX), Ct);
+        var b = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(booking.ReservationId, "company", x.CompanyId, null, null, null, routesB, "Company X"), Ct);
+        long c = 0, yId = 0;
+        if (routesC is not null)
+        {
+            var y = await Wire.CommandAsync<CompanyResult>(staff.Owner, "SaveCompany", new SaveCompanyRequest(null, null, "Marathwada Steels Ltd (fictional)", GstinY, City: "Latur", CreditLimitPaise: 50_000_000), Ct);
+            yId = y.CompanyId;
+            c = (await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(booking.ReservationId, "company", y.CompanyId, null, null, null, routesC, "Company Y"), Ct)).FolioId;
+        }
+
+        if (code is not null)
+        {
+            await Wire.CommandAsync<object>(staff.Owner, "SaveMealPlan", new SaveMealPlanRequest(null, code, code + " (test)", ["B"], gst, null, [new DatedAmount("2026-10-24", addOnPaise)]), Ct);
+            await Wire.CommandAsync<ReservationMealPlanResult>(staff.Owner, "SetReservationMealPlan", new SetReservationMealPlanRequest(booking.ReservationId, code), Ct);
+        }
+
+        return new Stay(booking.ReservationId, stay, stay.FolioId, b.FolioId, c, x.CompanyId, yId);
+    }
+
+    private static async Task<long> StaysOfAsync(EndToEndTests.Staff staff, long companyId)
+    {
+        var book = await Wire.GetAsync<CompanyBookView>(staff.Owner, "/groups/companies", Ct);
+        return book.Companies.Single(c => c.CompanyId == companyId).Credit!.OpenStaysPaise;
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_separate_plan_with_company_room_and_guest_extras_leaves_the_company_estimate_unchanged()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000601", ["room"], "SEPX", "separate", 20000);
+        Assert.Equal(ThreeNights, await StaysOfAsync(staff, st.CompanyX)); // the plan is the guest's (extras stays on A): nothing of it on B
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_separate_plan_on_a_company_folio_holding_extras_adds_add_on_x_heads_plus_food_tax_for_every_unposted_night()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000602", ["room", "extras"], "SEPX", "separate", 20000);
+        // 1 guest: 3 × (200 + 5 % = 10) = 630
+        Assert.Equal(ThreeNights + 63_000, await StaysOfAsync(staff, st.CompanyX));
+        // 2 guests: 3 × (2 × 200 = 400 + 20) = 1,260
+        await s.ScalarAsync($"UPDATE inv.reservation SET adults = 2 WHERE reservation_id = {st.ReservationId}; SELECT 1;", Ct);
+        Assert.Equal(ThreeNights + 126_000, await StaysOfAsync(staff, st.CompanyX));
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_bundled_plan_with_company_room_adds_the_add_on_at_the_composite_slab_and_the_night_takes_that_slab_too()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000603", ["room"], "CPX", "bundled", 20000);
+        // 3,000 + 200 = 3,200 ≤ 7,500: both at 5 %: 3 × (3,150 + 210) = 10,080
+        Assert.Equal(3 * 336_000L, await StaysOfAsync(staff, st.CompanyX));
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_bundled_plan_crossing_7500_takes_the_18_percent_slab_for_the_night_and_the_add_on()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000605", ["room"], "CPX", "bundled", 30000);
+        await s.ScalarAsync($"UPDATE inv.reservation_night SET rate_paise = 740000 WHERE reservation_id = {st.ReservationId}; SELECT 1;", Ct);
+        // 7,400 + 300 = 7,700 > 7,500 → 18 %: night 7,400 + 1,332 and add-on 300 + 54 = 9,086 a night
+        Assert.Equal(3 * 908_600L, await StaysOfAsync(staff, st.CompanyX));
+        // without the plan the night would sit at its own 5 % snapshot; a plan of 100 keeps 7,500 → 5 %
+        await s.ScalarAsync($"UPDATE bill.meal_plan_price SET amount_paise = 10000 WHERE meal_plan_id = (SELECT meal_plan_id FROM bill.meal_plan WHERE code = 'CPX'); SELECT 1;", Ct);
+        Assert.Equal(3 * (740_000L + 37_000 + 10_000 + 500), await StaysOfAsync(staff, st.CompanyX)); // 7,400 + 100 = 7,500 → 5 % (the limit is inclusive)
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_two_companies_each_company_folio_gets_only_its_own_share_of_the_plan()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000606", ["room"], "SEPX", "separate", 20000, routesC: ["extras"]);
+        Assert.Equal(ThreeNights, await StaysOfAsync(staff, st.CompanyX));  // X holds room: the night only
+        Assert.Equal(63_000L, await StaysOfAsync(staff, st.CompanyY));      // Y holds extras: the plan only (3 × 210)
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_a_posted_night_and_its_posted_plan_line_are_not_counted_again_and_the_fully_posted_stay_equals_its_lines_to_the_paisa()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000607", ["room", "extras"], "SEPX", "separate", 20000);
+        var before = await StaysOfAsync(staff, st.CompanyX);
+        Assert.Equal(ThreeNights + 63_000, before);
+        for (var d = new DateOnly(2026, 10, 24); d < new DateOnly(2026, 10, 27); d = d.AddDays(1))
+        {
+            await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(st.CheckIn.StayId, d), Ct);
+            await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct);
+            // the estimate stays the same as nights and plan lines move from "agreed" to "posted"
+            Assert.Equal(before, await StaysOfAsync(staff, st.CompanyX));
+            await EndToEndTests.CloseDayAsync(s, staff.Owner, d);
+        }
+
+        var summary = await Wire.GetAsync<List<FolioSummaryDto>>(staff.Owner, $"/folios/by-reservation/{st.ReservationId}/summary", Ct);
+        var b = summary.Single(f => f.Letter == "B");
+        Assert.Equal(before, b.TotalPaise); // 9,450 + 630 = 10,080 posted
+        Assert.Equal(3, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'service'", Ct));
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_posting_guard_refuses_a_laundry_charge_that_the_estimate_without_the_plan_would_have_let_through()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        // limit Rs 10,100: estimate 9,450 + plan 630 = 10,080; a laundry of 100 + 18 % = 118 → 10,198 > 10,100 (before: 9,450 + 118 = 9,568, accepted)
+        var st = await OpenAsync(s, staff, "9800000608", ["room", "extras"], "SEPX", "separate", 20000, limitX: 1_010_000);
+        var refused = await Wire.CommandFailsAsync(staff.Owner, "PostCharge", new PostChargeRequest(st.FolioB, "Laundry", 10_000, "laundry", ExplicitFolio: true), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("CREDIT_LIMIT", refused.Details!["reason"].GetString());
+        Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioB}", Ct));
+        // the same laundry on the guest's folio A is not a company posting: it passes
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(st.FolioA, "Laundry", 10_000, "laundry", ExplicitFolio: true), Ct);
+    }
+}
