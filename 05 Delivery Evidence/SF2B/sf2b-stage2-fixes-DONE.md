@@ -37,3 +37,17 @@ None changed or removed. (In the server unit tests `MovableLine` gained an optio
 - `EnsureCanMove`'s new check order (it runs before the locked-period check on the server and after it in the prototype; both refuse the same cases, only the reason shown differs when several apply).
 - `PlanNightCandidatesAsync` `NOT EXISTS` (reservation-wide, any folio, reversed originals included).
 - `discountFolio`: a `lineId` that is not on the stay falls back to route(room), then `adjustLine` refuses it as before.
+
+## Estimate audit (`sf2b-estimate-AUDIT.md`, PASS WITH NOTES): finding 1 and the cheap tests of finding 3
+
+| Finding | Result | Where | Tests |
+|---|---|---|---|
+| 1 (Low) a night posted by hand, or a close interrupted before the plan step, dropped its plan line from the estimate | **Fixed.** In the `SF2B-ESTIMATE` block of `FactsSql` the plan rows are now (a) unposted nights as before, or (b) a posted night that will still get its plan line: stay `InHouse`, night = the business date, a live room original with `posted_utc >= rm.updated_utc`, no room row of the date before the plan was chosen, no `bill.meal_plan_night` row — the same conditions as `PlanNightCandidatesAsync` (incl. stage-2 fix 5). A separate plan counts on the folio of the current `extras` route; a bundled plan on the folio of the live room line. The posted night is not in the agreed nights, so its own tax is never re-slabbed (`WithPlanAsync` replaces a slab only for an agreed night) | `SqlCompanyCreditStore.FactsSql` | `Sf2bEstimateTests`: separate plan, `PostRoomNight` 24 Oct, estimate before `PostMealPlanNights` 1,008,000 (no service line posted yet), after 1,008,000; bundled CP variant 3 × 336,000 before and after |
+| 3 (Low) test gaps | **Added** the window (above), a **moved night** (night 24 posted on B, moved to guest folio C: its plan line still counts on the extras folio B: 2 × 315,000 + 3 × 21,000 = 693,000) and a **price gap** (plan priced from 1 Nov: no plan line, 630,000) | `Sf2bEstimateTests` | 3 new tests |
+| 2 | Not built, as instructed (single-folio company stay, both sides, pre-existing) | | |
+| 6 | Read: the plan-night run posts only for the business date, so (b) is limited to the business date and the stage-2 fix 5 test posts, sets the plan and moves on the same business day | | |
+
+Assumption: for a posted bundled night the add-on's slab basis is the agreed night rate (`inv.reservation_night`), where the poster uses the posted night's amount; they differ only after a rate re-post.
+Not done (audit notes, no change asked): finding 4 (reversed night), 5 (resolver reads per night: not cached).
+
+Counts for this addition (after a power cut; the lock was free, no dotnet process was running): `dotnet build Hcc.slnx -warnaserror` 0 warnings, 0 errors; Hcc.Groups.Tests 51/51; Hcc.Reporting.Tests 262/262; Hcc.Billing.Tests 120/120; Hcc.Integration.Tests filter `F8|Sf` 78 tests (75 + 3 new): 77 passed, 1 failed with a socket error after 2 m 40 s (`F8D_B1_per_folio_print…`, unrelated, the same kind of flake as `F8D_H6` earlier) and passed on its own re-run (2/2 in its filter, 15 s). The 3 new estimate tests passed in that run.

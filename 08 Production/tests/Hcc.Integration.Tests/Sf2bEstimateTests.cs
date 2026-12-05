@@ -155,4 +155,49 @@ public sealed class Sf2bEstimateTests
         // the same laundry on the guest's folio A is not a company posting: it passes
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(st.FolioA, "Laundry", 10_000, "laundry", ExplicitFolio: true), Ct);
     }
+    // ── estimate audit finding 1 / 3: a night POSTED by hand whose plan line the close has not posted yet still counts its plan line ──
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_a_night_posted_by_hand_still_counts_its_separate_plan_line_until_PostMealPlanNights_runs()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000611", ["room", "extras"], "SEPX", "separate", 20000);
+        Assert.Equal(ThreeNights + 63_000, await StaysOfAsync(staff, st.CompanyX));
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(st.CheckIn.StayId, new DateOnly(2026, 10, 24)), Ct);
+        Assert.Equal(0, await s.CountAsync("SELECT COUNT(*) FROM bill.charge WHERE kind = 'service'", Ct)); // the plan line is not posted yet
+        Assert.Equal(1_008_000L, await StaysOfAsync(staff, st.CompanyX));                                      // window: night posted, plan line still counted
+        Assert.Equal(1, (await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct)).Posted);
+        Assert.Equal(1_008_000L, await StaysOfAsync(staff, st.CompanyX));                                      // after: posted, counted once
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_a_night_posted_by_hand_counts_the_bundled_plan_line_on_the_folio_of_its_room_line_and_does_not_reslab_the_posted_night()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000612", ["room"], "CPX", "bundled", 20000);
+        Assert.Equal(3 * 336_000L, await StaysOfAsync(staff, st.CompanyX));
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(st.CheckIn.StayId, new DateOnly(2026, 10, 24)), Ct);
+        Assert.Equal(3 * 336_000L, await StaysOfAsync(staff, st.CompanyX));   // window: posted night + counted plan line (3,150 + 210) + 2 unposted nights
+        await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct);
+        Assert.Equal(3 * 336_000L, await StaysOfAsync(staff, st.CompanyX));
+    }
+
+    [Fact]
+    public async Task SF2B_ESTIMATE_a_price_gap_adds_no_plan_line_and_a_moved_night_keeps_its_plan_line_on_the_extras_folio()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000614", ["room", "extras"], "SEPX", "separate", 20000);
+        // moved night: 24 Oct posted on B, moved to a guest folio C; its plan line is still to be posted to the extras folio B
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(st.CheckIn.StayId, new DateOnly(2026, 10, 24)), Ct);
+        var guestC = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(st.ReservationId, "guest", null, null, "Brother (fictional)", null, [], "Brother pays the night"), Ct);
+        var night = Convert.ToInt64(await s.ScalarAsync($"SELECT charge_id FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'room' AND reverses_charge_id IS NULL", Ct), CultureInfo.InvariantCulture);
+        Assert.Equal("Moved", (await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(st.ReservationId, night, guestC.Seq, "Brother pays the night"), Ct)).Status);
+        Assert.Equal(2 * 315_000L + 63_000, await StaysOfAsync(staff, st.CompanyX)); // nights 25, 26 + plan lines of all three nights
+        // a price gap (the plan is priced from a later date): no price, no plan line (the poster posts nothing either)
+        await s.ScalarAsync("UPDATE bill.meal_plan_price SET effective_from = '2026-11-01'; SELECT 1;", Ct);
+        Assert.Equal(2 * 315_000L, await StaysOfAsync(staff, st.CompanyX));
+    }
 }
