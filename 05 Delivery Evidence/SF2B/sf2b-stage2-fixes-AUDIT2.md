@@ -66,3 +66,71 @@ The 16 files of ddbc434d are each accounted for: contract (6 and the finding-1 r
 **Verdict: PASS WITH NOTES.** High 0, Medium 0, Low 2 (1 pre-existing; 1 is the pending estimate commit), Info 3 (one is nits).
 **Before the gate:** audit the estimate finding-1 commit once it lands, including the fix-5 first-row clause (finding 2).
 **Can wait:** findings 1 (owner rule for a same-day plan change), 3, 4 and 5.
+
+---
+
+## Addendum: commit 9213b7ae, the estimate finding-1 fix (Opus, audit only)
+
+`claude/sf2b` 9213b7ae (parent ddbc434d). The commit closes finding 1 and part of finding 3 of `sf2b-estimate-AUDIT.md`. It changes three files: the `SF2B-ESTIMATE` block of `SqlCompanyCreditStore.FactsSql`, three new tests in `Sf2bEstimateTests.cs`, and a new section in `sf2b-stage2-fixes-DONE.md`. I read it through git only and ran no dotnet. All three files are CRLF on every line before and after, and no test line was removed. This addendum also closes finding 2 above, because the commit has now landed.
+
+### Verdict: **PASS**
+
+The new branch counts a posted night's plan line exactly when `PostMealPlanNights` will still post it, on the folio it will post to, at the same price, guest count and GST rate. Its conditions mirror `PlanNightCandidatesAsync`, including the ddbc434d first-row rule. It cannot count a line twice. The three new tests have correct figures, and the first one really measures the window: before the fix it would read 987,000, not 1,008,000. Nothing has to be fixed before the gate.
+
+### Branch (b) against the poster (`PlanNightCandidatesAsync` + `PostMealPlanNightsAsync`)
+
+| Condition | Poster | Estimate branch (b) | Same? |
+|---|---|---|---|
+| Stay | `r.status = 'InHouse'` | `r.status = 'InHouse'` | Yes |
+| Date | the business date only (`date != business` is refused) | `n.night = inv.property.business_date` of the stay's property, the same column `BusinessDateAsync` reads | Yes |
+| A live room original of the date | `c.kind = 'room'`, `reverses_charge_id IS NULL`, not reversed, on any folio of the reservation | `EXISTS` with the same conditions, on any folio of the reservation | Yes |
+| Night posted after the plan was chosen | `c.posted_utc >= rm.updated_utc` | the same | Yes |
+| First room row of the date not before the plan (ddbc434d fix 5) | `NOT EXISTS e … e.posted_utc < rm.updated_utc`, reversed originals included | the same `NOT EXISTS`, word for word | Yes |
+| No plan line yet | `NOT EXISTS bill.meal_plan_night` (reservation + date) | the same, shared by (a) and (b) | Yes |
+| Price | the latest `effective_from <= date`; no price or 0 → `amount <= 0` → skipped | `CROSS APPLY` on the same price row and `pp.amount_paise > 0`, so no row when there is no price | Yes |
+| Guests | `max(1, adults + children)` | the same | Yes |
+| **Separate** plan: the folio | primary folio + routing `extras` (`MealPlanLine.Separate`): the folio of the latest `extras` route, else A | counted only when the latest `extras` route is this company folio. A company folio is never A, so "no extras route" counts nothing, which is right | Yes |
+| **Bundled** plan: the folio | `ExplicitFolio` = `x.FolioId`, the folio of the live room line | `cf.folio_id = s.folio_id`, on the live room line's folio | Yes |
+| Bundled GST | `RoomNightAsync(date, posted room amount + add-on)` | `RoomNightAsync(night, n.rate_paise + add-on)` (`WithPlanAsync`) | See the slab basis below |
+| Separate GST | food rate on the date | food rate on the night | Yes |
+
+**No re-slab of a posted night.** `WithPlanAsync` replaces a slab only in the agreed list, i.e. the unposted nights of the F8 nights query. That query leaves out every night with a live room line, so a posted night is never in that list. Its posted tax is counted as posted, once.
+
+**No double count:**
+- **(a) and (b) cannot both match a night.** Branch (a) needs a night with no live room line, and branch (b) needs one.
+- **The window closes cleanly.** Once `PostMealPlanNights` runs, the `meal_plan_night` row it inserts (same transaction as the charge) removes the row from both branches. The posted service line is then counted as a posted line, so the plan line is counted once before and once after.
+- **A night on another folio adds nothing twice.** For a night moved to C, the night counts on C (not for this company), and the plan line counts once, on B, where the poster will send it.
+
+**Slab basis after a rate re-post (the builder's assumption).** The poster takes the posted room amount; the estimate takes `inv.reservation_night.rate_paise`. By reading, they cannot differ on the business date through a rate change:
+- `StayRateCommands` re-posts each night at `input.Rate` and then calls `WriteNightPricesAsync` from `max(from, business date)` at the same rate. So after a re-post that covers the business date, the night row holds the posted amount.
+- With scope "next", tonight is posted at the old rate and its night row keeps the old rate.
+- `PostRoomNight` posts the agreed rate.
+
+So the assumption is safer than the DONE file says ("they differ only after a rate re-post"). I found no path that makes them differ on the business date. This is only a note: the same assumption would bite only in a path I did not read, which would post a business-date night at an amount other than its night row.
+
+### The three tests, by hand
+
+Stay: 3 nights 24-26 Oct at Rs 3,000, 1 guest, plan add-on Rs 200 from 24 Oct, business date 24 Oct.
+
+| Test | Hand figures | Result |
+|---|---|---|
+| Separate plan, `PostRoomNight` 24 Oct, read **before** `PostMealPlanNights` | Before: 3 × (300,000 + 15,000) + 3 × (20,000 + 1,000) = 945,000 + 63,000 = **1,008,000**. Window: posted night 315,000 + plan line from branch (b) 21,000 + 2 unposted × 336,000 = **1,008,000**. Without the fix it would read 987,000. After posting: the posted plan line 21,000 replaces branch (b), still **1,008,000** | Right; it also checks that no service line exists before the plan step, so it measures the window |
+| Bundled CP, hand-posted night | 3,000 + 200 = 3,200 ≤ 7,500, so 5 %. Per night 300,000 + 15,000 + 20,000 + 1,000 = 336,000, 3 × = **1,008,000** before, in the window and after | Right. It shows there is no double count of the posted night, which would add 315,000. **It cannot show "no re-slab"**: the slab is 5 % either way. A rate near the boundary (Rs 7,400 + 300) would show it. Info |
+| Moved night + price gap | Night 24 posted on B and moved to guest folio C; B's original and its move reversal net 0. Unposted nights 25-26: 2 × 315,000 = 630,000. Plan lines: 24 from branch (b) (live new row on C, posted after the plan; the first row on B was also after the plan) and 25-26 from branch (a), all on the extras folio B: 3 × 21,000 = 63,000 → **693,000**. The poster posts for 24 on C's candidate and routes it to the extras folio B: the same. Price gap (all prices from 1 Nov): no plan rows → **630,000**; the poster skips it too (`AddOnPaise ?? 0`) | Right |
+
+### Findings (9213b7ae)
+
+| # | What | Severity |
+|---|---|---|
+| A1 | The bundled hand-posted test cannot show that the posted night is not re-slabbed (5 % either way). Correct by reading; a boundary rate would pin it | Info |
+| A2 | Slab basis of a posted bundled night: night row vs posted amount. Equal on the business date in every path I read (rate change re-writes the night rows from the business date). A note for any future path that posts a business-date night at another amount | Info |
+| A3 | The DONE section's counts (build, Groups 51, Reporting 262, Billing 120, Integration `F8\|Sf` 78 with one socket flake re-run green) were not re-run by me | Info (not verified) |
+
+Still open from `sf2b-estimate-AUDIT.md`, as the DONE file says (not asked in this round):
+- **Finding 2** (Low, pre-existing, both sides): a company stay with no split leaves out plan lines.
+- **Findings 4 and 5** (Info).
+- **Finding 3:** the bundled two-company case remains untested.
+
+### Verdict and counts (9213b7ae)
+
+**PASS.** High 0, Medium 0, Low 0, Info 3. Finding 2 of this audit file is now closed. With it, **nothing from this audit file blocks the gate**. The notes that can wait are findings 1 and 3-5 above, and A1-A3.
