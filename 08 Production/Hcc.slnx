@@ -398,6 +398,9 @@
     <!-- SF2B-MOVE -->
     <File Path="database/migrations/4953_charge_move.sql" />
     <!-- /SF2B-MOVE -->
+    <!-- SF2B-TWOCO -->
+    <File Path="database/migrations/4957_sf_one_folio_per_company.sql" />
+    <!-- /SF2B-TWOCO -->
     <!-- SF2B-MEALS20 -->
     <File Path="database/migrations/4961_charge_adjusts.sql" />
     <File Path="database/migrations/4962_meal_plan_night_reservation.sql" />

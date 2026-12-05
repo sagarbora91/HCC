@@ -19,7 +19,8 @@ import {rbacCanDiscount} from '../../../domain/streams/rbac';
 import {folioExpiresAt,folioKind,folioApprovalExpired} from '../../../domain/streams/folio';
 import {mstFail} from '../../../domain/streams/masters';
 import {catExtra,catExtraPrice,catReason,catReasonLimits,catCheckPlan,catPlanLabel,CAT_QTY_MAX} from '../../../domain/streams/catalogue';
-import {handlers as folio,discountApprovalMeta} from './folio'; // SF2B-MEALS20: discountApprovalMeta
+import {handlers as folio,discountApprovalMeta,discountFolio} from './folio';
+import {sfIsSplit,sfView} from '../../../domain/streams/folio-split'; // SF2B-MEALS20: discountApprovalMeta
 
 const CAT_CHARGE:Handler=k=>{
   const {s,cmd,req,b,financial,positive,assert,id}=k;
@@ -58,7 +59,7 @@ const CAT_DISCOUNT:Handler=k=>{
   if(!r!.active)mstFail('MASTER_RETIRED',`${r!.name} is retired — choose another reason.`,'reasonCode');
   if(r!.roles?.length&&!r!.roles.includes(user.role))fail('FORBIDDEN',`Access denied: “${r!.name}” is used by ${r!.roles.join(', ')} only.`);
   const note=String(cmd.note??'').trim();assert(note.length<=100,'Keep the note to 100 characters.');
-  const lim=catReasonLimits(r!,x);
+  const lim=catReasonLimits(r!,sfIsSplit(x)?sfView(x,discountFolio(k,x)):x); // SF2B stage-2 fix 7: the reason's cap and approval threshold on the folio the discount lands on (server: RequestReasonedDiscountAsync)
   assert(cmd.amount<=lim.max,`“${r!.name}” allows at most ${(r!.maxPct??10000)/100} % of the charges (${money(lim.max)} on this folio).`);
   const reason=note?`${r!.name} · ${note}`:r!.name;
   if(lim.approvalAbove!==undefined&&cmd.amount>lim.approvalAbove&&user.role!=='Owner'){

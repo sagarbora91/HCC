@@ -314,12 +314,31 @@ public sealed class SfTwoCompaniesTests
         long Used(string name) => Assert.Single(cc["rows"]!.AsArray(), n => (string?)n!["cells"]!["company"] == name)!["cells"]!["used"]!.GetValue<long>();
         Assert.Equal((945_000L, 126_000L), (Used(NameX), Used(NameY)));
 
-        // high-balance: one row for the stay, both companies named, the balance once (A 490 + B 9,450 + C 1,260), limits added
+        // high-balance: one row for the stay, both companies named, the balance once (A 490 + B 9,450 + C 1,260), the limit cell blank (two companies)
         var hb = (await Report("rpt.money.high-balance", "&threshold=0"))["rows"]!.AsArray().Where(n => n!["cells"]?["room"] is not null).ToList();
         var row = Assert.Single(hb)!["cells"]!;
         Assert.Equal($"{NameX}, {NameY}", (string?)row["company"]);
         Assert.Equal(49_000L + 945_000L + 126_000L, row["balance"]!.GetValue<long>());
         Assert.Null(row["limit"]);                                                 // two companies: their limits are not added; the cell is blank (SF2B audit note 1)
         Assert.DoesNotContain("over by", (string)row["exception"]!, StringComparison.Ordinal); // neither company folio is over its own limit in this stay, so no per-folio line is listed (the over-limit wording is pinned in MeasDailyRulesTests)
+    }
+    [Fact]
+    public async Task SF2B_FIX2_high_balance_names_the_over_limit_company_folio_end_to_end_and_not_the_other_folio()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var r = await OpenTwoAsync(s, staff);
+        await PostGoldenAsync(s, staff, r);
+        // C (Marathwada) holds Rs 1,260; its limit is lowered to Rs 1,000: over its own limit, while B (Deccan, Rs 9,450 on a Rs 5,00,000 limit) is not
+        await Wire.CommandAsync<CompanyResult>(staff.Owner, "SetCompanyLimit", new SetCompanyLimitRequest(r.CompanyY, 100_000, "Limit below the folio (test)"), Ct);
+        using var resp = await staff.Owner.GetAsync(ApiConventions.BasePath + "/reports/rpt.money.high-balance?all=true&threshold=0", Ct);
+        var body = await resp.Content.ReadAsStringAsync(Ct);
+        Assert.True(resp.IsSuccessStatusCode, body);
+        var row = Assert.Single(JsonNode.Parse(body)!["rows"]!.AsArray(), n => n!["cells"]?["room"] is not null)!["cells"]!;
+        var exception = (string)row["exception"]!;
+        Assert.Contains("folio C", exception, StringComparison.Ordinal);
+        Assert.Contains("over by", exception, StringComparison.Ordinal);
+        Assert.DoesNotContain("folio B", exception, StringComparison.Ordinal);
+        Assert.Null(row["limit"]);
     }
 }

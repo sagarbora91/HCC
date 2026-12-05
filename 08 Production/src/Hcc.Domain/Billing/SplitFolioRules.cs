@@ -21,7 +21,7 @@ public static class SplitFolioRules
         FolioNoInvoice = "SF_FOLIO_NO_INVOICE", NilInvoiceCorrection = "SF_NIL_INVOICE_CORRECTION", // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
         // SF2B-MOVE (SFQ-5): move a posted charge to another folio. DepositFolio now guards OTA credit only (SFQ-12: a deposit sits on the folio of whoever paid it).
         MoveSameFolio = "SF_MOVE_SAME_FOLIO", MoveLine = "SF_MOVE_LINE", MoveInvoiced = "SF_MOVE_INVOICED", MoveReason = "SF_MOVE_REASON",
-        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT";
+        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT", MoveDiscountExceeds = "SF_MOVE_DISCOUNT_EXCEEDS";
 
     /// <summary>D7 refusal wording: <c>CompanyCreditRules.Message(..., what)</c>.</summary>
     public const string CreditWhat = "split folio";
@@ -145,7 +145,7 @@ public static class SplitFolioRules
 
     // SF2B-MOVE · move a posted charge to another folio of the same stay (SFQ-5, owner 2 Dec 2026; SF-CONTRACT deviation 6 rewritten, §4)
     /// <summary>A posted charge as the move rules see it. <paramref name="Reversed"/> = a reversal row exists for it.</summary>
-    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed, int TaxBps = 0, long? AdjustsChargeId = null); // SF2B-MEALS20: AdjustsChargeId = the charge a discount names (SFQ-20)
+    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed, int TaxBps = 0, long? AdjustsChargeId = null, long AmountPaise = 0); // SF2B-MEALS20: AdjustsChargeId = the charge a discount names (SFQ-20); SF2B stage-2 fix 1: AmountPaise = net (a discount is negative)
 
     /// <summary>The refusal of a move whose line falls in a locked accounting day, GST month or financial year (one typed reason; unlock first). A closed but not locked
     /// business day is allowed: the pair nets to zero there and keeps the date of supply.</summary>
@@ -180,6 +180,8 @@ public static class SplitFolioRules
         if (stranded)
             throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLeavesDiscount, "This charge has a discount on the same folio. Move the discount with it (name it), or the folio would be left with a discount and nothing to reduce.");
     }
+
+    public const string MoveDiscountExceedsText = "The discounts moved with this charge are more than the charge, so the target folio would go below zero. Move a smaller discount, or correct it first.";
 
     public const int MoveMinReason = 10;
 
@@ -221,6 +223,8 @@ public static class SplitFolioRules
         }
 
         if (from == to.FolioId) throw Refuse(HccErrorCode.VALIDATION, MoveSameFolio, $"The charge is already on folio {to.Letter}.");
+        // SF2B stage-2 fix 1 (audit finding 1): the lines that move together land on the TARGET folio; their net must not be negative (an unlinked discount may be larger than the one charge it travels with).
+        if (lines.Sum(l => l.AmountPaise) < 0) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveDiscountExceeds, MoveDiscountExceedsText);
         return to;
     }
     // /SF2B-MOVE

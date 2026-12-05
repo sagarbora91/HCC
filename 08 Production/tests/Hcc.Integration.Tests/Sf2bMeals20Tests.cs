@@ -198,6 +198,38 @@ public sealed class Sf2bMeals20Tests
         Assert.Equal(st.ReservationId, await LongAsync(s, "SELECT TOP 1 reservation_id FROM bill.meal_plan_night"));
     }
 
+    [Fact]
+    public async Task SF2B_FIX2_5_a_night_posted_before_the_plan_was_chosen_and_then_moved_gets_no_first_plan_line()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenPlanStayAsync(s, staff, "Plan Late Guest (fictional)", "9800000514", ["room"], null, ""); // the night of 24 Oct is posted with no plan
+        await Wire.CommandAsync<object>(staff.Owner, "SaveMealPlan", new SaveMealPlanRequest(null, "SEPX", "Separate plan (test)", ["B"], "separate", null, [new DatedAmount("2026-10-24", 20000)]), Ct);
+        await Wire.CommandAsync<ReservationMealPlanResult>(staff.Owner, "SetReservationMealPlan", new SetReservationMealPlanRequest(st.ReservationId, "SEPX"), Ct);
+        var guestC = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(st.ReservationId, "guest", null, null, "Brother (fictional)", null, [], "Brother pays the night"), Ct);
+        var night = await LongAsync(s, $"SELECT charge_id FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'room' AND reverses_charge_id IS NULL");
+        Assert.Equal("Moved", (await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(st.ReservationId, night, guestC.Seq, "Brother pays the night"), Ct)).Status);
+        // the new room row on C is newer than the plan, but the night was first posted before the plan: no plan line, as in the prototype
+        Assert.Equal(0, (await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct)).Posted);
+        Assert.Equal(0, await s.CountAsync("SELECT COUNT(*) FROM bill.charge WHERE kind = 'service'", Ct));
+    }
+
+    [Fact]
+    public async Task SF2B_FIX2_8a_an_unnamed_reasoned_discount_posts_on_the_requested_folio_A_and_not_on_the_folio_of_room()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenPlanStayAsync(s, staff, "Reasoned Guest (fictional)", "9800000515", ["room"], null, ""); // night 24 Oct on company folio B (room routed there)
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(st.FolioA, "Laundry", 50000, "laundry", ExplicitFolio: true), Ct); // A: one rate (18 %), no night
+        await Wire.CommandAsync<object>(staff.Owner, "SaveDiscountReason", new SaveDiscountReasonRequest(null, "GOODWILL", "Goodwill (test)", 2000, null, [], null, null), Ct);
+        var v = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct);
+        var d = await Wire.CommandAsync<AdjustmentResult>(staff.Owner, "RequestReasonedDiscount", new RequestReasonedDiscountRequest(st.FolioA, 10000, "GOODWILL", null, v.Version), Ct);
+        Assert.Equal("Posted", d.Outcome);
+        Assert.Equal(st.FolioA, await LongAsync(s, $"SELECT folio_id FROM bill.charge WHERE charge_id = {d.ChargeId}")); // not routed to B
+        Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioB} AND kind = 'discount'", Ct));
+        Assert.Equal(-10000L, await LongAsync(s, $"SELECT amount_paise FROM bill.charge WHERE charge_id = {d.ChargeId}")); // the rate of an unnamed discount is the folio rule's business (unchanged by this fix)
+    }
+
     // ── SFQ-20: line by line ─────────────────────────────────────────────────────────────────────────────────────
 
     private sealed record Golden(SfGoldenTests.Run Run, long Laundry, long Food);

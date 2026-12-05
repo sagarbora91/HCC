@@ -28,7 +28,7 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).
-import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
+import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines,sfLineFolio} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
 import {sfFail,sfMoveRun} from './folio-split'; // SF2B-MOVE: sfMoveRun
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
@@ -62,9 +62,16 @@ function adjustLine(k:Kit,xv:Booking,lineId:unknown,amount:number):Line|undefine
   if(amount>gstLineRemaining(xv,l!).net)sfFail('VALIDATION','SF_ADJUST_CAP',GST_ADJUST_CAP_MSG);
   void k;return l;
 }
+/** SF2B stage-2 fix 7: the folio a discount is checked and posted on (split stay): the one the command names, else the folio of the line it names (`lineId`, as the sync sends it), else route(room).
+ *  CAT_DISCOUNT computes its reason limits on the same folio view. */
+export function discountFolio(k:Kit,x:Booking):string{
+  if(!sfIsSplit(x))return SF_PRIMARY;
+  const named=String(k.cmd.lineId??'').trim(),l=named?x.lines.find(y=>y.id===named):undefined;
+  return cmdFolio(k,x,l?sfLineFolio(x,l):sfRouteTarget(x,'room'));
+}
 /** CAT_DISCOUNT above its reason's approval threshold files the approval itself: the same folio and line checks as DISCOUNT, so the request carries `folio` and `lineId` (checked again at the approval). */
 export function discountApprovalMeta(k:Kit,x:Booking):{folio?:string;lineId?:string}{
-  const fol=sfIsSplit(x)?cmdFolio(k,x,sfRouteTarget(x,'room')):SF_PRIMARY,adj=adjustLine(k,sfView(x,fol),k.cmd.lineId,k.cmd.amount);
+  const fol=discountFolio(k,x),adj=adjustLine(k,sfView(x,fol),k.cmd.lineId,k.cmd.amount);
   return {...(sfIsSplit(x)?{folio:fol}:{}),...(adj?{lineId:adj.id}:{})};
 }
 type CnPart={line?:Line;amount:number};
@@ -220,7 +227,7 @@ const DISCOUNT:Handler=k=>{
   const {s,cmd,req,b,financial,positive,assert,id,uid,fail}=k;
   req('billing');if(!rbacCanDiscount(s,uid))fail('FORBIDDEN','Access denied: discounts are given by Reception, a Manager or the Owner — not at the cash counter (DEC-063).');
   const x=b();financial(x);positive(cmd.amount);assert(cmd.reason?.trim(),'A reason is required.');
-  const fol=sfIsSplit(x)?cmdFolio(k,x,sfRouteTarget(x,'room')):SF_PRIMARY,xv=sfView(x,fol); // F8-SF-DOMAIN: cap = that folio's net
+  const fol=discountFolio(k,x),xv=sfView(x,fol); // F8-SF-DOMAIN: cap = that folio's net; stage-2 fix 7: a named line defaults the folio
   assert(cmd.amount<=totals(xv).net,'Discount cannot exceed existing net charges.');
   const adj=adjustLine(k,xv,cmd.lineId,cmd.amount); // F8-INT (H2) → SF2B-MEALS20 (SFQ-20): a mixed-rate folio with no room night needs the line named
   const limit=rbacDiscountLimit(s,uid);

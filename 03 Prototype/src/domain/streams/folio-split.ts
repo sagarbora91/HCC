@@ -80,7 +80,7 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_COMPANY_TWICE','SF_COMPANY_INACTIVE','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION', // SF2B-INV: SF_FOLIO_NO_INVOICE, SF_NIL_INVOICE_CORRECTION; SF_SPLIT_BILL_CORRECTION is no longer raised
-  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT',
+  'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT','SF_MOVE_DISCOUNT_EXCEEDS',
   'SF_ADJUST_PICK_LINE','SF_ADJUST_LINE','SF_ADJUST_CAP','SF_ADJUST_TWICE','SF_ADJUST_SUM'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
 // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): SF_COMPANY_MISMATCH is no longer raised (the booking's company may differ from a company folio's company); SF_COMPANY_FOLIO is no longer raised for a second company folio
 // (it still means: company credit on a folio that is not a company folio, cash on a company folio, or a request that does not name which of two company folios); new: SF_COMPANY_TWICE, SF_COMPANY_INACTIVE.
@@ -233,6 +233,10 @@ export function sfMoveLeavesDiscount(b:Booking,from:string,moved:Line[]):string|
   const stranded=live.some(d=>d.kind==='discount'&&(d.adjusts?!live.some(c=>c.id===d.adjusts):!live.some(c=>c.kind!=='discount'&&c.kind!=='adjustment'&&c.taxBps===d.taxBps)));
   return stranded?SF_MOVE_LEAVES_DISCOUNT_TEXT:null;
 }
+/** SF2B stage-2 fix 1: the lines that move together land on the TARGET folio; their net must not be negative (an unlinked discount can be larger than the charge it travels with).
+ *  Server twin: SplitFolioRules.EnsureCanMove (SF_MOVE_DISCOUNT_EXCEEDS). Null = fine. */
+export const SF_MOVE_DISCOUNT_EXCEEDS_TEXT='The discounts moved with this charge are more than the charge, so the target folio would go below zero. Move a smaller discount, or correct it first.';
+export function sfMoveDiscountExceeds(moved:Line[]):string|null{return moved.reduce((a,l)=>a+l.amount,0)<0?SF_MOVE_DISCOUNT_EXCEEDS_TEXT:null;}
 /** True when a folio holds nothing: no receipt and no live line (a moved-away pair counts as nothing posted). Used by SF_FOLIO_REMOVE (SFQ-17 with SFQ-5). */
 export function sfFolioEmpty(b:Booking,id:string):boolean{
   return !b.receipts.some(r=>(r.folio??SF_PRIMARY)===id)&&!sfFolioHasLiveLine(b,id);

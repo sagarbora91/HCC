@@ -6,7 +6,7 @@ import type {Handler,Kit} from '../commands';
 import {HccError,type ErrorCode} from '../../../domain/errors';
 import type {Booking,State,Command,Line} from '../../../domain/types';
 import {totals} from '../../../domain/selectors'; // F8D-LOW (L9)
-import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty,sfMoveLeavesDiscount} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
+import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty,sfMoveLeavesDiscount,sfMoveDiscountExceeds} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
 import {money} from '../../../domain/money'; // SF2B-MOVE
 import {accLockOf} from '../../../domain/streams/accounting'; // SF2B-MOVE
 import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-MOVE
@@ -167,6 +167,8 @@ function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:un
   }
   const stranded=sfMoveLeavesDiscount(x,from,lines);
   if(stranded)sfFail('INVALID_TRANSITION','SF_MOVE_LEAVES_DISCOUNT',stranded);
+  const exceeds=sfMoveDiscountExceeds(lines); // stage-2 fix 1: the target folio must not end below zero
+  if(exceeds)sfFail('INVALID_TRANSITION','SF_MOVE_DISCOUNT_EXCEEDS',exceeds);
   return {lines,from,to,reason};
 }
 /** Posts the reversal + the new line of each line in `ids` (validated again: an approval may be decided later) and bumps the stay's version once. */
@@ -235,7 +237,7 @@ export function sfAfterCommand(input:State,s:State,cmd:Command):void{
       if(!cf.payer.ref)continue;
       const reconfig=cmd.type==='SF_FOLIO_OPEN'||cmd.type==='SF_ROUTE_SET';
       // F8-INT (review M6): the late check-out half day posted inside CHECKOUT is never refused here (like a night): settlement decides (company credit refused → pay)
-      if(!reconfig&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)&&!(l.planCode&&!l.reversalOf)))continue; // SF2B-MEALS20 (SFQ-3): the plan line of a night is posted like the night itself, never stopped by the limit (SF-CONTRACT §7.3); shown red, credit refused at check-out
+      if(!reconfig&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)&&!(l.planCode&&!l.reversalOf&&!l.movedFrom)))continue; // SF2B-MEALS20 (SFQ-3): the plan line of a night is posted like the night itself (stage-2 fix 2: a plan line MOVED here (movedFrom) is a posting like any other and is guarded), never stopped by the limit (SF-CONTRACT §7.3); shown red, credit refused at check-out
       const after=sfFolioExposure(s,b,cf.id);
       const before=prev&&sfCompanyFolio(prev,cf.payer.ref)?.id===cf.id?sfFolioExposure(input,prev,cf.id):0;
       if(after<=before)continue;

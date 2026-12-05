@@ -234,7 +234,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         var anyInvoiced = false;
         foreach (var f in stay.Snapshot.Live)
             if ((await split.FolioUseAsync(tx, f.FolioId, ct).ConfigureAwait(false)).Invoiced) anyInvoiced = true;
-        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps, x.Line.AdjustsChargeId)).ToList();
+        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps, x.Line.AdjustsChargeId, x.Line.Amount.Value)).ToList();
         var to = SplitFolioRules.EnsureCanMove(stay.Snapshot, stay.Status, anyInvoiced, reason, toSeq, movable);
         // The pair keeps the date of supply, so a line dated in a locked accounting day (a locked GST month locks every day of it) or a locked financial year is refused.
         foreach (var d in picked.Select(x => x.Line.ServiceDate).Distinct())

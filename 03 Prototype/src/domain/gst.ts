@@ -211,7 +211,9 @@ export function gstLineRemaining(v:Booking,l:Line):{net:number;tax:number}{
   };
   const mine=own(l);
   // SF2B-MEALS20 fix 6 (server rule, CreditNoteRules.RemainingTaxable / Spread): an earlier credit that names no line is spread over the lines in proportion to what each has left,
-  // so it reduces this line's cap too (rounded up here: never more lenient than the server's largest-remainder share).
+  // so it reduces this line's cap too. KNOWN DIFFERENCE (stage-2 audit finding 4, SF-CONTRACT §6): the server stores each credit's per-line share when the credit is issued; the prototype
+  // rebuilds the share now, by what each line has left today. The two agree until a named credit comes in after an unnamed one; then the prototype is more lenient on one line and
+  // stricter on another. The folio-level cap holds on both sides.
   const unnamed=v.lines.filter(x=>x.kind==='adjustment'&&!x.adjusts&&!x.reversalOf&&!x.correctionOf&&x.amount<0&&!v.lines.some(r=>r.reversalOf===x.id)).reduce((a,x)=>a-x.amount,0);
   if(unnamed<=0||mine.net<=0)return mine;
   const w=v.lines.filter(x=>gstAdjustableLine(v,x.id)).reduce((a,x)=>a+Math.max(0,own(x).net),0);

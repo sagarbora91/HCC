@@ -285,6 +285,9 @@ public sealed class SqlCatalogueStore : ICatalogueStore
               JOIN bill.meal_plan m ON m.meal_plan_id = rm.meal_plan_id
               JOIN bill.charge c ON c.folio_id = f.folio_id AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL
              WHERE r.property_id = @p AND r.status = 'InHouse' AND c.posted_utc >= rm.updated_utc
+               -- SF2B stage-2 fix 5: "posted before the plan was chosen" is judged on the FIRST room row of the date on any folio (a move or a re-post writes a newer row; it must not earn a first plan line)
+               AND NOT EXISTS (SELECT 1 FROM bill.charge e JOIN bill.folio ef ON ef.folio_id = e.folio_id
+                                WHERE ef.reservation_id = r.reservation_id AND e.kind = 'room' AND e.service_date = @d AND e.reverses_charge_id IS NULL AND e.posted_utc < rm.updated_utc)
                AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id)
                AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night n WITH (UPDLOCK, HOLDLOCK) WHERE n.reservation_id = r.reservation_id AND n.service_date = @d) -- SF2B-MEALS20 fix 4: per reservation + date, not per folio
              ORDER BY f.folio_id;

@@ -58,6 +58,20 @@ public class SplitFolioMoveTests
         Assert.Equal("SF_MOVE_DISCOUNT_RATE", Reason(() => EnsureCanMove(Split(), "InHouse", false, Why, 2, [L(1) with { TaxBps = 1800 }, L(2, ChargeKind.Discount) with { TaxBps = 500 }])));
     }
 
+    [Fact]
+    public void A_discount_moved_with_its_charge_may_not_be_larger_than_the_charge_so_the_target_folio_never_ends_below_zero()
+    {
+        // stage-2 audit finding 1 (the probe: Rs 300 laundry, unlinked Rs 500 discount at the same rate)
+        var charge = L(1) with { TaxBps = 1800, AmountPaise = 30_000 };
+        var words = "The discounts moved with this charge are more than the charge, so the target folio would go below zero. Move a smaller discount, or correct it first.";
+        var e = Assert.Throws<HccException>(() => EnsureCanMove(Split(), "InHouse", false, Why, 2, [charge, L(2, ChargeKind.Discount) with { TaxBps = 1800, AmountPaise = -50_000 }]));
+        Assert.Equal("SF_MOVE_DISCOUNT_EXCEEDS", e.Details!["reason"].GetString());
+        Assert.Equal(words, e.Message);
+        // exactly the charge, and less than the charge: pass
+        Assert.Equal(11, EnsureCanMove(Split(), "InHouse", false, Why, 2, [charge, L(2, ChargeKind.Discount) with { TaxBps = 1800, AmountPaise = -30_000 }]).FolioId);
+        Assert.Equal(11, EnsureCanMove(Split(), "InHouse", false, Why, 2, [charge, L(2, ChargeKind.Discount) with { TaxBps = 1800, AmountPaise = -20_000 }]).FolioId);
+    }
+
     private static LiveLine Live(long id, ChargeKind kind, int bps, long amount) => new(id, kind, bps, amount);
 
     [Fact]
