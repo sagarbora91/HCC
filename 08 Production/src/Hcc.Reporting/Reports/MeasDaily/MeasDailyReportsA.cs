@@ -56,7 +56,7 @@ public sealed class ManagerFlashReport(SqlPlatform platform, ISettingsReader? se
                    (SELECT COUNT(*) FROM inv.reservation r WHERE r.property_id = @p AND r.status = 'NoShow' AND r.arrival = @d),
                    (SELECT COUNT(DISTINCT b.room_id) FROM ops.room_block b JOIN inv.room rm ON rm.room_id = b.room_id WHERE rm.property_id = @p AND b.released_utc IS NULL AND (b.from_date IS NULL OR b.from_date <= @d) AND (b.to_date IS NULL OR b.to_date > @d)),
                    (SELECT COUNT(*) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
-                     WHERE r.property_id = @p AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.amount_paise > 0);
+                     WHERE r.property_id = @p AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL); -- SF2B-CAP: a rest line adds money, not a night
             """;
         await using var cmd = new SqlCommand(sql, conn);
         GuestsSql.Add(cmd, "@p", SqlDbType.Int, p);

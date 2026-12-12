@@ -77,8 +77,10 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
           FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id
           JOIN @s s ON s.reservation_id = f.reservation_id AND (s.folio_id IS NULL OR f.folio_id = s.folio_id)
          ORDER BY c.charge_id;
-        SELECT n.reservation_id, n.night, n.rate_paise, n.tax_bps
+        -- SF2B-CAP (owner 2 Dec 2026, SFQ-2, migration 4964): an unposted night puts min(rate, the folio's per-night cap) on the company folio, GST at the slab of the FULL night (tax_bps); the guest's share is never company exposure
+        SELECT n.reservation_id, n.night, CASE WHEN cfo.night_cap_paise IS NOT NULL AND cfo.night_cap_paise < n.rate_paise THEN cfo.night_cap_paise ELSE n.rate_paise END, n.tax_bps
           FROM inv.reservation_night n JOIN @s s ON s.reservation_id = n.reservation_id AND s.room_routed = 1
+          LEFT JOIN bill.folio cfo ON cfo.folio_id = s.folio_id
          -- F8-INT: on a split stay a night already posted on ANY folio (e.g. on A before room was routed to the company folio) is not an
          -- unposted night of the company folio (no double count; single-folio stays unchanged: folio_id NULL).
          WHERE s.folio_id IS NULL

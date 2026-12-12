@@ -10,7 +10,7 @@ public enum FolioRouteCategory
 }
 
 /// <summary>One folio of a reservation (<c>bill.folio</c> row, migration 4350). Seq 1 is the primary guest folio (letter A).</summary>
-public sealed record FolioRef(long FolioId, int Seq, string PayerKind, long? CompanyId, string? CustomerKey, string? PayerName, string? PayerGstin, bool Removed)
+public sealed record FolioRef(long FolioId, int Seq, string PayerKind, long? CompanyId, string? CustomerKey, string? PayerName, string? PayerGstin, bool Removed, long? NightCapPaise = null) // SF2B-CAP (SFQ-2): the per-night cap (paise, net of GST) of a company folio holding `room`; NULL = none
 {
     /// <summary>The folio letter: seq 1 → A … seq 4 → D.</summary>
     public string Letter => FolioRouting.Letter(Seq);

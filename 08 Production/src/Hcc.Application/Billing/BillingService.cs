@@ -68,6 +68,11 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
             // illustrative - CA to confirm). The tax is still on the room amount; the plan line (PostMealPlanNights) uses the same slab.
             var bundled = bundles is null ? Paise.Zero : await bundles.BundledAddOnAsync(tx, f.FolioId, req.ServiceDate, ct2).ConfigureAwait(false);
             var g = await gst.RoomNightAsync(tx, caller.PropertyId, req.ServiceDate, rate + bundled, ct2).ConfigureAwait(false);
+            // SF2B-CAP (owner 2 Dec 2026, SFQ-2): a company folio holding `room` may pay at most its per-night cap; the night is then TWO room lines in this one transaction:
+            // the cap line on that folio and the rest line on folio A, both at the slab of the full night (tax per line, half away from zero; the pair's tax = the whole night's tax or nothing posts)
+            var capInfo = split is null ? null : await split.NightCapAsync(tx, f.ReservationId, ct2).ConfigureAwait(false);
+            var cut = SplitFolioRules.CutNight(rate.Value, capInfo?.CapPaise, g.Bps, (a, b) => GstMath.LineTax(new Paise(a), b).Value);
+            if (cut is { } cutNight) return await PostCappedNightAsync(tx, caller, f, req.ServiceDate, g, capInfo!.Value, cutNight, ct2).ConfigureAwait(false);
             var line = new NewCharge(f.FolioId, ChargeKind.Room, req.ServiceDate, FolioStatement.RoomNightLabel(req.ServiceDate), rate, g.Bps,
                 GstMath.LineTax(rate, g.Bps), null, null, caller.PrincipalId, Now);
             var id = await store.InsertChargeAsync(tx, line, ct2).ConfigureAwait(false);
@@ -78,6 +83,26 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
             var on = await PostedOnAsync(tx, id, f.FolioId, version, ct2).ConfigureAwait(false); // F8D-LOW (L6): the routed folio, not the addressed one
             return new ChargeResult(id, on.FolioId, "room", req.ServiceDate, line.Label, rate.Value, line.TaxBps, line.Tax.Value, true, on.Version);
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>SF2B-CAP: the two room lines of a capped night (cap line on the company folio, rest line on folio A), in the caller's transaction. Returns the cap line (the night).</summary>
+    private async Task<ChargeResult> PostCappedNightAsync(ICommandTransaction tx, Caller caller, FolioHeader f, DateOnly date, GstRate g,
+        (long CapFolioId, long CapPaise, long PrimaryFolioId) cap, (long CapAmount, long Remainder) cut, CancellationToken ct)
+    {
+        var label = FolioStatement.RoomNightLabel(date);
+        var capLine = new NewCharge(cap.CapFolioId, ChargeKind.Room, date, label + " · company share", new Paise(cut.CapAmount), g.Bps, GstMath.LineTax(new Paise(cut.CapAmount), g.Bps), null, null, caller.PrincipalId, Now, ExplicitFolio: true);
+        var capId = await store.InsertChargeAsync(tx, capLine, ct).ConfigureAwait(false);
+        await RecordGstAsync(tx, capId, g, capLine.Tax, ct).ConfigureAwait(false);
+        var restLine = new NewCharge(cap.PrimaryFolioId, ChargeKind.Room, date, label + " · guest share", new Paise(cut.Remainder), g.Bps, GstMath.LineTax(new Paise(cut.Remainder), g.Bps), null, null, caller.PrincipalId, Now,
+            ExplicitFolio: true, NightRestOfChargeId: capId);
+        var restId = await store.InsertChargeAsync(tx, restLine, ct).ConfigureAwait(false);
+        await RecordGstAsync(tx, restId, g, restLine.Tax, ct).ConfigureAwait(false);
+        var capVersion = await store.TouchFolioAsync(tx, cap.CapFolioId, ct).ConfigureAwait(false);
+        await store.TouchFolioAsync(tx, cap.PrimaryFolioId, ct).ConfigureAwait(false);
+        await tx.AuditAsync("ROOM_NIGHT_POSTED", Target("folio", cap.CapFolioId), $"{capLine.Label} · {capLine.Amount} + tax {capLine.Tax} · guest share {restLine.Amount} + tax {restLine.Tax} on folio A (cap {new Paise(cap.CapPaise)})", ct).ConfigureAwait(false);
+        await tx.PublishAsync("ChargePosted", cap.CapFolioId, new { folioId = cap.CapFolioId, chargeId = capId, kind = "room", serviceDate = date, amountPaise = capLine.Amount.Value, taxPaise = capLine.Tax.Value }, ct).ConfigureAwait(false);
+        await tx.PublishAsync("ChargePosted", cap.PrimaryFolioId, new { folioId = cap.PrimaryFolioId, chargeId = restId, kind = "room", serviceDate = date, amountPaise = restLine.Amount.Value, taxPaise = restLine.Tax.Value }, ct).ConfigureAwait(false);
+        return new ChargeResult(capId, cap.CapFolioId, "room", date, capLine.Label, capLine.Amount.Value, capLine.TaxBps, capLine.Tax.Value, true, capVersion);
     }
 
     /// <summary>
@@ -423,6 +448,15 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
                     var chargeId = await store.InsertChargeAsync(tx, reversal, ct2).ConfigureAwait(false);
                     await RecordReversalGstAsync(tx, line, chargeId, reversal.Tax, ct2).ConfigureAwait(false);
                     folioVersion = await store.TouchFolioAsync(tx, f.FolioId, ct2).ConfigureAwait(false);
+                    // SF2B-CAP (owner 2 Dec 2026, SFQ-2): a capped night is one night: a correction of either line reverses BOTH in this one approval (never half a pair live)
+                    if (await store.FindNightPartnerAsync(tx, line.ChargeId, ct2).ConfigureAwait(false) is { } pair)
+                    {
+                        var partnerReversal = new NewCharge(pair.FolioId, ChargeKind.Correction, on, Clip($"Reversal · {pair.Line.Label} · {a.Reason}", 200), -pair.Line.Amount,
+                            pair.Line.TaxBps, -pair.Line.Tax, pair.Line.ChargeId, a.ApprovalId, caller.PrincipalId, now, ExplicitFolio: true);
+                        var partnerId = await store.InsertChargeAsync(tx, partnerReversal, ct2).ConfigureAwait(false);
+                        await RecordReversalGstAsync(tx, pair.Line, partnerId, partnerReversal.Tax, ct2).ConfigureAwait(false);
+                        await store.TouchFolioAsync(tx, pair.FolioId, ct2).ConfigureAwait(false);
+                    }
                     change = new ApprovalChange(ApprovalStatus.Executed, caller.PrincipalId, now, decisionReason, caller.PrincipalId, now, chargeId);
                     break;
                 }

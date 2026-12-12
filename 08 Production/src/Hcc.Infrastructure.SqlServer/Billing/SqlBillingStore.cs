@@ -29,7 +29,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         """;
     // F8-INT (SF-CONTRACT §3 receipts, §7): the company of a folio = its payer company on a company folio; NULL on the other folios of a stay
     // that has a live company folio (company credit only on the company folio); otherwise the reservation's company account, as before.
-    private const string LineColumns = "charge_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, adjusts_charge_id"; // SF2B-MEALS20: adjusts_charge_id (4961)
+    private const string LineColumns = "charge_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, adjusts_charge_id, night_rest_of_charge_id"; // SF2B-MEALS20: adjusts_charge_id (4961); SF2B-CAP: night_rest_of_charge_id (4964)
     private const string ReceiptColumns = "receipt_id, kind, method, amount_paise, business_date, refund_of, reference";
     private const string ApprovalColumns = """
         approval_id, property_id, action, folio_id, shift_id, target_kind, target_id, amount_paise, target_version, expected_paise, counted_paise,
@@ -154,11 +154,24 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         await using var cmd = Cmd(tx, $"""
             SELECT {LineColumns} FROM bill.charge WITH (UPDLOCK, HOLDLOCK)
             WHERE folio_id IN (SELECT y.folio_id FROM bill.folio y WHERE y.reservation_id = (SELECT x.reservation_id FROM bill.folio x WHERE x.folio_id = @f)) -- F8-INT: a night is one line on ANY folio of the stay
-              AND service_date = @d AND kind = 'room' AND reverses_charge_id IS NULL AND reversed_by_charge_id IS NULL;
+              AND service_date = @d AND kind = 'room' AND reverses_charge_id IS NULL AND reversed_by_charge_id IS NULL
+              AND night_rest_of_charge_id IS NULL; -- SF2B-CAP: a capped night is a pair; the night is its cap line (the rest line is not a night)
             """);
         cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
         cmd.Parameters.Add("@d", SqlDbType.Date).Value = serviceDate;
         return (await ReadListAsync(cmd, ReadLine, ct).ConfigureAwait(false)).SingleOrDefault();
+    }
+
+    public async Task<(PostedLine Line, long FolioId)?> FindNightPartnerAsync(ICommandTransaction tx, long chargeId, CancellationToken ct) // SF2B-CAP (4964)
+    {
+        await using var cmd = Cmd(tx, $"""
+            SELECT {LineColumns}, folio_id FROM bill.charge
+             WHERE (night_rest_of_charge_id = @c OR charge_id = (SELECT x.night_rest_of_charge_id FROM bill.charge x WHERE x.charge_id = @c))
+               AND reverses_charge_id IS NULL AND reversed_by_charge_id IS NULL AND charge_id <> @c;
+            """);
+        cmd.Parameters.Add("@c", SqlDbType.BigInt).Value = chargeId;
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (ReadLine(rd), rd.GetInt64(10)) : null;
     }
 
     // SF2B-INV (SFQ-8 with SFQ-5): charges of this folio that were moved away (original on the source folio, its reversal), in the command transaction
@@ -226,8 +239,8 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         ArgumentNullException.ThrowIfNull(c);
         var folioId = await SqlSplitFolioStore.ResolveChargeFolioAsync(Sql(tx), c, ct).ConfigureAwait(false); // F8-SF-SERVER: route on a split stay
         await using var cmd = Cmd(tx, """
-            INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, posted_utc, principal_id, approval_id, adjusts_charge_id)
-            OUTPUT INSERTED.charge_id VALUES (@f, @k, @d, @l, @a, @b, @t, @rev, @u, @p, @apr, @adj);
+            INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, posted_utc, principal_id, approval_id, adjusts_charge_id, night_rest_of_charge_id)
+            OUTPUT INSERTED.charge_id VALUES (@f, @k, @d, @l, @a, @b, @t, @rev, @u, @p, @apr, @adj, @nr);
             """);
         cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
         cmd.Parameters.Add("@k", SqlDbType.VarChar, 12).Value = BillingCodes.Code(c.Kind);
@@ -241,6 +254,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         cmd.Parameters.Add("@p", SqlDbType.Int).Value = c.PrincipalId;
         cmd.Parameters.Add("@apr", SqlDbType.BigInt).Value = (object?)c.ApprovalId ?? DBNull.Value;
         cmd.Parameters.Add("@adj", SqlDbType.BigInt).Value = (object?)c.AdjustsChargeId ?? DBNull.Value; // SF2B-MEALS20 (SFQ-20)
+        cmd.Parameters.Add("@nr", SqlDbType.BigInt).Value = (object?)c.NightRestOfChargeId ?? DBNull.Value; // SF2B-CAP (SFQ-2)
         var id = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
         if (folioId != c.FolioId) // F8-INT: a charge routed to another folio of a split stay changes THAT folio: bump its version (DEC-041 binding of its approvals)
         {
@@ -750,7 +764,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
             .ConfigureAwait(false)).SingleOrDefault();
 
     private static PostedLine ReadLine(SqlDataReader rd) => new(rd.GetInt64(0), BillingCodes.ParseChargeKind(rd.GetString(1)), rd.GetFieldValue<DateOnly>(2),
-        rd.GetString(3), SqlValues.ReadPaise(rd, 4), rd.GetInt32(5), SqlValues.ReadPaise(rd, 6), rd.IsDBNull(7) ? null : rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetInt64(8));
+        rd.GetString(3), SqlValues.ReadPaise(rd, 4), rd.GetInt32(5), SqlValues.ReadPaise(rd, 6), rd.IsDBNull(7) ? null : rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetInt64(8), rd.IsDBNull(9) ? null : rd.GetInt64(9));
 
     private static PostedReceipt ReadReceipt(SqlDataReader rd, int o) => new(rd.GetInt64(o), FolioTotals.ParseKind(rd.GetString(o + 1)), rd.GetString(o + 2),
         SqlValues.ReadPaise(rd, o + 3), rd.GetFieldValue<DateOnly>(o + 4), rd.IsDBNull(o + 5) ? null : rd.GetInt64(o + 5), rd.GetString(o + 6));

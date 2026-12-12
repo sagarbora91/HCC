@@ -32,10 +32,10 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
 
     private static DateTime Unspec(DateTime v) => DateTime.SpecifyKind(v, DateTimeKind.Unspecified);
 
-    private const string FolioCols = "f.folio_id, f.folio_seq, f.payer_kind, f.payer_company_id, f.payer_customer_key, f.payer_name, f.payer_gstin, f.removed_utc";
+    private const string FolioCols = "f.folio_id, f.folio_seq, f.payer_kind, f.payer_company_id, f.payer_customer_key, f.payer_name, f.payer_gstin, f.removed_utc, f.night_cap_paise";
 
     private static FolioRef ReadRef(SqlDataReader rd) => new(rd.GetInt64(0), Convert.ToInt32(rd.GetValue(1), CultureInfo.InvariantCulture), rd.GetString(2),
-        rd.IsDBNull(3) ? null : rd.GetInt64(3), S(rd, 4), S(rd, 5), rd.IsDBNull(6) ? null : rd.GetString(6).Trim(), !rd.IsDBNull(7));
+        rd.IsDBNull(3) ? null : rd.GetInt64(3), S(rd, 4), S(rd, 5), rd.IsDBNull(6) ? null : rd.GetString(6).Trim(), !rd.IsDBNull(7), rd.IsDBNull(8) ? null : rd.GetInt64(8));
 
     /// <summary>The folios of the reservation (seq order) and the effective routes (highest bill.folio_route.seq per category), read through <paramref name="command"/>.</summary>
     internal static async Task<FolioRoutingSnapshot> ReadSnapshotAsync(Func<string, SqlCommand> command, long reservationId, bool lockFolios, CancellationToken ct)
@@ -259,6 +259,27 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         return (rd.GetInt64(0), ids);
     }
     // /SF2B-MOVE
+
+    public async Task<(long CapFolioId, long CapPaise, long PrimaryFolioId)?> NightCapAsync(ICommandTransaction tx, long reservationId, CancellationToken ct) // SF2B-CAP (4964)
+    {
+        await using var cmd = Sql(tx).Command("""
+            SELECT TOP (1) f.folio_id, f.night_cap_paise, (SELECT p.folio_id FROM bill.folio p WHERE p.reservation_id = f.reservation_id AND p.folio_seq = 1)
+              FROM bill.folio f JOIN bill.folio_route r ON r.reservation_id = f.reservation_id AND r.category = 'room' AND r.folio_id = f.folio_id
+             WHERE f.reservation_id = @r AND f.removed_utc IS NULL AND f.night_cap_paise IS NOT NULL
+               AND r.seq = (SELECT MAX(x.seq) FROM bill.folio_route x WHERE x.reservation_id = r.reservation_id AND x.category = 'room');
+            """);
+        P(cmd, "@r", SqlDbType.BigInt, reservationId);
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (rd.GetInt64(0), rd.GetInt64(1), rd.GetInt64(2)) : null;
+    }
+
+    public async Task SetNightCapAsync(ICommandTransaction tx, long folioId, long? capPaise, CancellationToken ct) // SF2B-CAP (4964)
+    {
+        await using var cmd = Sql(tx).Command("UPDATE bill.folio SET night_cap_paise = @c, change_seq = change_seq + 1 WHERE folio_id = @f;");
+        P(cmd, "@f", SqlDbType.BigInt, folioId);
+        P(cmd, "@c", SqlDbType.BigInt, capPaise);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
 
     public async Task MarkRemovedAsync(ICommandTransaction tx, long folioId, DateTime utc, CancellationToken ct)
     {

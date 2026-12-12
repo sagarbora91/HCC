@@ -221,6 +221,10 @@ public sealed class BillCorrectionService(ICommandRunner runner, IAccessPolicy p
         var chargeBps = new Dictionary<(DateOnly, GstCategory), int>();
         foreach (var ch in changes)
         {
+            // SF2B-CAP (owner 2 Dec 2026, SFQ-2): a room-rate change on a night that is half of a capped pair is refused (use a credit note); other kinds are unchanged
+            if (ch is BillChange.RoomRate capCheck && inv.Lines.FirstOrDefault(l => l.Kind == "room" && l.ServiceDate == capCheck.Night && l.SourceLineId is not null) is { SourceLineId: { } srcId }
+                && await billing.FindNightPartnerAsync(tx, srcId, ct).ConfigureAwait(false) is not null)
+                throw Hcc.Domain.Billing.SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Billing.SplitFolioRules.CapBillCorrection, Hcc.Domain.Billing.SplitFolioRules.CapBillCorrectionText);
             if (ch is BillChange.RoomRate r && r.NewRate.Value >= 0)
                 roomBps[(r.Night, r.NewRate.Value)] = (await gst.RoomNightAsync(tx, propertyId, r.Night, r.NewRate, ct).ConfigureAwait(false)).Bps;
             if (ch is BillChange.AddLine a)

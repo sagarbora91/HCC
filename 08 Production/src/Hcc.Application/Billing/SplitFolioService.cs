@@ -46,6 +46,12 @@ public interface ISplitFolioStore
     /// <summary>D7 figures of the reservation's company folio (exposure query of SqlCompanyCreditStore, F8 block).</summary>
     Task<SplitFolioCredit> CompanyFolioCreditAsync(ICommandTransaction tx, int propertyId, long companyId, long reservationId, long folioId, CancellationToken ct);
 
+    /// <summary>SF2B-CAP (SFQ-2): the live company folio that holds `room` and carries a per-night cap (its id, the cap in paise, and the stay's primary folio id), or null. Cheap, no lock.</summary>
+    Task<(long CapFolioId, long CapPaise, long PrimaryFolioId)?> NightCapAsync(ICommandTransaction tx, long reservationId, CancellationToken ct) => Task.FromResult<(long, long, long)?>(null);
+
+    /// <summary>SF2B-CAP (SFQ-2): sets (or, with null, clears) bill.folio.night_cap_paise.</summary>
+    Task SetNightCapAsync(ICommandTransaction tx, long folioId, long? capPaise, CancellationToken ct) => throw new NotSupportedException("A per-night cap needs the SQL split folio store.");
+
     // SF2B-MOVE (SFQ-5): the link table bill.charge_move (4953). Default bodies keep a store without moves compiling; the SQL adapter overrides them.
     /// <summary>The approval id of a posted charge (a moved discount keeps its own approver), or null.</summary>
     Task<long?> ChargeApprovalIdAsync(ICommandTransaction tx, long chargeId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
@@ -105,6 +111,7 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
             // SF2B-TWOCO: the SF_COMPANY_TWICE text names the company by its current account name (as the prototype), not the name stored on the folio at open
             var currentCo = kind == "company" && req.CompanyId is { } coId ? await store.CompanyAsync(tx, ctx.PropertyId, coId, c).ConfigureAwait(false) : null;
             var seq = SplitFolioRules.EnsureCanOpen(stay.Snapshot, stay.Status, stay.GroupMember, kind, req.CompanyId, req.CustomerKey, routes, currentCo?.Name);
+            if (req.NightCapPaise is { } openCap) SplitFolioRules.EnsureCap(openCap, kind, seq, routes.Contains(FolioRouteCategory.Room)); // SF2B-CAP
             string? name = req.PayerName?.Trim(), gstin = req.PayerGstin?.Trim().ToUpperInvariant();
             if (kind == "company")
             {
@@ -128,6 +135,11 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
             var folioId = await store.InsertFolioAsync(tx, req.ReservationId, seq, kind, kind == "company" ? req.CompanyId : null, kind == "udhaar" ? req.CustomerKey!.Trim() : null,
                 name, gstin, ctx.PrincipalId, now, c).ConfigureAwait(false);
             foreach (var r in routes) await store.InsertRouteAsync(tx, req.ReservationId, r, folioId, reason.Length > 0 ? reason : null, ctx.PrincipalId, now, c).ConfigureAwait(false);
+            if (req.NightCapPaise is { } cap0) // SF2B-CAP
+            {
+                await store.SetNightCapAsync(tx, folioId, cap0, c).ConfigureAwait(false);
+                await tx.AuditAsync("FOLIO_NIGHT_CAP", "folio-" + N(folioId), $"reservation {N(req.ReservationId)} · folio {FolioRouting.Letter(seq)} · per-night cap none → {cap0 / 100} rupees (later nights only)" + (reason.Length > 0 ? " · " + reason : ""), c).ConfigureAwait(false);
+            }
             if (kind == "company") await EnsureCreditAsync(tx, ctx.PropertyId, req.CompanyId!.Value, req.ReservationId, folioId, c).ConfigureAwait(false);
             var letter = FolioRouting.Letter(seq);
             await tx.AuditAsync("FOLIO_OPENED", "folio-" + N(folioId), $"reservation {N(req.ReservationId)} · folio {letter} · {kind} {name} · routes {string.Join("+", routes.Select(FolioRouting.Code))}"
@@ -150,6 +162,10 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
                 ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
             if (stay.Status is not ("Confirmed" or "InHouse")) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This booking is no longer open.");
             var f = SplitFolioRules.EnsureCanRoute(stay.Snapshot, req.FolioSeq, routes);
+            // SF2B-CAP (SFQ-2): a cap needs a company folio that holds room; taking room from a capped folio needs the cap cleared first (or in the same command)
+            long? newCap = req.ClearNightCap ? null : req.NightCapPaise ?? f.NightCapPaise;
+            if (req.NightCapPaise is { } setCap && !req.ClearNightCap) SplitFolioRules.EnsureCap(setCap, f.PayerKind, f.Seq, routes.Contains(FolioRouteCategory.Room));
+            if (!(req.ClearNightCap && f.Seq != FolioRouting.PrimarySeq)) SplitFolioRules.EnsureRoomKeepsCap(stay.Snapshot, f, routes);
             var now = Now;
             var primary = stay.Snapshot.Primary.FolioId;
             foreach (var cat in new[] { FolioRouteCategory.Room, FolioRouteCategory.Extras })
@@ -157,6 +173,11 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
                 var current = stay.Snapshot.Routes.TryGetValue(cat, out var fid) ? fid : primary;
                 long target = routes.Contains(cat) ? f.FolioId : current == f.FolioId ? primary : current;
                 if (target != current) await store.InsertRouteAsync(tx, req.ReservationId, cat, target, reason, ctx.PrincipalId, now, c).ConfigureAwait(false);
+            }
+            if (newCap != f.NightCapPaise) // SF2B-CAP: audited with the old and the new value
+            {
+                await store.SetNightCapAsync(tx, f.FolioId, newCap, c).ConfigureAwait(false);
+                await tx.AuditAsync("FOLIO_NIGHT_CAP", "folio-" + N(f.FolioId), $"reservation {N(req.ReservationId)} · folio {f.Letter} · per-night cap {(f.NightCapPaise is { } o ? (o / 100) + " rupees" : "none")} → {(newCap is { } n ? (n / 100) + " rupees" : "none")} (later nights only) · {reason}", c).ConfigureAwait(false);
             }
             if (f.PayerKind == "company" && f.CompanyId is { } co) await EnsureCreditAsync(tx, ctx.PropertyId, co, req.ReservationId, f.FolioId, c).ConfigureAwait(false);
             await tx.AuditAsync("FOLIO_ROUTED", "folio-" + N(f.FolioId), $"reservation {N(req.ReservationId)} · folio {f.Letter} · routes {string.Join("+", routes.Select(FolioRouting.Code))} · {reason}", c).ConfigureAwait(false);
@@ -234,7 +255,8 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         var anyInvoiced = false;
         foreach (var f in stay.Snapshot.Live)
             if ((await split.FolioUseAsync(tx, f.FolioId, ct).ConfigureAwait(false)).Invoiced) anyInvoiced = true;
-        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps, x.Line.AdjustsChargeId, x.Line.Amount.Value)).ToList();
+        var movable = picked.Select(x => new SplitFolioRules.MovableLine(x.Line.ChargeId, x.Line.Kind, x.Folio.FolioId, x.Line.ReversesChargeId, reversed.Contains(x.Line.ChargeId), x.Line.TaxBps, x.Line.AdjustsChargeId, x.Line.Amount.Value,
+            CapPair: x.Line.NightRestOfChargeId is not null || all.Any(y => y.Line.NightRestOfChargeId == x.Line.ChargeId))).ToList(); // SF2B-CAP: half of a capped night
         var to = SplitFolioRules.EnsureCanMove(stay.Snapshot, stay.Status, anyInvoiced, reason, toSeq, movable);
         // The pair keeps the date of supply, so a line dated in a locked accounting day (a locked GST month locks every day of it) or a locked financial year is refused.
         foreach (var d in picked.Select(x => x.Line.ServiceDate).Distinct())
