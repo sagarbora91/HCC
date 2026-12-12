@@ -84,6 +84,7 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
   // plus an identical new line on the target folio (carries `movedFrom`). Both carry the move's approvalId; neither is a correction or a void.
   /** On the reversal of a move: the id of the new line on the target folio. */ movedTo?:string;
   /** On the new line of a move: the id of the original line it was moved from (that line stays, reversed, on the source folio). */ movedFrom?:string;
+  /** SF2B-CAP (owner 2 Dec 2026, SFQ-2): on the REST line of a capped room night (the guest's share): the id of the cap line (company share) of the same night. A rest line adds money, not a night. */ nightRestOf?:string;
   /** Production sync: the user who approved the move (the server's bill.charge_move.approved_by); the prototype reads the approver from `approvalId`. */ moveApprover?:string;
   // /SF2B-MOVE
   // SF2B-MEALS20 (SFQ-20, owner 2 Dec 2026): a discount or credit line that names the posted charge it reduces (line-by-line adjustment on a mixed-rate folio with no room night).

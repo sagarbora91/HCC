@@ -12,6 +12,7 @@ import {rolCommandBlock} from '../../domain/streams/roles'; // ADM-2
 import {keyAfterCheckout} from '../../domain/streams/keys'; // KEYS: check-out hook (never blocks)
 import {mnyMethodFor,mnyIsDrawer} from '../../domain/streams/money-master';
 import {catPlanNight} from '../../domain/streams/catalogue';
+import {sfNightCapFolio,sfNightLines} from '../../domain/streams/folio-cap'; // SF2B-CAP
 import {sfAfterCommand} from './handlers/folio-split'; // F8-SF-DOMAIN
 
 export function execute(input:State,uid:string,cmd:Command):State{
@@ -32,7 +33,7 @@ export function execute(input:State,uid:string,cmd:Command):State{
   const open=()=>assert(!s.closedDates.includes(s.date),'This business day is closed. Open the next business day first.','DAY_CLOSED');
   const mutable=(x:Booking)=>assert(x.status==='In house'||x.status==='Confirmed','This booking is no longer open.','INVALID_TRANSITION');
   const financial=(x:Booking)=>{mutable(x);open();};
-  const addNight=(x:Booking,date:string)=>{const lid=`night:${x.id}:${date}`;if(!x.lines.some(l=>l.id===lid||l.kind==='room'&&l.date===date)){x.lines.push({id:lid,label:'Room night · '+date,amount:x.rate,date,kind:'room',taxBps:gstForRoomNight(s,date,x.rate).bps});catPlanNight(s,x,date);}}; // MA-2: meal plan line with the night
+  const addNight=(x:Booking,date:string)=>{const lid=`night:${x.id}:${date}`;if(!x.lines.some(l=>l.id===lid||l.kind==='room'&&l.date===date)){const cf=sfNightCapFolio(x);x.lines.push(...sfNightLines(s,{capId:lid,restId:lid+':rest',label:'Room night · '+date,date,rate:x.rate,bps:gstForRoomNight(s,date,x.rate).bps,folio:cf?.folio,cap:cf?.cap}));catPlanNight(s,x,date);}}; // MA-2: meal plan line with the night; SF2B-CAP: one night = one line, or the cap line + the guest's rest line
   // W05-A Master configuration: apply due dated values; refuse commands of a switched-off module (DEC-057).
   {const off=cfgBeforeCommand(s,cmd);if(off)fail('FORBIDDEN',off);}
   // ADM-2: the actor's custom role has this command's feature off or view only.

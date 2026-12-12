@@ -185,8 +185,8 @@ export function catPlanNightLine(s:State,b:Booking,date:string):Line|undefined{
 export function catPlanNight(s:State,b:Booking,date:string):void{
   const line=catPlanNightLine(s,b,date);
   if(!line||b.lines.some(l=>l.id===line.id))return;
-  const room=b.lines[b.lines.length-1];
-  if(catPlan(s,b.plan!)?.gst==='bundled'&&room?.kind==='room'&&room.date===date&&!room.reversalOf)room.taxBps=line.taxBps;
+  // SF2B-CAP: a capped night is a pair (cap line + rest line): a bundled plan sets the composite slab on BOTH; the cap line is found by id, never as "the last line pushed"
+  if(catPlan(s,b.plan!)?.gst==='bundled')for(const room of b.lines.filter(l=>l.kind==='room'&&l.date===date&&!l.reversalOf&&(l.id===`night:${b.id}:${date}`||l.nightRestOf===`night:${b.id}:${date}`)))room.taxBps=line.taxBps;
   b.lines.push(line);
 }
 /** Add-on total of a stay (quotes, booking site): every night from arrival to departure, per guest. */
@@ -256,7 +256,8 @@ export function catPlanReport(s:State,from:string,to:string):CatPlanRow[]{
     const nights=b.lines.filter(l=>l.kind==='room'&&inRange(l.date,from,to)&&live(b,l));
     const planLines=b.lines.filter(l=>l.planCode&&inRange(l.date,from,to)&&live(b,l));
     if(!nights.length&&!planLines.length)continue;
-    const r=get(b.plan??'—');r.bookings++;r.roomNights+=nights.length;r.roomRevenue+=nights.reduce((a,l)=>a+l.amount,0);
+    const r=get(b.plan??'—');r.bookings++;r.roomNights+=nights.filter(l=>!l.nightRestOf).length; // SF2B-CAP: a rest line is not a night
+    r.roomRevenue+=nights.reduce((a,l)=>a+l.amount,0);
     for(const l of planLines)get(l.planCode!).planRevenue+=l.amount;
   }
   const order=new Map(catPlans(s).map((p,i)=>[p.code,i]));

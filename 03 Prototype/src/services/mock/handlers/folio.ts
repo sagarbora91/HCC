@@ -28,6 +28,7 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).
+import {sfPairPartner} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines,sfLineFolio} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
 import {sfFail,sfMoveRun} from './folio-split'; // SF2B-MOVE: sfMoveRun
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
@@ -392,7 +393,10 @@ const APPROVAL:Handler=k=>{
       // DEC-077: the reversal posts on the original line's date while that day is reopened by the Owner, else on the business date.
       const on=l!.date<s.date&&closingReopened(s)?.date===l!.date?l!.date:s.date;
       x!.lines.push({id:lid,label:'Reversal · '+l!.label+' · '+a!.reason,amount:-l!.amount,date:on,kind:'adjustment',taxBps:l!.taxBps,reversalOf:l!.id,approvalId:a!.id});
-      x!.version++;a!.status='Executed';extra=' · reversal '+lid+' posted'+(on!==s.date?' on reopened day '+on:'');
+      // SF2B-CAP (owner 2 Dec 2026, SFQ-2): a capped night is one night: a correction of either line reverses BOTH in this one approval (never half a pair live)
+      const pair=sfPairPartner(x!,l!);
+      if(pair&&!x!.lines.some(r=>r.reversalOf===pair.id))x!.lines.push({id:id('reversal'),label:'Reversal · '+pair.label+' · '+a!.reason,amount:-pair.amount,date:on,kind:'adjustment',taxBps:pair.taxBps,reversalOf:pair.id,approvalId:a!.id});
+      x!.version++;a!.status='Executed';extra=' · reversal '+lid+' posted'+(pair?' (both shares of the night)':'')+(on!==s.date?' on reopened day '+on:'');
     }else if(kind==='line-move'){
       // SF2B-MOVE (owner 2 Dec 2026, SFQ-5): a Manager or the Owner decides a move of a posted charge to another folio; the move itself is atomic
       assert(user.role==='Owner'||user.role==='Manager','A move of a charge to another folio is approved by a Manager or the Owner.','FORBIDDEN');

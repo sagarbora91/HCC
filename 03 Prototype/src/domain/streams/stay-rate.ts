@@ -39,7 +39,7 @@ export function strEffectiveFrom(s:State,b:Booking,scope:STRScope):string{
 /** The posted room lines that re-post (reversal + new line) for the scope: live (not reversed, not a reversal) room lines on open nights from `effectiveFrom`. */
 export function strPlan(s:State,b:Booking,scope:STRScope):Line[]{
   const from=strEffectiveFrom(s,b,scope);
-  return b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&l.amount>0&&l.date>=from&&l.date<b.departure&&!strNightClosed(s,l.date)&&!b.lines.some(r=>r.reversalOf===l.id));
+  return b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!l.nightRestOf&&l.amount>0&&l.date>=from&&l.date<b.departure&&!strNightClosed(s,l.date)&&!b.lines.some(r=>r.reversalOf===l.id));
 }
 /** The tariff of the stay's room type on a date (rate card, DEC-198). */
 export function strTariff(s:State,b:Booking,date=s.date):number{const r=s.rooms.find(x=>x.id===b.room);return r?rateFor(s,r,date):b.rate;}

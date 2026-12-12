@@ -10,7 +10,8 @@ import {folioExpiresAt} from '../../../domain/streams/folio';
 import {fdmAllocate} from '../../../domain/streams/frontdesk-master';
 import {sfIsSplit,sfView,sfFolio,sfCmdFolio,sfStayInvoiceNo,sfFolioLetter,SF_PRIMARY} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN; SF2B-INV
 import {sfFail} from './folio-split'; // F8-SF-DOMAIN
-import {blcPreview,blcRefusal,blcLive,blcInvoiceDate,blcState} from '../../../domain/streams/bill-correction';
+import {sfIsPairLine,SF_CAP_BILL_CORRECTION_TEXT} from '../../../domain/streams/folio-cap'; // SF2B-CAP
+import {blcNightOf,blcPreview,blcRefusal,blcLive,blcInvoiceDate,blcState} from '../../../domain/streams/bill-correction';
 
 /** SF2B-INV: the folio a bill correction names (cmd.folio letter or cmd.folioSeq 1..4, default A); undefined on a single-folio stay (today's path). */
 function blcCmdFolio(x:Booking,cmd:Record<string,unknown>):string|undefined{
@@ -19,6 +20,11 @@ function blcCmdFolio(x:Booking,cmd:Record<string,unknown>):string|undefined{
   const f=sfCmdFolio(x,sfFolioLetter(cmd.folio,cmd.folioSeq));
   if(f===false)sfFail('VALIDATION','SF_FOLIO_UNKNOWN',`This stay has no open folio ${String(raw)}.`);
   return f||SF_PRIMARY;
+}
+/** SF2B-CAP (owner 2 Dec 2026, SFQ-2): a room-rate change on a night whose line is half of a capped pair is refused (credit note instead); other kinds are unchanged. */
+function capGuard(x:Booking,xv:Booking,changes:unknown):void{
+  if(!Array.isArray(changes))return;
+  for(const c of changes as {kind?:string;night?:string}[])if(c?.kind==='room-rate'&&xv.lines.some(l=>l.kind==='room'&&blcNightOf(l)===c.night&&sfIsPairLine(x,l)))sfFail('INVALID_TRANSITION','SF_CAP_BILL_CORRECTION',SF_CAP_BILL_CORRECTION_TEXT);
 }
 const BILL_CORRECTION_REQUEST:Handler=k=>{
   // PERM-FOL-010 folio.billCorrection.request (PERM-FOL-005 holders); approve = Owner.
@@ -35,6 +41,7 @@ const BILL_CORRECTION_REQUEST:Handler=k=>{
   if(xv.invoiceNo&&xv.status==='Departed'&&blcLive(xv).reduce((t,l)=>t+l.amount,0)===0)sfFail('INVALID_TRANSITION','SF_NIL_INVOICE_CORRECTION','This bill is for Rs 0, so there is nothing to credit. Raise a new charge or ask the Owner.');
   const refusal=blcRefusal(s,xv,fol);if(refusal)fail(/s\.34/.test(refusal)?'DAY_CLOSED':'INVALID_TRANSITION',refusal);
   const reason=String(cmd.reason??'').trim();assert(reason,'A reason is required.');
+  capGuard(x!,xv,cmd.changes); // SF2B-CAP
   const p=blcPreview(s,xv,cmd.changes);if('error' in p)fail('VALIDATION',p.error);
   const pv=p as Exclude<typeof p,{error:string}>;
   const a:Approval={id:k.id('APR'),booking:x!.id,actor:uid,version:x!.version,status:'Pending',expiresAt:folioExpiresAt(s.clock),amount:Math.abs(pv.delta),

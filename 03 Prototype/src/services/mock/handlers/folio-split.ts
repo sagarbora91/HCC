@@ -8,6 +8,7 @@ import type {Booking,State,Command,Line} from '../../../domain/types';
 import {totals} from '../../../domain/selectors'; // F8D-LOW (L9)
 import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty,sfMoveLeavesDiscount,sfMoveDiscountExceeds} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
 import {money} from '../../../domain/money'; // SF2B-MOVE
+import {sfCapAmountOk,SF_CAP_NEEDS_ROOM_TEXT,SF_CAP_AMOUNT_TEXT,SF_MOVE_CAP_PAIR_TEXT,sfIsPairLine} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {accLockOf} from '../../../domain/streams/accounting'; // SF2B-MOVE
 import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-MOVE
 import {accYearLockedOn,accFyOfDate} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
@@ -46,6 +47,18 @@ function ensureRoutesFree(x:Booking,routes:SFRouteCategory[],self?:string){
   }
 }
 const isGroupMember=(s:State,x:Booking)=>grpSlice(s).blocks.some(blk=>blk.members.some(m=>m.booking===x.id));
+// SF2B-CAP (owner 2 Dec 2026, SFQ-2): the per-night cap of a company folio. undefined = the command does not mention it; null = clear; number = whole rupees in paise.
+function parseCap(cmd:Command):number|null|undefined{
+  if(!Object.prototype.hasOwnProperty.call(cmd,'capPerNight')||cmd.capPerNight===undefined)return undefined;
+  if(cmd.capPerNight===null)return null;
+  if(!sfCapAmountOk(cmd.capPerNight))sfFail('VALIDATION','SF_CAP_AMOUNT',SF_CAP_AMOUNT_TEXT);
+  return cmd.capPerNight as number;
+}
+function auditCap(k:Kit,x:Booking,f:SFFolio,oldCap:number|undefined,reason:string){
+  const {s,user,id}=k;
+  s.audit.unshift({id:id('audit'),at:s.clock,actor:user.name,action:'NIGHT CAP',detail:`${x.id} · folio ${f.id} (${f.payer.name}) · per-night cap ${oldCap===undefined?'none':money(oldCap)} → ${f.capPerNight===undefined?'none':money(f.capPerNight)} (later nights only)${reason?' · '+reason:''}`});
+}
+// /SF2B-CAP
 
 const SF_FOLIO_OPEN:Handler=k=>{
   // PERM-FOL-002 (billing; SFQ-4 default: no new permission)
@@ -84,6 +97,8 @@ const SF_FOLIO_OPEN:Handler=k=>{
     payer={kind:'guest',name,...(gstin?{gstin}:{})};
   }
   ensureRoutesFree(x,routes);
+  const cap=parseCap(cmd); // SF2B-CAP
+  if(typeof cap==='number'&&(kind!=='company'||!routes.includes('room')))sfFail('VALIDATION','SF_CAP_NEEDS_ROOM',SF_CAP_NEEDS_ROOM_TEXT);
   if(!x.folios?.length){
     // First split: folio A (the guest) is written and every existing line and receipt is stamped 'A' (amount, tax and date never change).
     const a:SFFolio={id:SF_PRIMARY,payer:{kind:'guest',name:x.guest},routes:[...SF_ROUTE_CATEGORIES],openedAt:s.clock,openedBy:uid};
@@ -92,7 +107,9 @@ const SF_FOLIO_OPEN:Handler=k=>{
     for(const r of x.receipts)if(!r.folio)r.folio=SF_PRIMARY;
   }
   const f:SFFolio={id:next!,payer,routes,openedAt:s.clock,openedBy:uid};
+  if(typeof cap==='number')f.capPerNight=cap; // SF2B-CAP
   x.folios!.push(f);syncPrimary(x);x.version++;
+  if(typeof cap==='number')auditCap(k,x,f,undefined,reason); // SF2B-CAP
   return `${x.id} · folio ${f.id} opened for ${payer.name} (${payer.kind})`+(routes.length?` · routes ${routes.join(' + ')}`:'')+(reason?` · ${reason}`:'');
 };
 
@@ -104,10 +121,21 @@ const SF_ROUTE_SET:Handler=k=>{
   if(!f||!sfIsSplit(x))sfFail('NOT_FOUND','SF_FOLIO_UNKNOWN',`This stay has no open folio ${id||'(none chosen)'}.`);
   const routes=parseRoutes(k,cmd.routes);
   const reason=txt(cmd.reason);assert(reason.length>=3&&reason.length<=200,'Give the reason for changing the routing (3–200 characters).');
+  const cap=parseCap(cmd),oldCap=f!.capPerNight; // SF2B-CAP
+  if(typeof cap==='number'&&(f!.id===SF_PRIMARY||f!.payer.kind!=='company'))sfFail('VALIDATION','SF_CAP_NEEDS_ROOM',SF_CAP_NEEDS_ROOM_TEXT);
   if(f!.id===SF_PRIMARY){
     // Routing a category back to the guest's folio A: the folio that held it gives it up.
+    for(const o of x.folios!)if(o.id!==SF_PRIMARY&&!o.removedAt&&o.capPerNight&&routes.includes('room')&&o.routes.includes('room'))sfFail('VALIDATION','SF_CAP_NEEDS_ROOM',SF_CAP_NEEDS_ROOM_TEXT); // SF2B-CAP: clear the cap first
     for(const o of x.folios!)if(o.id!==SF_PRIMARY)o.routes=o.routes.filter(c=>!routes.includes(c));
-  }else{ensureRoutesFree(x,routes,f!.id);f!.routes=routes;}
+  }else{
+    ensureRoutesFree(x,routes,f!.id);
+    const holdsRoom=routes.includes('room');
+    if(typeof cap==='number'&&!holdsRoom)sfFail('VALIDATION','SF_CAP_NEEDS_ROOM',SF_CAP_NEEDS_ROOM_TEXT); // SF2B-CAP
+    if(!holdsRoom&&f!.capPerNight&&cap!==null)sfFail('VALIDATION','SF_CAP_NEEDS_ROOM',SF_CAP_NEEDS_ROOM_TEXT); // SF2B-CAP: taking `room` away needs the cap cleared first (in the same command is fine)
+    f!.routes=routes;
+  }
+  if(typeof cap==='number')f!.capPerNight=cap;else if(cap===null)delete f!.capPerNight; // SF2B-CAP
+  if(cap!==undefined&&f!.capPerNight!==oldCap)auditCap(k,x,f!,oldCap,reason); // SF2B-CAP
   syncPrimary(x);x.version++;
   return `${x.id} · folio ${f!.id} routes ${f!.routes.length?f!.routes.join(' + '):'none'} (later postings only) · ${reason}`;
 };
@@ -148,6 +176,7 @@ function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:un
   lineIds.forEach((id,i)=>{
     const l=x.lines.find(y=>y.id===id);
     if(!l)sfFail('NOT_FOUND','SF_MOVE_LINE','The posted line to move was not found.');
+    if(sfIsPairLine(x,l!))sfFail('INVALID_TRANSITION','SF_MOVE_CAP_PAIR',SF_MOVE_CAP_PAIR_TEXT); // SF2B-CAP: both at request and at approval (sfMoveCheck runs at both)
     const bad=sfMoveRefusal(x,l!,i>0);
     if(bad)sfFail('INVALID_TRANSITION','SF_MOVE_LINE',bad);
     if(i>0&&l!.kind!=='discount')sfFail('INVALID_TRANSITION','SF_MOVE_LINE','Only a discount line moves with the charge it reduces.');

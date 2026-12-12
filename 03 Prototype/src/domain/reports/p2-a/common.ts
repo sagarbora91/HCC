@@ -23,7 +23,7 @@ export function rangeGuard(from:string|undefined,to:string|undefined,maxDays:num
 /** The room a stay is in on a night: the dated segment that covers it, else the booked room. */
 export const roomOnNight=(b:Booking,d:string)=>b.segments?.find(sg=>sg.from<=d&&(!sg.to||d<sg.to))?.room??b.room;
 /** A room-night line that counts as a night sold: a room line with an amount, not reversed by a later line. */
-export const isLiveNight=(b:Booking,l:Line)=>l.kind==='room'&&l.amount>0&&!b.lines.some(x=>x.reversalOf===l.id);
+export const isLiveNight=(b:Booking,l:Line)=>l.kind==='room'&&l.amount>0&&!l.nightRestOf&&!b.lines.some(x=>x.reversalOf===l.id); // SF2B-CAP: a rest line adds money, not a night
 /** Room-wise columns: tariff / extra person / other room charges (meal plan lines, discounts, corrections). Food, laundry and other service lines are not room charges. */
 export function roomColumn(l:Pick<Line,'kind'|'label'>):'tariff'|'extra'|'other'|null{
   const c=rctLineColumn(l);

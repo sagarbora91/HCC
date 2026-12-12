@@ -25,7 +25,7 @@ function dayFigures(s:State,d:string){
   let roomRev=0,charged=0;
   for(const b of s.bookings){
     const reversed=new Set(b.lines.filter(l=>l.reversalOf).map(l=>l.reversalOf));
-    for(const l of b.lines)if(l.kind==='room'&&l.date===d&&!l.reversalOf&&!reversed.has(l.id)){roomRev+=l.amount;if(l.amount>0)charged++;}
+    for(const l of b.lines)if(l.kind==='room'&&l.date===d&&!l.reversalOf&&!reversed.has(l.id)){roomRev+=l.amount;if(l.amount>0&&!l.nightRestOf)charged++;} // SF2B-CAP: rest line = money, not a night
   }
   const occupied=stays.length;
   return {occupied,sell,roomRev,charged,occ:sell?pct1(occupied,sell):null,adr:charged?divRound(roomRev,charged):null,revpar:sell&&occupied?divRound(roomRev,sell):null};
