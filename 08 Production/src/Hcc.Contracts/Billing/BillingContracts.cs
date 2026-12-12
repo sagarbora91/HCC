@@ -78,7 +78,9 @@ public sealed record FolioLineView(long ChargeId, string Kind, DateOnly ServiceD
     // MoveNote on all three ("Moved to folio B · approved by X", "Reversal of the move to folio B · …", "Moved from folio A · …"); MoveApprovedBy = the approver's user id.
     long? MovedToChargeId = null, long? MovedFromChargeId = null, string? MoveNote = null, int? MoveApprovedBy = null,
     // SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id); null on any other line.
-    long? AdjustsChargeId = null);
+    long? AdjustsChargeId = null,
+    // SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id); null on any other line.
+    long? NightRestOfChargeId = null);
 
 public sealed record FolioReceiptView(long ReceiptId, string Kind, string Tender, long AmountPaise, DateOnly BusinessDate, string Reference,
     long? RefundOf, long RefundedPaise, long RefundablePaise);

@@ -89,7 +89,7 @@ public sealed class SqlGstMasterStore(SqlConnectionFactory connections) : IGstMa
                   WHERE c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.service_date BETWEEN @from AND @to AND res.property_id = @p
                     AND NOT EXISTS (SELECT 1 FROM bill.charge r WHERE r.reverses_charge_id IS NOT NULL AND r.reverses_charge_id = c.charge_id)
                     AND c.night_rest_of_charge_id IS NULL
-                  ORDER BY c.amount_paise + COALESCE((SELECT SUM(rr2.amount_paise) FROM bill.charge rr2 WHERE rr2.night_rest_of_charge_id = c.charge_id AND rr2.reverses_charge_id IS NULL), 0) DESC)
+                  ORDER BY c.amount_paise + COALESCE((SELECT SUM(rr2.amount_paise) FROM bill.charge rr2 WHERE rr2.night_rest_of_charge_id = c.charge_id AND rr2.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge rv2 WHERE rv2.reverses_charge_id = rr2.charge_id)), 0) DESC)
         ) x;
         """;
 

@@ -264,7 +264,7 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
     {
         await using var cmd = Sql(tx).Command("""
             SELECT TOP (1) f.folio_id, f.night_cap_paise, (SELECT p.folio_id FROM bill.folio p WHERE p.reservation_id = f.reservation_id AND p.folio_seq = 1)
-              FROM bill.folio f JOIN bill.folio_route r ON r.reservation_id = f.reservation_id AND r.category = 'room' AND r.folio_id = f.folio_id
+              FROM bill.folio f WITH (UPDLOCK) JOIN bill.folio_route r ON r.reservation_id = f.reservation_id AND r.category = 'room' AND r.folio_id = f.folio_id
              WHERE f.reservation_id = @r AND f.removed_utc IS NULL AND f.night_cap_paise IS NOT NULL
                AND r.seq = (SELECT MAX(x.seq) FROM bill.folio_route x WHERE x.reservation_id = r.reservation_id AND x.category = 'room');
             """);
@@ -338,7 +338,7 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
             }
 
             rows.Add(new FolioSummaryDto(f.FolioId, f.Seq, f.Letter, f.PayerKind, f.PayerName, f.PayerGstin, f.CompanyId, f.CustomerKey, routes,
-                fig.Net.Value, fig.Tax.Value, fig.Total.Value, fig.Paid.Value, fig.Deposit.Value, fig.Balance.Value, invoiceNo, f.Removed));
+                fig.Net.Value, fig.Tax.Value, fig.Total.Value, fig.Paid.Value, fig.Deposit.Value, fig.Balance.Value, invoiceNo, f.Removed, f.NightCapPaise));
         }
 
         return rows;

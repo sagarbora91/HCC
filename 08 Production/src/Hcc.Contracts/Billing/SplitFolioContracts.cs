@@ -21,7 +21,8 @@ public sealed record FolioCommandResult(long ReservationId, long FolioId, int Se
 /// <summary>GET /api/v1/folios/{reservationId}: one row per folio (live and removed), seq order. Figures from FolioStatement per folio.</summary>
 public sealed record FolioSummaryDto(long FolioId, int Seq, string Letter, string PayerKind, string? PayerName, string? PayerGstin, long? CompanyId,
     string? CustomerKey, IReadOnlyList<string> Routes, long NetPaise, long TaxPaise, long TotalPaise, long PaidPaise, long DepositPaise, long BalancePaise,
-    string? InvoiceNo, bool Removed);
+    string? InvoiceNo, bool Removed,
+    long? NightCapPaise = null); // SF2B-CAP (SFQ-2): the per-night cap of a company folio holding room (paise, before GST); null = none
 
 /// <summary>Checkout "settle and invoice every folio" (SF-CONTRACT §5): the invoice per folio in invoice order — company, Udhaar, guest, letter order within each (SF2A-INVORDER; a ₹0 folio gets none).</summary>
 public sealed record FolioInvoiceIssued(long FolioId, int Seq, string Letter, string? InvoiceNo, long TotalPaise);

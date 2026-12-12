@@ -13,7 +13,8 @@ import {protoId,protoUserId,utcToClock,paise,isoDate} from '../map';
 // ── Billing (Hcc.Contracts.Billing) ──
 export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:string;amountPaise:number;taxBps:number;taxPaise:number;reversesChargeId:number|null;reversed:boolean;
   /** SF2B-MOVE (SFQ-5): bill.charge_move links of a moved charge (reversal → new line, new line → original) and the approver's user id. */ movedToChargeId?:number|null;movedFromChargeId?:number|null;moveNote?:string|null;moveApprovedBy?:number|null;
-  /** SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id). */ adjustsChargeId?:number|null};
+  /** SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id). */ adjustsChargeId?:number|null;
+  /** SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id). */ nightRestOfChargeId?:number|null};
 export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
   decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null};
@@ -62,6 +63,7 @@ export function lineFromServer(l:SrvFolioLine):Line{
   if(l.reversesChargeId!=null)out.reversalOf=protoId(l.reversesChargeId);
   if(l.movedToChargeId!=null)out.movedTo=protoId(l.movedToChargeId); // SF2B-MOVE
   if(l.movedFromChargeId!=null)out.movedFrom=protoId(l.movedFromChargeId);
+  if(l.nightRestOfChargeId!=null)out.nightRestOf=protoId(l.nightRestOfChargeId); // SF2B-CAP: a rest line adds money, not a night
   if(l.adjustsChargeId!=null)out.adjusts=protoId(l.adjustsChargeId); // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit names its charge
   if((l.movedToChargeId!=null||l.movedFromChargeId!=null)&&l.moveApprovedBy!=null)out.moveApprover=protoUserId(l.moveApprovedBy);
   // Never recompute GST: the screens derive a line's tax from (amount, taxBps); it must equal what the server posted.

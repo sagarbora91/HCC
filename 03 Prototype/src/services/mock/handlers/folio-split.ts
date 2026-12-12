@@ -96,8 +96,8 @@ const SF_FOLIO_OPEN:Handler=k=>{
     const gstin=txt(p.gstin).toUpperCase();assert(!gstin||GSTIN.test(gstin),'Enter a 15-character GSTIN or leave it blank.');
     payer={kind:'guest',name,...(gstin?{gstin}:{})};
   }
+  const cap=parseCap(cmd); // SF2B-CAP: the amount is checked before any routing refusal (server twin: SplitFolioService)
   ensureRoutesFree(x,routes);
-  const cap=parseCap(cmd); // SF2B-CAP
   if(typeof cap==='number'&&(kind!=='company'||!routes.includes('room')))sfFail('VALIDATION','SF_CAP_NEEDS_ROOM',SF_CAP_NEEDS_ROOM_TEXT);
   if(!x.folios?.length){
     // First split: folio A (the guest) is written and every existing line and receipt is stamped 'A' (amount, tax and date never change).

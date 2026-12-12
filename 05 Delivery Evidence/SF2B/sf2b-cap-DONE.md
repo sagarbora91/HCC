@@ -56,3 +56,15 @@ None blocking. Whether the cap field should appear on the Split bill form / phon
 
 ## SF-CONTRACT paragraphs corrected
 §3 room-night row, §4 error list, §7.2 exposure, §8 R5.
+
+## Fix round (audit f89a5b55, findings 1-8)
+- 1 `BillingService.cs` back to CRLF: 38 added lines against the base, same with and without `--ignore-cr-at-eol`; no other file differs by line endings.
+- 2 Prototype `capGuard` reads live lines and a live partner (as the server). Tests: pair re-posted below the cap → a room-rate bill correction is not refused; a live pair still is.
+- 3 Tests added. Server: `Sf2bCapTests` (Integration, 3: exposure before/after each night, bundled CP plan on a capped night with one candidate / composite 18 % slab on both lines / add-on on the company folio, 3-night capped stay vs uncapped control in invoice taxable / CGST / SGST / total, invoices company folio first, readers: analytics input, study-pack facts, `MaxUnitTariffSql`, company-business); `BillCorrectionCapTests` (Counter, 2: refusal on a live pair, allowed after re-post below the cap); `StayChangeCapTests` (Counter, 1: shorten / extend count a pair as one posted date); one Billing test for the refusal order. Prototype: extend / shorten, 3-night control (totals, balanced trial balance, invoices B then A), all other night readers (flash ADR, legacy analytics input, management pack, `isLiveNight`).
+- 4 Sync: `FolioSummaryDto.NightCapPaise` and `FolioLineView.NightRestOfChargeId` (server) → `SFFolio.capPerNight` and `Line.nightRestOf` (prototype loader); prototype `sync-sf2b-cap.mjs` (3 tests) and a server assertion on both DTOs.
+- 5 Amount check first on both sides (server open and route; prototype open).
+- 6 `UPDLOCK` on `NightCapAsync`, `UPDLOCK, HOLDLOCK` on `FindNightPartnerAsync`.
+- 7 Second reversal is refused when the partner's folio is invoiced, on both sides (prototype test; on the server the guard is defensive: an invoiced folio means a departed stay, which the earlier open check already refuses, so no server test).
+- 8 `MaxUnitTariffSql` ORDER BY aligned.
+- Not verified: the trial balance of a capped stay on the server (vouchers follow `ChargePosted`, not run); the gate; no screen sets the cap.
+- Counts on the final code: prototype `npx tsc` clean; `npm test` 3566 tests in 4 processes (one failure in my own new test was fixed, filter run 83/83; the full run was not repeated after that fix). Server: Billing 128, Invoices 63, Stays 110, Counter 111, Reporting 262, Meas 189, Groups 51, Architecture 3, Catalogue 15, Integration (Sf filter) 47, all passed.

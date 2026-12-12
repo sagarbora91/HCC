@@ -443,13 +443,17 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
                     if (days is not null) await days.EnsureCashBookOpenAsync(tx, caller.PropertyId, line.ServiceDate, "posting this correction", ct2).ConfigureAwait(false); // P6 DEC-065
                     if (lines.Any(l => l.ReversesChargeId == line.ChargeId)) throw Invalid("This line is already reversed.");
                     var on = await ReversalDateAsync(tx, caller, f, line, ct2).ConfigureAwait(false); // DEC-077: the reopened day, else the business date
+                    // SF2B-CAP audit 7: the other half of a capped night is reversed on ITS folio, so that folio gets the same guard (not invoiced) before anything is posted
+                    var nightPartner = await store.FindNightPartnerAsync(tx, line.ChargeId, ct2).ConfigureAwait(false);
+                    if (nightPartner is { } np && split is not null && (await split.FolioUseAsync(tx, np.FolioId, ct2).ConfigureAwait(false)).Invoiced)
+                        throw Invalid("The other half of this room night is on a folio that is already invoiced. Raise a credit note instead.");
                     var reversal = new NewCharge(f.FolioId, ChargeKind.Correction, on, Clip($"Reversal · {line.Label} · {a.Reason}", 200), -line.Amount,
                         line.TaxBps, -line.Tax, line.ChargeId, a.ApprovalId, caller.PrincipalId, now);
                     var chargeId = await store.InsertChargeAsync(tx, reversal, ct2).ConfigureAwait(false);
                     await RecordReversalGstAsync(tx, line, chargeId, reversal.Tax, ct2).ConfigureAwait(false);
                     folioVersion = await store.TouchFolioAsync(tx, f.FolioId, ct2).ConfigureAwait(false);
                     // SF2B-CAP (owner 2 Dec 2026, SFQ-2): a capped night is one night: a correction of either line reverses BOTH in this one approval (never half a pair live)
-                    if (await store.FindNightPartnerAsync(tx, line.ChargeId, ct2).ConfigureAwait(false) is { } pair)
+                    if (nightPartner is { } pair)
                     {
                         var partnerReversal = new NewCharge(pair.FolioId, ChargeKind.Correction, on, Clip($"Reversal · {pair.Line.Label} · {a.Reason}", 200), -pair.Line.Amount,
                             pair.Line.TaxBps, -pair.Line.Tax, pair.Line.ChargeId, a.ApprovalId, caller.PrincipalId, now, ExplicitFolio: true);

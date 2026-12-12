@@ -165,7 +165,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
     public async Task<(PostedLine Line, long FolioId)?> FindNightPartnerAsync(ICommandTransaction tx, long chargeId, CancellationToken ct) // SF2B-CAP (4964)
     {
         await using var cmd = Cmd(tx, $"""
-            SELECT {LineColumns}, folio_id FROM bill.charge
+            SELECT {LineColumns}, folio_id FROM bill.charge WITH (UPDLOCK, HOLDLOCK)
              WHERE (night_rest_of_charge_id = @c OR charge_id = (SELECT x.night_rest_of_charge_id FROM bill.charge x WHERE x.charge_id = @c))
                AND reverses_charge_id IS NULL AND reversed_by_charge_id IS NULL AND charge_id <> @c;
             """);

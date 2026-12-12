@@ -27,7 +27,8 @@ import {folioIntoBooking,approvalFromServer,type SrvFolio,type SrvInvoice} from 
 /** GET /folios/by-reservation/{id}/summary row (Hcc.Contracts.Billing FolioSummaryDto). */
 export type SrvFolioSummary={folioId:number;seq:number;letter:string;payerKind:string;payerName:string|null;payerGstin:string|null;companyId:number|null;
   customerKey:string|null;routes:string[];netPaise:number;taxPaise:number;totalPaise:number;paidPaise:number;depositPaise:number;balancePaise:number;
-  invoiceNo:string|null;removed:boolean};
+  invoiceNo:string|null;removed:boolean;
+  /** SF2B-CAP (SFQ-2): the per-night cap of a company folio holding room (paise, before GST); null / absent = none. */ nightCapPaise?:number|null};
 /** OpenFolio / SetFolioRouting / RemoveFolio result (FolioCommandResult). */
 export type SrvFolioCommandResult={reservationId:number;folioId:number;seq:number;letter:string;payerKind:string;routes:string[];removed:boolean};
 /** CheckoutStay result fields the split checkout reads (CheckoutStayResult.InvoiceNos: null on a single-folio stay). */
@@ -124,7 +125,8 @@ export async function sfLoadSplit(c:LoaderCtx,b:Booking,primary:SrvFolio,primary
       }
     }
     folios.push({id:letter,payer:payerOf(r,b),routes:r.removed?[]:r.routes.filter((x):x is SFRouteCategory=>SF_ROUTE_CATEGORIES.includes(x as SFRouteCategory)),
-      openedAt:'',openedBy:'',...(invoiceNo?{invoiceNo}:{}),...(r.removed?{removedAt:SF_REMOVED}:{})});
+      openedAt:'',openedBy:'',...(invoiceNo?{invoiceNo}:{}),...(r.nightCapPaise?{capPerNight:r.nightCapPaise}:{}), // SF2B-CAP
+      ...(r.removed?{removedAt:SF_REMOVED}:{})});
   }
   const next:Booking&{srvApprovals?:Approval[]}={...b,lines,receipts,folios};
   // SF-CONTRACT §2.1: Booking.invoiceNo = folio A's invoice, else the first in invoice order (SF2A-INVORDER: same helper as the prototype CHECKOUT).

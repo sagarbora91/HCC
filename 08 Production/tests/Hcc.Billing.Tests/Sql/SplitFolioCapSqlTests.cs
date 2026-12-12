@@ -197,6 +197,21 @@ public class SplitFolioCapSqlTests(BillingDb db) : IClassFixture<BillingDb>
     }
 
     [Fact]
+    public async Task SF2B_CAP_a_bad_amount_is_refused_first_before_a_route_held_by_another_folio_as_in_the_prototype()
+    {
+        var rig = NewRig();
+        var (rid, _, _) = await StayAsync(rig, 300_000, 200_000); // folio B holds room with a cap
+        var co = await CompanyAsync();
+        async Task<string> Reason(Func<Task> act) => (await Assert.ThrowsAsync<HccException>(act)).Details!["reason"].GetString()!;
+        // open a second company folio for room (taken by B) with a bad cap → the amount refusal, not SF_ROUTE_TAKEN
+        Assert.Equal("SF_CAP_AMOUNT", await Reason(() => rig.Folios.OpenAsync(Ctx(SplitFolioService.OpOpen), new OpenFolioRequest(rid, "company", co, null, null, null, ["room"], "Second company", 150_050), Ct)));
+        // route room to folio A (B holds it) with a bad cap → the amount refusal first
+        Assert.Equal("SF_CAP_AMOUNT", await Reason(() => rig.Folios.SetRoutingAsync(Ctx(SplitFolioService.OpRoute), new SetFolioRoutingRequest(rid, 1, ["room"], "Guest pays the room", 150_050, false), Ct)));
+        // a good amount on the same command reaches the next rule
+        Assert.Equal("SF_CAP_NEEDS_ROOM", await Reason(() => rig.Folios.SetRoutingAsync(Ctx(SplitFolioService.OpRoute), new SetFolioRoutingRequest(rid, 1, ["room"], "Guest pays the room", 150_000, false), Ct)));
+    }
+
+    [Fact]
     public async Task SF2B_CAP_a_cap_set_after_a_night_posted_never_re_cuts_it()
     {
         var rig = NewRig();

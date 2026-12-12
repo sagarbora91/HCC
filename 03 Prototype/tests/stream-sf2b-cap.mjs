@@ -192,4 +192,91 @@ export async function register({test,M,assert}){
     assert.ok(M.sfView(bk(s,id),'B').invoiceNo);
     assert.equal(reason(()=>execute(s,'owner',{type:'BILL_CORRECTION_REQUEST',id,folio:'B',reason:'Wrong rate',changes:[{kind:'room-rate',night:s.date,newRate:100000}]})),'SF_CAP_BILL_CORRECTION');
   });
+
+  // ── fix round (audit 2026-12-13) ──
+  /** Check out a stay whose company folio B pays by credit: guest folio A settled in cash first. */
+  function checkout(s,id){
+    const balA=totals(M.sfView(bk(s,id),'A')).balance;
+    if(balA>0)s=execute(s,'owner',{type:'PAYMENT',id,amount:balA,method:'Cash',folio:'A'});
+    s=execute(s,'reception',{type:'COMPANY_CREDIT_REQUEST',id,folio:'B'});
+    s=execute(s,'owner',{type:'APPROVAL',id:s.approvals.at(-1).id,approve:true});
+    return execute(s,'owner',{type:'CHECKOUT',id});
+  }
+  const invNo=x=>Number(String(x).match(/(\d+)$/)[1]);
+  test(T+'audit 2: pair re-posted below the cap is a plain night: a room-rate bill correction is NOT refused as a cap pair',()=>{
+    let {s,id}=stay(300000,200000,1);
+    s=execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:150000,scope:'all',reason:'Rate fixed lower'});
+    const b0=bk(s,id);
+    assert.ok(b0.lines.some(l=>l.nightRestOf),'reversed pair history is still on the booking');
+    assert.equal(live(b0,l=>!!l.nightRestOf).length,0);
+    s=checkout(s,id);
+    assert.ok(M.sfView(bk(s,id),'B').invoiceNo);
+    const r=reason(()=>execute(s,'reception',{type:'BILL_CORRECTION_REQUEST',id,folio:'B',reason:'Wrong rate',changes:[{kind:'room-rate',night:s.date,newRate:100000}]}));
+    assert.notEqual(r,'SF_CAP_BILL_CORRECTION');
+  });
+  test(T+'audit 2: a live pair still refuses it (control of the control)',()=>{
+    let {s,id}=stay(300000,200000,1);s=checkout(s,id);
+    assert.equal(reason(()=>execute(s,'reception',{type:'BILL_CORRECTION_REQUEST',id,folio:'B',reason:'Wrong rate',changes:[{kind:'room-rate',night:s.date,newRate:100000}]})),'SF_CAP_BILL_CORRECTION');
+  });
+  test(T+'audit 3: extend and shorten treat a pair as ONE posted date; a second post adds nothing',()=>{
+    let {s,id}=stay(300000,200000,3);
+    const nights=()=>live(bk(s,id),l=>!l.nightRestOf).length,rests=()=>live(bk(s,id),l=>!!l.nightRestOf).length;
+    assert.equal(nights(),3);assert.equal(rests(),3);
+    s=execute(s,'owner',{type:'MOVE',id,room:'105',departure:addDays(s.date,4)});
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    assert.equal(nights(),4,'one new night, no repeat of the three posted dates');assert.equal(rests(),4);
+    assert.equal(bk(s,id).lines.filter(l=>l.kind==='room').length,8);
+    assert.throws(()=>execute(s,'owner',{type:'MOVE',id,room:'105',departure:addDays(s.date,2)}),/posted on or after/i);
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});assert.equal(nights(),4);
+  });
+  test(T+'audit 3: 3-night capped stay vs uncapped control: same revenue, tax, balanced trial balance; invoices B then A',()=>{
+    let a=stay(300000,200000,3),c=stay(300000,undefined,3);
+    a={...a,s:checkout(a.s,a.id)};c={...c,s:checkout(c.s,c.id)};
+    const A=bk(a.s,a.id),C=bk(c.s,c.id);
+    assert.deepEqual(sums(a.s,a.id),sums(C&&c.s,c.id));
+    const docs=M.sfInvoiceDocs(A);assert.deepEqual(docs.map(d=>d.folio).sort(),['A','B']);
+    assert.ok(invNo(docs.find(d=>d.folio==='B').no)<invNo(docs.find(d=>d.folio==='A').no),'company folio first (DEC-294)');
+    const sum=ds=>ds.reduce((t,d)=>t+totals(d.view).net,0),sumT=ds=>ds.reduce((t,d)=>t+totals(d.view).tax,0);
+    assert.equal(sum(docs),sum(M.sfInvoiceDocs(C)));assert.equal(sumT(docs),sumT(M.sfInvoiceDocs(C)));
+    const day=a.s.date,end=addDays(day,4);
+    const ta=M.accTrialBalance6(a.s,day,end,false),tc=M.accTrialBalance6(c.s,day,end,false);
+    assert.ok(ta.balanced&&tc.balanced);
+    const nonParty=t=>t.rows.filter(r=>!/^(1100|1110|1120|1200)/.test(r.account)).map(r=>[r.account,r.debit,r.credit]);
+    const rev=t=>t.rows.filter(r=>r.credit>0&&r.debit===0).map(r=>[r.account,r.credit]);
+    assert.deepEqual(rev(ta).filter(r=>r[0]!=='1100'),rev(tc).filter(r=>r[0]!=='1100'));void nonParty;
+  });
+  test(T+'audit 3: every other night reader (flash ADR, legacy analytics input, management pack, live-night test) counts 3 nights, keeps the revenue',async()=>{
+    const {build}=await import('esbuild');
+    const out='tests/.generated/sf2b-cap-readers.mjs';
+    await build({stdin:{contents:`export {flashKpis} from './src/domain/reports/meas-daily/flash.ts';export {buildAnInput} from './src/domain/analytics/legacy-input.ts';export {packSummary} from './src/domain/reports/study-pack/management-pack.ts';export {isLiveNight} from './src/domain/reports/p2-a/common.ts';`,
+      resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',outfile:out,logLevel:'error'});
+    const R=await import('./.generated/sf2b-cap-readers.mjs');
+    const a=stay(300000,200000,3),c=stay(300000,undefined,3);
+    const A=bk(a.s,a.id),C=bk(c.s,c.id);
+    assert.equal(A.lines.filter(l=>R.isLiveNight(A,l)).length,3);assert.equal(C.lines.filter(l=>R.isLiveNight(C,l)).length,3);
+    const adr=s=>R.flashKpis(s,s.date).find(k=>k.kpi==='ADR').actual;
+    assert.equal(adr(a.s),adr(c.s));
+    const bill=(s,id)=>R.buildAnInput(s,{rooms:[],stays:[],bills:[],receipts:[]}).bills.find(x=>x.stay===id);
+    assert.equal(bill(a.s,a.id).chargedNights,3);assert.equal(bill(a.s,a.id).roomChargePaise,bill(c.s,c.id).roomChargePaise);
+    const pk=s=>R.packSummary(s,s.date,addDays(s.date,3)).fy;
+    assert.equal(pk(a.s).chargedNights,pk(c.s).chargedNights);assert.equal(pk(a.s).roomRevenue,pk(c.s).roomRevenue);assert.equal(pk(a.s).adr,pk(c.s).adr);
+  });
+  test(T+'audit 5: a bad cap amount is refused first (SF_CAP_AMOUNT), before a route taken by another folio',()=>{
+    let {s,id}=stay(300000,200000,1,{post:false});
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Marathwada Steels Ltd (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:90000000});
+    const x=s.groupsX.companies.at(-1).id;
+    assert.equal(reason(()=>execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:x},routes:['room'],capPerNight:150050,reason:'Second company'})),'SF_CAP_AMOUNT');
+    assert.equal(reason(()=>execute(s,'owner',{type:'SF_ROUTE_SET',id,folio:'A',routes:['room'],capPerNight:150050,reason:'Guest pays the room'})),'SF_CAP_AMOUNT');
+  });
+  test(T+'audit 7: reversing one half of a pair is refused when the OTHER half\'s folio is already invoiced; nothing posts',()=>{
+    let {s,id}=stay(300000,200000,1);
+    const rest=live(bk(s,id),l=>!!l.nightRestOf)[0];
+    s=execute(s,'reception',{type:'CORRECTION_REQUEST',id,lineId:rest.id,reason:'Night posted by mistake'});
+    const aid=s.approvals.at(-1).id;
+    const t={...s,bookings:s.bookings.map(b=>b.id===id?{...b,folios:b.folios.map(f=>f.id==='B'?{...f,invoiceNo:'HPE/2627/0999'}:f)}:b)};
+    const n=bk(t,id).lines.length;
+    assert.equal(reason(()=>execute(t,'owner',{type:'APPROVAL',id:aid,approve:true})),'SF_FOLIO_INVOICED');
+    assert.equal(bk(t,id).lines.length,n);
+    assert.equal(live(bk(execute(s,'owner',{type:'APPROVAL',id:aid,approve:true}),id)).length,0,'without the invoice both halves are reversed');
+  });
 }
