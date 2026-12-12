@@ -214,8 +214,17 @@ public sealed class SqlGroupStore(SqlConnectionFactory connections) : IGroupStor
             """);
         P(cmd, "@r", SqlDbType.BigInt, reservationId);
         P(cmd, "@p", SqlDbType.Int, propertyId);
-        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await rd.ReadAsync(ct).ConfigureAwait(false) ? new ReservationFacts(rd.GetInt64(0), rd.GetString(1), L(rd, 2), L(rd, 3), L(rd, 4)) : null;
+        ReservationFacts? facts;
+        await using (var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            facts = await rd.ReadAsync(ct).ConfigureAwait(false) ? new ReservationFacts(rd.GetInt64(0), rd.GetString(1), L(rd, 2), L(rd, 3), L(rd, 4)) : null;
+        if (facts is null) return null;
+        // SF2B-GRPSPLIT (SFQ-10): the companies of the stay's live company folios (an already split stay may not join the group of one of them)
+        await using var co = Sql(tx).Command("SELECT f.payer_company_id FROM bill.folio f WHERE f.reservation_id = @r AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL;");
+        P(co, "@r", SqlDbType.BigInt, reservationId);
+        var ids = new List<long>();
+        await using (var rd2 = await co.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            while (await rd2.ReadAsync(ct).ConfigureAwait(false)) ids.Add(rd2.GetInt64(0));
+        return facts with { CompanyFolioCompanyIds = ids };
     }
 
     public async Task AttachMemberAsync(ICommandTransaction tx, long groupId, long reservationId, int principalId, DateTime utc, CancellationToken ct = default)
@@ -371,11 +380,11 @@ public sealed class SqlGroupStore(SqlConnectionFactory connections) : IGroupStor
                             WHERE st.reservation_id = r.reservation_id ORDER BY sg.seq DESC) sr
              ORDER BY r.public_no;
             SELECT f.reservation_id, c.folio_id, c.charge_id, c.kind, c.service_date, c.label, c.amount_paise, c.tax_bps, c.tax_paise, c.reverses_charge_id,
-                   cg.category, cg.itc, cg.cgst_paise, cg.sgst_paise
+                   cg.category, cg.itc, cg.cgst_paise, cg.sgst_paise, CASE WHEN f.folio_seq = 1 THEN 1 ELSE 0 END -- SF2B-GRPSPLIT: only folio A belongs to the group ledger
               FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id JOIN @m m ON m.reservation_id = f.reservation_id
               LEFT JOIN tax.charge_gst cg ON cg.charge_id = c.charge_id
              ORDER BY c.charge_id;
-            SELECT f.reservation_id, rc.receipt_id, rc.kind, rc.method, rc.amount_paise, rc.business_date, rc.refund_of, rc.reference
+            SELECT f.reservation_id, rc.receipt_id, rc.kind, rc.method, rc.amount_paise, rc.business_date, rc.refund_of, rc.reference, CASE WHEN f.folio_seq = 1 THEN 1 ELSE 0 END
               FROM pay.receipt rc JOIN bill.folio f ON f.folio_id = rc.folio_id JOIN @m m ON m.reservation_id = f.reservation_id ORDER BY rc.receipt_id;
             SELECT lr.charge_id, lr.reservation_id, lr.seq, lr.net_target, lr.tax_target, lr.source, lr.reason
               FROM grp.line_route lr
@@ -414,14 +423,14 @@ public sealed class SqlGroupStore(SqlConnectionFactory connections) : IGroupStor
                 var split = GstMath.Split(tax);
                 charges.Add(new MemberCharge(rd.GetInt64(0), rd.GetInt64(1), line,
                     hasGst ? rd.GetString(10) : kind is ChargeKind.Room or ChargeKind.Discount ? GstCategories.Code(GstCategory.Room) : GstCategories.Code(GstCategories.OfLabel(line.Label)),
-                    hasGst && rd.GetBoolean(11), hasGst ? new Paise(rd.GetInt64(12)) : split.Cgst, hasGst ? new Paise(rd.GetInt64(13)) : split.Sgst));
+                    hasGst && rd.GetBoolean(11), hasGst ? new Paise(rd.GetInt64(12)) : split.Cgst, hasGst ? new Paise(rd.GetInt64(13)) : split.Sgst, rd.GetInt32(14) == 1));
             }
 
             await rd.NextResultAsync(ct).ConfigureAwait(false);
             var receipts = new List<MemberReceipt>();
             while (await rd.ReadAsync(ct).ConfigureAwait(false))
                 receipts.Add(new MemberReceipt(rd.GetInt64(0), new PostedReceipt(rd.GetInt64(1), FolioTotals.ParseKind(rd.GetString(2)), rd.GetString(3), new Paise(rd.GetInt64(4)),
-                    D(rd, 5), L(rd, 6), rd.GetString(7))));
+                    D(rd, 5), L(rd, 6), rd.GetString(7)), rd.GetInt32(8) == 1));
             await rd.NextResultAsync(ct).ConfigureAwait(false);
             var routes = new List<RouteRow>();
             while (await rd.ReadAsync(ct).ConfigureAwait(false))

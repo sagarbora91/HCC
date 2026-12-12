@@ -13,7 +13,7 @@ import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-M
 import {accYearLockedOn,accFyOfDate} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
 import {folioExpiresAt,folioApprovalExpired} from '../../../domain/streams/folio'; // SF2B-MOVE
 import {grpCompany,grpSlice,grpExposure,grpCreditRefusal,sfFolioExposure} from '../../../domain/streams/groups';
-import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfCompanyTwiceMsg,sfNewLineFolio,sfNewReceiptFolio,
+import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfCompanyTwiceMsg,sfBlockCompanyOf,sfGroupSameCompanyMsg,sfNewLineFolio,sfNewReceiptFolio,
   type SFFolio,type SFFolioId,type SFPayer,type SFReason,type SFRouteCategory} from '../../../domain/streams/folio-split';
 
 /** Refusal with `details.reason` (prototype pattern of FOLIO_DUP_REASON). */
@@ -45,14 +45,13 @@ function ensureRoutesFree(x:Booking,routes:SFRouteCategory[],self?:string){
     if(h)sfFail('VALIDATION','SF_ROUTE_TAKEN',`${c==='room'?'Room':'Extras'} is already routed to folio ${h.id} (${h.payer.name}). Change that folio's routing first.`);
   }
 }
-const isGroupMember=(s:State,x:Booking)=>grpSlice(s).blocks.some(blk=>blk.members.some(m=>m.booking===x.id));
+const isGroupMember=(s:State,x:Booking)=>grpSlice(s).blocks.some(blk=>blk.members.some(m=>m.booking===x.id)); // SF2B-GRPSPLIT (SFQ-10): a member may be split; only the block company's own folio is refused (SF_GROUP_SAME_COMPANY)
 
 const SF_FOLIO_OPEN:Handler=k=>{
   // PERM-FOL-002 (billing; SFQ-4 default: no new permission)
   const {s,cmd,req,open,b,assert,uid}=k;
   req('billing');open();const x=b();
   assert(x.status==='Confirmed'||x.status==='In house','A folio can be opened only on a confirmed or in-house stay.','INVALID_TRANSITION');
-  if(isGroupMember(s,x))sfFail('INVALID_TRANSITION','SF_GROUP_MEMBER','This stay is a member of a group block: its billing is routed by the group (Groups & corporate › master folio), not split here.');
   const p=(cmd.payer??{}) as Partial<SFPayer>;
   const kind=p.kind;
   if(kind!=='guest'&&kind!=='company'&&kind!=='udhaar')sfFail('VALIDATION','SF_PAYER_KIND','A split folio is paid by a guest, a company account or an Udhaar credit guest.');
@@ -70,6 +69,7 @@ const SF_FOLIO_OPEN:Handler=k=>{
     // "must name the booking's company" refusals are gone; what stays refused is the SAME company holding two live folios of one stay.
     const twice=sfCompanyFolio(x,c!.id);
     if(twice)sfFail('INVALID_TRANSITION','SF_COMPANY_TWICE',sfCompanyTwiceMsg(c!.name,twice.id));
+    if(isGroupMember(s,x)&&sfBlockCompanyOf(s,x)===c!.id)sfFail('INVALID_TRANSITION','SF_GROUP_SAME_COMPANY',sfGroupSameCompanyMsg(c!.name)); // SF2B-GRPSPLIT (SFQ-10): the block's own company reaches folio A through the group
     if(c!.active===false)sfFail('INVALID_TRANSITION','SF_COMPANY_INACTIVE',`${c!.name} is retired: choose an active company account.`); // SF2B-TWOCO: typed (the other company refusal that stays; the server checks the same order)
     payer={kind:'company',name:c!.name,ref:c!.id,...(c!.gstin?{gstin:c!.gstin}:{})};
   }else if(kind==='udhaar'){

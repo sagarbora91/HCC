@@ -40,9 +40,9 @@ public sealed record MemberRow(long ReservationId, string PublicNo, string Guest
     long? FolioId, string Source, long? NightlyRatePaise);
 
 /// <summary>A posted line on a member folio with its GST record (tax.charge_gst; the split falls back to the per-line rule when absent).</summary>
-public sealed record MemberCharge(long ReservationId, long FolioId, PostedLine Line, string GstCategory, bool Itc, Paise Cgst, Paise Sgst);
+public sealed record MemberCharge(long ReservationId, long FolioId, PostedLine Line, string GstCategory, bool Itc, Paise Cgst, Paise Sgst, bool Primary = true); // SF2B-GRPSPLIT (SFQ-10): Primary = the line is on the member's folio A (folio_seq 1); only those lines belong to the group ledger
 
-public sealed record MemberReceipt(long ReservationId, PostedReceipt Receipt);
+public sealed record MemberReceipt(long ReservationId, PostedReceipt Receipt, bool Primary = true); // SF2B-GRPSPLIT: Primary = a receipt of folio A
 
 public sealed record RouteRow(long ChargeId, long ReservationId, int Seq, RouteTarget Net, RouteTarget Tax, string Source, string? Reason);
 
@@ -74,7 +74,7 @@ public sealed record GroupListRow(long GroupId, string Code, string Name, string
     int Members, string Version);
 
 /// <summary>Reservation facts the membership commands check.</summary>
-public sealed record ReservationFacts(long ReservationId, string Status, long? GroupBlockId, long? AttachedGroupId, long? BlockGroupId);
+public sealed record ReservationFacts(long ReservationId, string Status, long? GroupBlockId, long? AttachedGroupId, long? BlockGroupId, IReadOnlyList<long>? CompanyFolioCompanyIds = null); // SF2B-GRPSPLIT: the companies of the reservation's live company folios
 
 /// <summary>Persistence of the Groups module (SQL adapter in Hcc.Infrastructure.SqlServer/Groups). Lock order: group → guest folio.</summary>
 public interface IGroupStore

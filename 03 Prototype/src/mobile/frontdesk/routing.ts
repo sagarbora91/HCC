@@ -9,13 +9,14 @@ import {grpSlice} from '../../domain/streams/groups';
 export type MfPayerKey=string;
 export type MfRouting=Record<SFRouteCategory,MfPayerKey>;
 export const MF_CATEGORY_LABEL:Record<SFRouteCategory,string>={room:'Room (nights, meal plan, room discounts)',extras:'Extras (laundry, food to room, services)'};
-export const MF_GROUP_MESSAGE='This stay is a member of a group block: its billing is routed by the group (Groups & corporate › master folio), not split here.';
+/** SF2B-GRPSPLIT (owner 2 Dec 2026, SFQ-10): a group member may be split; this is the note shown above the editor, not a refusal. */
+export const MF_GROUP_MESSAGE='This stay is a member of a group block. Folio A follows the group’s billing; anything you route to another payer here is paid by that payer and never goes to the group master. The block’s own company cannot also pay a folio.';
 
 /** 'person:<gstin>|<name>' = another guest in the party who pays a folio directly (the desk dialog's guest payer on folios B-D; GSTIN optional). */
 export const mfPersonKey=(name:string,gstin=''):MfPayerKey=>`person:${gstin.trim().toUpperCase()}|${name.trim()}`;
 export const mfPersonOf=(k:MfPayerKey):{name:string;gstin:string}|null=>{if(!k.startsWith('person:'))return null;const r=k.slice(7),i=r.indexOf('|');return {gstin:r.slice(0,i),name:r.slice(i+1)};};
 export const mfPayerKey=(f:Pick<SFFolio,'payer'|'id'>):MfPayerKey=>f.payer.kind==='company'||f.payer.kind==='udhaar'?`${f.payer.kind}:${f.payer.ref??''}`:f.id!==SF_PRIMARY?mfPersonKey(f.payer.name,f.payer.gstin):'guest';
-/** Group members refuse any split (SF_GROUP_MEMBER). */
+/** True for a member of a group block (informational: a member may be split, SFQ-10). */
 export const mfIsGroupMember=(s:State,b:Booking):boolean=>grpSlice(s).blocks.some(blk=>blk.members.some(m=>m.booking===b.id));
 /** The payer now routed for each category (guest when the stay is not split). */
 export function mfCurrentRouting(b:Booking):MfRouting{

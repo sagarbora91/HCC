@@ -112,10 +112,16 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
 
         string status;
         bool groupMember;
-        long? companyId;
+        long? companyId, groupCompanyId;
         await using (var q = t.Command("""
             SELECT r.status, r.company_id,
-                   CASE WHEN r.group_block_id IS NOT NULL OR EXISTS (SELECT 1 FROM grp.member m WHERE m.reservation_id = r.reservation_id) THEN 1 ELSE 0 END
+                   CASE WHEN r.group_block_id IS NOT NULL OR EXISTS (SELECT 1 FROM grp.member m WHERE m.reservation_id = r.reservation_id) THEN 1 ELSE 0 END,
+                   -- SF2B-GRPSPLIT (SFQ-10): the company an OPEN group master (block group or attached member) is billed to
+                   (SELECT TOP (1) g.company_id FROM grp.group_account g
+                     WHERE g.property_id = @p AND g.status = 'Open' AND g.company_id IS NOT NULL
+                       AND ((g.group_block_id IS NOT NULL AND g.group_block_id = r.group_block_id)
+                            OR EXISTS (SELECT 1 FROM grp.member m WHERE m.group_id = g.group_id AND m.reservation_id = r.reservation_id))
+                     ORDER BY g.group_id)
               FROM inv.reservation r WHERE r.reservation_id = @r AND r.property_id = @p;
             """))
         {
@@ -126,10 +132,11 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
             status = rd.GetString(0);
             companyId = rd.IsDBNull(1) ? null : rd.GetInt64(1);
             groupMember = rd.GetInt32(2) == 1;
+            groupCompanyId = rd.IsDBNull(3) ? null : rd.GetInt64(3);
         }
 
         var snap = await ReadSnapshotAsync(t.Command, reservationId, true, ct).ConfigureAwait(false);
-        return new SplitFolioStay(reservationId, status, groupMember, companyId, snap);
+        return new SplitFolioStay(reservationId, status, groupMember, companyId, snap, groupCompanyId);
     }
 
     public async Task<SplitFolioCompany?> CompanyAsync(ICommandTransaction tx, int propertyId, long companyId, CancellationToken ct)
@@ -200,6 +207,19 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         await rd.ReadAsync(ct).ConfigureAwait(false);
         return (rd.GetInt32(0), rd.GetInt32(1), rd.GetInt32(2) == 1);
     }
+
+    // SF2B-GRPSPLIT (SFQ-10): the current route (highest seq) of a member charge sends its net or its tax to the group master
+    public async Task<bool> ChargeIsMasterRoutedAsync(ICommandTransaction tx, long chargeId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("""
+            SELECT TOP (1) CASE WHEN lr.net_target = 'master' OR lr.tax_target = 'master' THEN 1 ELSE 0 END
+              FROM grp.line_route lr WHERE lr.charge_id = @c ORDER BY lr.seq DESC;
+            """);
+        P(cmd, "@c", SqlDbType.BigInt, chargeId);
+        var v = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return v is not null and not DBNull && Convert.ToInt32(v, CultureInfo.InvariantCulture) == 1;
+    }
+    // /SF2B-GRPSPLIT
 
     // SF2B-MOVE · bill.charge_move (4953)
     public async Task<long?> ChargeApprovalIdAsync(ICommandTransaction tx, long chargeId, CancellationToken ct)

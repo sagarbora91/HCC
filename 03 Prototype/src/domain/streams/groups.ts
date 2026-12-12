@@ -6,7 +6,7 @@ import {available,availableRaw,registerRoomHold,totals} from '../selectors';
 import {gstForRoomNight,gstLineTax,gstSplit,gstStayTax} from '../gst';
 import {addDays,nights,money} from '../money';
 import {rmsOffline} from './roomoffline';
-import {sfView,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfReceiptCompany,sfRouteTarget} from './folio-split'; // F8-SF-DOMAIN
+import {sfView,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfReceiptCompanyOf,sfRouteTarget,sfBlockCompanyOf,SF_PRIMARY} from './folio-split'; // SF2B-GRPSPLIT: sfReceiptCompanyOf, sfBlockCompanyOf, SF_PRIMARY // F8-SF-DOMAIN
 import {catPlanNightLine} from './catalogue'; // SF2B-MEALS20
 
 export type GRPCompany={id:string;name:string;
@@ -174,6 +174,9 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
 export function sfStayExposureFor(s:State,b:Booking,companyId:string){
   // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): a stay may have one company folio per company; each company counts only its own folio of the stay
   const cfs=sfIsSplit(b)?sfCompanyFolios(b):[];
+  // SF2B-GRPSPLIT (SFQ-10): a split member of a bill-to-company block counts folio A for the block company (the group master pays it); its other folios belong to their own payers
+  const blockCo=sfIsSplit(b)?sfBlockCompanyOf(s,b):undefined;
+  if(blockCo)return (blockCo===companyId?sfFolioExposure(s,b,SF_PRIMARY):0)+cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
   if(cfs.length)return cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
   return grpBookingExposure(s,b);
 }
@@ -199,7 +202,7 @@ export function grpAccountOf(s:State,b:Booking):GRPCompany|undefined{
 export const grpPaid=(s:State,c:GRPCompany)=>(grpSlice(s).payments??[]).filter(p=>p.company===c.id).reduce((a,p)=>a+p.amount+(p.tds??0),0); // ACC-2 tds: TDS deducted settles too (A9)
 /** Company-credit receivable: opening outstanding + company credit given at checkout on its bookings − payments received (never below 0). */
 export function grpReceivable(s:State,c:GRPCompany){
-  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>r.kind==='company-credit'&&(!sfIsSplit(b)||sfReceiptCompany(b,r)===c.id||!sfCompanyFolios(b).length)).reduce((x,r)=>x+r.amount,0),0); // SF2B-TWOCO: on a split stay with company folios only the receipts of THIS company's folio
+  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>r.kind==='company-credit'&&(!sfIsSplit(b)||sfReceiptCompanyOf(s,b,r)===c.id||!sfCompanyFolios(b).length)).reduce((x,r)=>x+r.amount,0),0); // SF2B-TWOCO: on a split stay with company folios only the receipts of THIS company's folio
   return Math.max(0,c.openingOutstanding+credit-grpPaid(s,c));
 }
 /**

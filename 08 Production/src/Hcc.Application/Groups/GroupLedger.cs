@@ -80,7 +80,8 @@ public sealed class GroupLedger
         Paise rNet = Paise.Zero, rTax = Paise.Zero, rCgst = Paise.Zero, rSgst = Paise.Zero;
         foreach (var m in s.Members.OrderBy(m => m.PublicNo, StringComparer.Ordinal))
         {
-            var charges = s.Charges.Where(c => c.ReservationId == m.ReservationId).OrderBy(c => c.Line.ChargeId).ToList();
+            // SF2B-GRPSPLIT (SFQ-10): only the lines and receipts of folio A are the group's; B–D belong to their own payers
+            var charges = s.Charges.Where(c => c.ReservationId == m.ReservationId && c.Primary).OrderBy(c => c.Line.ChargeId).ToList();
             var effective = new Dictionary<long, (LineRoute Route, bool Routed, int Seq)>();
             var lines = new List<LedgerLine>();
             foreach (var c in charges)
@@ -106,7 +107,7 @@ public sealed class GroupLedger
             var tax = lines.Aggregate(Paise.Zero, (a, l) => a + l.Charge.Line.Tax);
             var master = lines.Aggregate(Paise.Zero, (a, l) => a + l.Shares.Master);
             var transferred = s.Entries.Where(e => e.Kind == "transfer" && e.ReservationId == m.ReservationId).Aggregate(Paise.Zero, (a, e) => a + e.Amount);
-            var receipts = s.Receipts.Where(r => r.ReservationId == m.ReservationId).Select(r => r.Receipt).ToList();
+            var receipts = s.Receipts.Where(r => r.ReservationId == m.ReservationId && r.Primary).Select(r => r.Receipt).ToList();
             FolioFigures? folio = m.FolioId is null ? null : FolioStatement.Compute(charges.Select(c => c.Line).ToList(), receipts);
             var estimate = GroupEstimate.Exposure(m.Status, charges.Select(c => c.Line).ToList(),
                 agreed is not null && agreed.TryGetValue(m.ReservationId, out var a) ? a : [], folio?.Paid ?? Paise.Zero);

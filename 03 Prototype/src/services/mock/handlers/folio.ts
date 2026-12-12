@@ -28,7 +28,7 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).
-import {sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines,sfLineFolio} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
+import {sfBlockCompanyOf,sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines,sfLineFolio} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
 import {sfFail,sfMoveRun} from './folio-split'; // SF2B-MOVE: sfMoveRun
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
@@ -41,9 +41,18 @@ function cmdFolio(k:Kit,x:Booking,fallback:string=SF_PRIMARY):string{
 const stamp=(x:Booking,folio:string)=>x.folios?.length?{folio}:{};
 const metaFolio=(a:Approval)=>String((a.meta as Record<string,unknown>|undefined)?.folio??SF_PRIMARY);
 /** D7 on a split stay's company folio (§7.3): `used` = the company's exposure without this folio; refusal text as grpCreditRefusal. */
+/** SF2B-GRPSPLIT (SFQ-10): the folios of a split stay that can carry company credit, in letter order: folio A when the stay is a member of a bill-to-company block (the block company; the prototype's
+ *  "group master"), and every company folio. Each carries its payer (a company folio's own; folio A the block company). */
+function sfCreditFolios(s:Kit['s'],x:Booking):{id:string;payer:{name:string;ref:string;gstin?:string}}[]{
+  const out:{id:string;payer:{name:string;ref:string;gstin?:string}}[]=[];
+  const bc=sfBlockCompanyOf(s,x),co=bc?grpCompany(s,bc):undefined;
+  if(co)out.push({id:SF_PRIMARY,payer:{name:co.name,ref:co.id,...(co.gstin?{gstin:co.gstin}:{})}});
+  for(const f of sfCompanyFolios(x))out.push({id:f.id,payer:{name:f.payer.name,ref:f.payer.ref??'',...(f.payer.gstin?{gstin:f.payer.gstin}:{})}});
+  return out;
+}
 function sfCompanyCreditCheck(k:Kit,x:Booking,folio:string,amount:number){
-  const f=sfFolio(x,folio);
-  if(f?.payer.kind!=='company')sfFail('VALIDATION','SF_COMPANY_FOLIO','Company credit goes on the company folio only.');
+  const f=sfCreditFolios(k.s,x).find(c=>c.id===folio);
+  if(!f)sfFail('VALIDATION','SF_COMPANY_FOLIO','Company credit goes on the company folio only.');
   const c=grpCompany(k.s,f!.payer.ref);
   if(!c)k.fail('INVALID_TRANSITION','The company account of this folio no longer exists.');
   const refusal=grpCreditRefusal(c!,Math.max(0,grpExposure(k.s,c!)-sfFolioExposure(k.s,x,folio)),amount,'split folio');
@@ -287,7 +296,7 @@ const COMPANY_CREDIT_REQUEST:Handler=k=>{
   // F8-SF-DOMAIN · COMPANY_CREDIT_REQUEST {folio?} on a split stay: the company folio's balance, D7 on that folio (SF-CONTRACT §4, §7)
   if(sfIsSplit(x)){
     // SF2B-TWOCO (SFQ-14): a request names its company folio; with two company folios it must be named (never guessed) and each folio is checked on its own
-    const cfs=sfCompanyFolios(x);
+    const cfs=sfCreditFolios(s,x); // SF2B-GRPSPLIT: folio A of a block member is one of them (the block company)
     if(cfs.length>1&&(cmd.folio===undefined||cmd.folio===null||cmd.folio===''))sfFail('VALIDATION','SF_COMPANY_FOLIO',sfCompanyFolioNamedMsg(cfs));
     const fol=cmdFolio(k,x,cfs[0]?.id??SF_PRIMARY),cf=cfs.find(f=>f.id===fol);
     if(!cf)sfFail('VALIDATION','SF_COMPANY_FOLIO','Company credit goes on the company folio only. Open a company folio (Split bill) first.');
@@ -473,11 +482,11 @@ const CHECKOUT:Handler=k=>{
     for(const l of x.lines)if(!l.folio)l.folio=sfNewLineFolio(x,l); // the late check-out line just posted (routed as extras)
     for(const f of sfFolios(x)){
       const bal=totals(sfView(x,f.id)).balance;
-      if(bal>0&&f.payer.kind==='company'){
+      if(bal>0&&(f.payer.kind==='company'||(f.id===SF_PRIMARY&&sfBlockCompanyOf(s,x)))){ // SF2B-GRPSPLIT (SFQ-10): folio A of a block member goes to the block company; the other folios by their own payer
         const credit=s.approvals.find(a=>a.booking===x.id&&a.kind==='company-credit'&&a.status==='Approved'&&!folioApprovalExpired(s,a)&&a.amount===bal&&a.version===x.version&&metaFolio(a)===f.id);
         if(credit){
           sfCompanyCreditCheck(k,x,f.id,bal);
-          x.receipts.push({id:id('RCPT'),amount:bal,method:'Company credit',date:s.date,kind:'company-credit',reference:`${f.payer.name} · ${credit.id}`,actor:uid,approvalId:credit.id,folio:f.id});
+          x.receipts.push({id:id('RCPT'),amount:bal,method:'Company credit',date:s.date,kind:'company-credit',reference:`${(sfCreditFolios(s,x).find(c=>c.id===f.id)?.payer.name)??f.payer.name} · ${credit.id}`,actor:uid,approvalId:credit.id,folio:f.id});
           credit.status='Executed';credit.meta={...credit.meta,executedBy:uid,executedAt:s.clock};
           detail+=` · folio ${f.id} ${money(bal)} to company credit (${credit.id})`;
         }
