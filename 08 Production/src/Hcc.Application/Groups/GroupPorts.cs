@@ -107,6 +107,9 @@ public interface IGroupStore
 
     Task<ReservationFacts?> ReservationAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default);
 
+    /// <summary>SF2B-GRPSPLIT: the live company folios (company id) of a block's pickups, to refuse a group master billed to a company that already pays a pickup folio.</summary>
+    Task<IReadOnlyList<long>> BlockCompanyFolioCompanyIdsAsync(ICommandTransaction tx, long groupBlockId, CancellationToken ct = default);
+
     Task AttachMemberAsync(ICommandTransaction tx, long groupId, long reservationId, int principalId, DateTime utc, CancellationToken ct = default);
 
     Task DetachMemberAsync(ICommandTransaction tx, long groupId, long reservationId, CancellationToken ct = default);

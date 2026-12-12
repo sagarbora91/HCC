@@ -219,13 +219,30 @@ public sealed class SqlGroupStore(SqlConnectionFactory connections) : IGroupStor
             facts = await rd.ReadAsync(ct).ConfigureAwait(false) ? new ReservationFacts(rd.GetInt64(0), rd.GetString(1), L(rd, 2), L(rd, 3), L(rd, 4)) : null;
         if (facts is null) return null;
         // SF2B-GRPSPLIT (SFQ-10): the companies of the stay's live company folios (an already split stay may not join the group of one of them)
-        await using var co = Sql(tx).Command("SELECT f.payer_company_id FROM bill.folio f WHERE f.reservation_id = @r AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL;");
+        await using var co = Sql(tx).Command("SELECT f.payer_company_id FROM bill.folio f WITH (UPDLOCK, HOLDLOCK) WHERE f.reservation_id = @r AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL;");
         P(co, "@r", SqlDbType.BigInt, reservationId);
         var ids = new List<long>();
         await using (var rd2 = await co.ExecuteReaderAsync(ct).ConfigureAwait(false))
             while (await rd2.ReadAsync(ct).ConfigureAwait(false)) ids.Add(rd2.GetInt64(0));
         return facts with { CompanyFolioCompanyIds = ids };
     }
+
+    // SF2B-GRPSPLIT (SFQ-10): company folios of the block's live pickups (locked, so a folio opened meanwhile waits)
+    public async Task<IReadOnlyList<long>> BlockCompanyFolioCompanyIdsAsync(ICommandTransaction tx, long groupBlockId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("""
+            SELECT DISTINCT f.payer_company_id FROM bill.folio f WITH (UPDLOCK, HOLDLOCK)
+              JOIN inv.reservation r ON r.reservation_id = f.reservation_id
+             WHERE r.group_block_id = @b AND r.status NOT IN ('Cancelled','NoShow','Expired')
+               AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL;
+            """);
+        P(cmd, "@b", SqlDbType.BigInt, groupBlockId);
+        var ids = new List<long>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) ids.Add(rd.GetInt64(0));
+        return ids;
+    }
+    // /SF2B-GRPSPLIT
 
     public async Task AttachMemberAsync(ICommandTransaction tx, long groupId, long reservationId, int principalId, DateTime utc, CancellationToken ct = default)
     {

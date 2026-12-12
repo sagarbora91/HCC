@@ -135,6 +135,19 @@ public sealed class GroupSplitFolioSqlTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Creating_the_group_for_a_block_whose_pickup_already_has_a_folio_for_the_groups_company_is_refused()
+    {
+        var x = await CompanyAsync(Deccan);
+        var y = await CompanyAsync(Marathwada);
+        await OpenCompanyFolioAsync(Dev, x, "extras");   // no group master yet: the pickup is split for X first
+        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => GroupFor(x));
+        Assert.Equal("SF_GROUP_SAME_COMPANY", Reason(ex));
+        Assert.Equal(0, await _w.LongAsync($"SELECT COUNT(*) FROM grp.group_account WHERE group_block_id = {_w.Gb1};"));
+        var g = await GroupFor(y);   // another company may be billed
+        Assert.True(g.GroupId > 0);
+    }
+
+    [Fact]
     public async Task Attaching_a_split_stay_whose_company_folio_names_the_groups_company_is_refused()
     {
         var x = await CompanyAsync(Deccan);

@@ -80,6 +80,9 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
             {
                 if (credit is null) throw HccException.Validation("Company accounts are not available on this server.");
                 company = await credit.LockAsync(tx, ctx.PropertyId, cid, c).ConfigureAwait(false);
+                // SF2B-GRPSPLIT (SFQ-10): a block pickup that already has a company folio for this company would be billed twice (folio + master share)
+                if (req.GroupBlockId is { } pbid && (await store.BlockCompanyFolioCompanyIdsAsync(tx, pbid, c).ConfigureAwait(false)).Contains(cid))
+                    throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.GroupSameCompany, SplitFolioRules.GroupSameCompanyMessage(company.Name));
             }
 
             var g = await store.InsertGroupAsync(tx, new NewGroup(ctx.PropertyId, req.GroupBlockId, details, ctx.PrincipalId, Now, company?.CompanyId), c).ConfigureAwait(false);

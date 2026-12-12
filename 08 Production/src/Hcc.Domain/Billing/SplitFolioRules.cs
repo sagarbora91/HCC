@@ -86,7 +86,7 @@ public static class SplitFolioRules
         $"{company ?? "This company"} is already billed for this stay through the group master. A member's company folio is for a different company.";
 
     /// <summary>Refusal text of moving a line that has a master share (SF2B-GRPSPLIT, SFQ-10; prototype has no routed lines).</summary>
-    public const string MoveGroupRoutedText = "This line is routed to the group master. Re-route it to the guest in the group first (Groups & corporate), then move it.";
+    public const string MoveGroupRoutedText = "This line is routed to the group master. Re-route it to the guest in the group first (Groups & corporate), then move it. Once the group is settled or closed its lines stay on folio A.";
 
     /// <summary>Refusal text of a second folio for a company that already holds one on the stay (prototype <c>sfCompanyTwiceMsg</c>, same words).</summary>
     public static string CompanyTwiceMessage(string company, string letter) => $"{company} already pays folio {letter} of this stay. A company holds one folio per stay.";

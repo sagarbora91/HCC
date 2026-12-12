@@ -44,10 +44,29 @@ The organiser is never a folio payer; the same company as the group's folio refu
 Nothing new beyond the split-folio points.
 
 ## Open points
-1. An `UpdateGroup` that later sets the group's company to a company that already holds a folio on a member is not checked (the folio and the master both count that company; exposure would double count that stay).
+1. (Fixed in the fix round) `UpdateGroup` cannot change the company; the real hole was `CreateGroup` on a block whose pickup already had a company folio for the group's company: now refused `SF_GROUP_SAME_COMPANY`.
 2. Pre-existing, left alone: the group-master transfer receipt has `company_id` NULL (not in the company statement's credits); the server company-business report credits a block member to `inv.reservation.company_id`, not to the group's company.
 3. Prototype refusal `SF_MOVE_GROUP_ROUTED` does not exist (no routed lines there); the prototype `GRP_LINE_NOT_ON_PRIMARY` has no counterpart (no re-route command).
 4. A prototype member with its own `company.account` different from the block company: the block company wins for exposure on a split member (not on the unsplit path).
 
 ## Shared files touched
 `SF-CONTRACT.md`, `tests/Hcc.Groups.Tests/Harness/GroupWorld.cs` (marked block), `tests/Hcc.Billing.Tests/SplitFolioTests.cs` (one assertion). No `Hcc.slnx`, lock file, `navmap.ts`, `v22-fixes.css`, `types.ts`, FIT allow-list or fixture changed. No SCHEMA / APK change needed.
+
+## Not verified (audit note 5)
+- Pre-wave data: a stay split before it was attached (attach had no split check before this lane) may hold `grp.line_route` rows and transfers for B-D lines; the folio-A filter ignores them and `PendingTransfer` can go negative (treated as nothing to transfer). Nothing is installed yet, so no migration; not tested.
+
+## Gate open list (audit notes 6-8)
+- The transfer receipt has `company_id` NULL (pre-existing, `BillingGroupFolioPort.TransferToMasterAsync`).
+- Server `CompanyBusinessReport` credits a block member to `inv.reservation.company_id`, not the group's company (pre-existing; later report wave).
+- Folio A's invoice lists its master-routed lines (no group invoice exists; Not built).
+
+## Fix round (audit PASS WITH NOTES)
+1. `GroupCommands.CreateAsync`: block + company set and a pickup already holds a company folio for that company -> `SF_GROUP_SAME_COMPANY` (new `IGroupStore.BlockCompanyFolioCompanyIdsAsync`, read with UPDLOCK/HOLDLOCK); SQL test refused for X, allowed for Y.
+2. Open point 1 replaced (above).
+3. Attach reads the stay's company folios with `UPDLOCK, HOLDLOCK` (group lock is already held, so group -> folio order).
+4. `MoveGroupRoutedText` now says that once the group is settled or closed its lines stay on folio A.
+5. Pre-wave case listed under Not verified.
+6-8. Carried to the gate open list.
+Counts on the final code: see below.
+
+Counts on the final code: Groups 59/59 (8 new SQL tests incl. the create-group one), Billing 120/120, Invoices 63/63, prototype npm test 3544/3544 in 4 processes.
