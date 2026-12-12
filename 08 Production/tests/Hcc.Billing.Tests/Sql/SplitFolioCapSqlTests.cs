@@ -183,7 +183,7 @@ public class SplitFolioCapSqlTests(BillingDb db) : IClassFixture<BillingDb>
         Assert.Equal(250_000L, await db.LongAsync("SELECT night_cap_paise FROM bill.folio WHERE folio_id = @f", ("@f", SqlDbType.BigInt, fb)));
         // taking room away from a capped folio is refused; so is routing room to folio A while B is capped
         Assert.Equal("SF_CAP_NEEDS_ROOM", await Reason(() => Set(2, ["extras"], null)));
-        Assert.Equal("SF_ROUTE_TAKEN", await Reason(() => Set(1, ["room"], null))); // routing room to folio A while B holds it is refused by the route-exclusivity rule (the prototype's folio-A branch raises SF_CAP_NEEDS_ROOM)
+        Assert.Equal("SF_CAP_NEEDS_ROOM", await Reason(() => Set(1, ["room"], null))); // same code as the prototype; the cap rule runs before route exclusivity // routing room to folio A while B holds it is refused by the route-exclusivity rule (the prototype's folio-A branch raises SF_CAP_NEEDS_ROOM)
         await Set(2, ["extras"], null, clear: true); // clearing in the same command is fine
         Assert.Equal(0L, await db.LongAsync("SELECT COUNT(*) FROM bill.folio WHERE folio_id = @f AND night_cap_paise IS NOT NULL", ("@f", SqlDbType.BigInt, fb)));
         // opening a folio with a cap: guest payer and a company folio without room are refused

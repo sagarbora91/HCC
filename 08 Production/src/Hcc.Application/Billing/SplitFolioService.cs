@@ -161,11 +161,12 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
             var stay = await store.LockStayAsync(tx, ctx.PropertyId, req.ReservationId, c).ConfigureAwait(false)
                 ?? throw new HccException(HccErrorCode.NOT_FOUND, "Reservation not found.");
             if (stay.Status is not ("Confirmed" or "InHouse")) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This booking is no longer open.");
+            // SF2B-CAP: the cap rule is checked first, so routing `room` to folio A while a capped company folio holds it gives SF_CAP_NEEDS_ROOM (as the prototype), not SF_ROUTE_TAKEN
+            if (!(req.ClearNightCap && req.FolioSeq != FolioRouting.PrimarySeq)) SplitFolioRules.EnsureRoomKeepsCap(stay.Snapshot, SplitFolioRules.Live(stay.Snapshot, req.FolioSeq), routes);
             var f = SplitFolioRules.EnsureCanRoute(stay.Snapshot, req.FolioSeq, routes);
             // SF2B-CAP (SFQ-2): a cap needs a company folio that holds room; taking room from a capped folio needs the cap cleared first (or in the same command)
             long? newCap = req.ClearNightCap ? null : req.NightCapPaise ?? f.NightCapPaise;
             if (req.NightCapPaise is { } setCap && !req.ClearNightCap) SplitFolioRules.EnsureCap(setCap, f.PayerKind, f.Seq, routes.Contains(FolioRouteCategory.Room));
-            if (!(req.ClearNightCap && f.Seq != FolioRouting.PrimarySeq)) SplitFolioRules.EnsureRoomKeepsCap(stay.Snapshot, f, routes);
             var now = Now;
             var primary = stay.Snapshot.Primary.FolioId;
             foreach (var cat in new[] { FolioRouteCategory.Room, FolioRouteCategory.Extras })
