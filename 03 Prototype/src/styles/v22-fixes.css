@@ -76,3 +76,16 @@ button.pill.cfg-switch:focus-visible{outline:3px solid var(--primary);outline-of
 .f-close-override-m .f-override-reason textarea{min-height:48px;font-size:16px}
 .f-close-override-m .f-checks>li{flex-wrap:wrap}
 /* /SF2A-CLOSEBLOCK */
+/* SF2B-FU (cap screen, owner 13 Dec 2026): the per-night cap field of the Split bill dialog and the phone "Who pays" card. Tokens only; text is never shrunk (DEC-213). */
+.sf-folio-edit>.sf-cap,.sf-split-cap{grid-column:1/-1}
+.sf-cap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:end;min-width:0}
+.sf-cap label{display:flex;flex-direction:column;gap:4px;min-width:0}
+.sf-cap input{width:100%;min-width:0}
+.sf-cap>.sf-cap-hint,.sf-cap>.sf-cap-bad{grid-column:1/-1;margin:0;color:var(--muted);overflow-wrap:anywhere}
+.sf-cap>.sf-cap-bad{color:var(--c-9a3b2a)}
+.mf-cap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:end;min-width:0}
+.mf-cap>label{min-width:0}
+.mf-cap>.btn{min-height:48px;white-space:nowrap}
+.mf-cap>.mf-route-hint{grid-column:1/-1}
+@media(max-width:360px){.mf-cap{grid-template-columns:minmax(0,1fr)}}
+/* /SF2B-FU */

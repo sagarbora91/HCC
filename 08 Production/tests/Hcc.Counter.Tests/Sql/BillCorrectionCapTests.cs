@@ -58,4 +58,23 @@ public sealed class BillCorrectionCapTests
             new(no, [new BillChangeIn("room-rate", Night: Hotel.Day1, NewRatePaise: 100000)], "Agreed rate"), Ct);
         Assert.True(ok.Value.ApprovalId > 0);
     }
+
+    /// <summary>SF2B-FU (cap audit finding 7 note): voiding one half of a capped night is refused with the reason code SF_FOLIO_INVOICED when the OTHER half's folio is already invoiced,
+    /// and nothing is posted. Reached through the services: the request is raised in house, the company folio is then invoiced (departed, paid, issued) and the stay set back in house.</summary>
+    [Fact]
+    public async Task SF2B_FU_voiding_one_half_of_a_pair_whose_other_folio_is_invoiced_is_refused_with_SF_FOLIO_INVOICED()
+    {
+        await using var h = await Hotel.CreateAsync(Ct);
+        var (res, _, fa, fb) = await CappedStayAsync(h, "104");
+        var rest = await h.LongAsync($"SELECT charge_id FROM bill.charge WHERE folio_id = {fa} AND kind = 'room' AND night_rest_of_charge_id IS NOT NULL", Ct);
+        var v = (await h.BillingQueries.GetFolioAsync(h.As(h.Owner), fa, Ct)).Version;
+        var req = (await h.Billing.RequestAdjustmentAsync(h.As(h.Manager), Hotel.Key(), new RequestAdjustmentRequest("correction", fa, rest, 100000, "Night posted by mistake", v), Ct)).Value;
+        await DepartedInvoiceAsync(h, res, fb, 210000);                                      // folio B (the cap line) is invoiced
+        await h.ScalarAsync($"UPDATE inv.reservation SET status = 'InHouse' WHERE reservation_id = {res};", Ct);
+        var before = await h.LongAsync($"SELECT COUNT(*) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {res}", Ct);
+        var ex = await Assert.ThrowsAsync<HccException>(() => h.Billing.DecideApprovalAsync(h.As(h.Owner), Hotel.Key(), new DecideApprovalRequest(req.ApprovalId!.Value, true, null, req.ApprovalVersion!), Ct));
+        Assert.Equal(HccErrorCode.INVALID_TRANSITION, ex.Code);
+        Assert.Equal("SF_FOLIO_INVOICED", ex.Details!["reason"].GetString());
+        Assert.Equal(before, await h.LongAsync($"SELECT COUNT(*) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {res}", Ct)); // nothing posted
+    }
 }

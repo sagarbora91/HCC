@@ -2,12 +2,13 @@
 // every figure is totals(sfView(b,folio)) and every action is a command sf-domain defines (SF_FOLIO_OPEN / SF_ROUTE_SET / SF_FOLIO_REMOVE and the
 // folio-aware PAYMENT / CHARGE / DISCOUNT / COMPANY_CREDIT_REQUEST / GUEST_CREDIT_REQUEST / CREDIT_NOTE / CHECKOUT). A single-folio stay returns
 // exactly today's answers (no switcher, no `folio` on a command, the checkout sheet is not used).
-import type {Booking,Command,State} from '../../domain/types';
+import type {Booking,Command,Permission,State} from '../../domain/types';
 import {totals} from '../../domain/selectors';
 import {money} from '../../domain/money';
 import {sfIsSplit,sfFolios,sfFolio,sfView,sfInvoiceDocs,SF_PRIMARY,SF_ROUTE_CATEGORIES,type SFFolio,type SFPayerKind,type SFRouteCategory} from '../../domain/streams/folio-split';
 import {grpCompany,grpCredit,sfFolioExposure} from '../../domain/streams/groups'; // SF2B-TWOCO
 import {folioApprovalExpired,folioCheckoutBlockers,folioKind} from '../../domain/streams/folio';
+import {SF_CAP_AMOUNT_TEXT,sfCapAmountOk} from '../../domain/streams/folio-cap'; // SF2B-FU
 
 export const SF_ROUTE_LABEL:Record<SFRouteCategory,string>={room:'Room nights, meal plans and discounts',extras:'Extras (laundry, food, services)'};
 export const SF_PAYER_LABEL:Record<SFPayerKind,string>={guest:'Another guest in the party',company:'Company account',udhaar:'Udhaar (credit guest)',group:'Group'};
@@ -82,11 +83,12 @@ export function sfFreeRoutes(b:Booking):SFRouteCategory[]{
   return SF_ROUTE_CATEGORIES.filter(c=>!held.has(c));
 }
 /** SF_FOLIO_OPEN from the Split bill form. The command validates; this only shapes the payload. */
-export function sfOpenCommand(b:Booking,f:{kind:SFPayerKind;ref?:string;name?:string;gstin?:string;routes:SFRouteCategory[];reason?:string},key:string):Command{
+export function sfOpenCommand(b:Booking,f:{kind:SFPayerKind;ref?:string;name?:string;gstin?:string;routes:SFRouteCategory[];reason?:string;cap?:number},key:string):Command{
   const payer=f.kind==='guest'?{kind:'guest' as const,name:f.name??'',...(f.gstin?{gstin:f.gstin}:{})}:{kind:f.kind,ref:f.ref??''};
-  return {type:'SF_FOLIO_OPEN',id:b.id,payer,routes:f.routes,...(f.reason?{reason:f.reason}:{}),key};
+  return {type:'SF_FOLIO_OPEN',id:b.id,payer,routes:f.routes,...(f.reason?{reason:f.reason}:{}),...(typeof f.cap==='number'?{capPerNight:f.cap}:{}),key}; // SF2B-FU: capPerNight only when a cap was typed
 }
-export const sfRouteCommand=(b:Booking,folio:string,routes:SFRouteCategory[],reason:string,key:string):Command=>({type:'SF_ROUTE_SET',id:b.id,folio,routes,reason,key});
+/** SF_ROUTE_SET. `cap` (SF2B-FU): a number of paise sets the per-night cap, `null` clears it, undefined leaves it alone (the key is then absent). */
+export const sfRouteCommand=(b:Booking,folio:string,routes:SFRouteCategory[],reason:string,key:string,cap?:number|null):Command=>({type:'SF_ROUTE_SET',id:b.id,folio,routes,reason,...(cap!==undefined?{capPerNight:cap}:{}),key});
 export const sfRemoveCommand=(b:Booking,folio:string,key:string):Command=>({type:'SF_FOLIO_REMOVE',id:b.id,folio,key});
 
 /** Who the shown folio's document is addressed to (folio A = the guest). */
@@ -99,3 +101,30 @@ export const sfDepositFolios=(b:Booking):{id:string;label:string;deposit:number}
 /** The folio the check-out sheet's "Return deposit" opens: the first folio that holds a deposit, else A. */
 export const sfDepositFolio=(b:Booking):string=>sfDepositFolios(b)[0]?.id??SF_PRIMARY;
 // /SF2B-MOVE
+// SF2B-FU (owner 13 Dec 2026: anyone with billing permission sets, changes or clears the cap, no approval; DEC-303) · the cap screen's pure helpers.
+/** Who may use the cap field: whoever may open the Split bill dialog (billing). One line, so a stricter owner answer is a one-line change (plus a server check). */
+export const sfCanSetCap=(permission:(p:Permission)=>boolean):boolean=>permission('billing');
+/** The cap row is offered on a live company folio (never A, never guest / Udhaar) that holds `room` (in the edit state `routes`) or still carries a cap, and has no invoice. */
+export const sfCapRowShown=(f:SFFolio,routes:readonly SFRouteCategory[]=f.routes):boolean=>f.id!==SF_PRIMARY&&!f.removedAt&&f.payer.kind==='company'&&!f.invoiceNo&&(routes.includes('room')||f.capPerNight!==undefined);
+export type SfCapInput={kind:'none'}|{kind:'set';paise:number}|{kind:'bad';text:string};
+/** The field's text: whole rupees (Indian commas and spaces ignored); empty = no cap; zero, decimals, signs and words are `bad` with the command's own refusal text. The command stays the authority. */
+export function sfCapInput(text:string|undefined):SfCapInput{
+  const t=(text??'').replace(/[,\s]/g,'');
+  if(t==='')return {kind:'none'};
+  if(!/^\d+$/.test(t))return {kind:'bad',text:SF_CAP_AMOUNT_TEXT};
+  const paise=Number(t)*100;
+  return sfCapAmountOk(paise)?{kind:'set',paise}:{kind:'bad',text:SF_CAP_AMOUNT_TEXT};
+}
+/** Rupee text of a cap for the field (no symbol, no commas): 200000 paise -> "2000". */
+export const sfCapText=(cap:number|undefined):string=>cap===undefined?'':String(cap/100);
+/** What "Save routing" sends for the cap: `undefined` = leave alone (field untouched, or typed the same / nothing on a folio with no cap), a number = set, `null` = clear ("No cap"). */
+export function sfCapPayload(current:number|undefined,text:string|undefined):{send:number|null|undefined;problem:string}{
+  if(text===undefined)return {send:undefined,problem:''};
+  const c=sfCapInput(text);
+  if(c.kind==='bad')return {send:undefined,problem:c.text};
+  if(c.kind==='none')return {send:current===undefined?undefined:null,problem:''};
+  return {send:c.paise===current?undefined:c.paise,problem:''};
+}
+/** One-line summary part of a folio with a cap: " · cap ₹2,000 a night" (empty without one). */
+export const sfCapLine=(f:SFFolio):string=>f.capPerNight?` · cap ${money(f.capPerNight)} a night`:'';
+// /SF2B-FU
