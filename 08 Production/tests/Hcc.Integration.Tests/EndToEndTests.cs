@@ -208,7 +208,12 @@ public sealed class EndToEndTests
         Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM plat.audit_event WHERE action = 'CHECKOUT' AND principal_id = {staff.ReceptionId}", Ct));
         Assert.Equal(2, await s.CountAsync($"SELECT COUNT(*) FROM plat.audit_event WHERE action = 'ROOM_NIGHT_POSTED' AND principal_id = {staff.OwnerId}", Ct));
         Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM pay.cash_movement WHERE shift_id = {shift.ShiftId} AND amount_paise = 420000", Ct));
-        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM ops.hk_task WHERE stay_id = {stayId}", Ct));
+        // Exactly one checkout clean per stay (the projector's idempotency). The count is by kind: the hosted stay-over projector may legitimately add one
+        // 'stayover' task for the in-house night of 2026-10-25 when it polls BusinessDateOpened(25 Oct) before the second close moves the date on; under load
+        // that happens, alone it is skipped as a stale event. So the other kinds are pinned to that single possible stay-over row instead of being ignored.
+        Assert.Equal(1, await s.CountAsync($"SELECT COUNT(*) FROM ops.hk_task WHERE stay_id = {stayId} AND kind = 'checkout'", Ct));
+        Assert.Equal(0, await s.CountAsync($"SELECT COUNT(*) FROM ops.hk_task WHERE stay_id = {stayId} AND kind <> 'checkout' AND (kind <> 'stayover' OR causal_key <> 'hk:stayover:{room105}:20261025')", Ct));
+        Assert.InRange(await s.CountAsync($"SELECT COUNT(*) FROM ops.hk_task WHERE stay_id = {stayId} AND kind = 'stayover'", Ct), 0, 1);
 
         // Sign-out ends the session: the next request is 401 UNAUTHENTICATED.
         using (var signOut = await Wire.PostAsync(staff.Reception, "/auth/sign-out", new { }, null, Ct))
