@@ -24,3 +24,22 @@ Re-run by the auditor: `Hcc.Billing.Tests --filter ~Cap` through the lock: 8/8 p
 
 ## For the fix round (Sonnet)
 Items 1–5 are required. Items 6–7 are recommended. After the fixes, re-run `Hcc.Billing.Tests`, `Hcc.Invoices.Tests`, `Hcc.Stays.Tests`, `Hcc.Groups.Tests`, `Hcc.Reporting.Tests` and the full `npm test` through the lock.
+
+## Re-check of fix round (Opus, 13 Dec 2026, f89a5b55..8ac44156)
+
+### Verdict: PASS WITH NOTES
+
+| # | Status | Evidence |
+|---|---|---|
+| 1 CRLF | Closed | `git diff --stat` and `--ignore-cr-at-eol` from base 8ff5a54c are identical for all 54 files (BillingService.cs 38 lines both ways). Against f89a5b55 the 1,720-line count is just CRLF being put back (6 lines ignoring CR). |
+| 2 capGuard | Closed | `bill-correction.ts` reads `blcLive(xv)` and needs a live `sfPairPartner`, the same as the server. Both sides test it: re-post below cap gives no refusal, a live pair is still refused (`BillCorrectionCapTests` x2, `stream-sf2b-cap` x2). |
+| 3 tests | Closed with notes | Added: exposure before and after each night, bundled CP slab on both lines, 3-night capped stay vs control (invoice sums, DEC-294 order, 6 lines / 900,000 paise), analytics input, study-pack facts, MaxUnitTariff and company-business (server). Shorten and extend (server and prototype). Flash ADR, legacy input, management pack and isLiveNight (prototype). Still not tested: room move and early departure on either side; server readers MeasDailyReportsA, room-wise and SqlCustomerStore average; the "fails when the rest filter is removed" check was not shown. |
+| 4 sync | Closed | `FolioSummaryDto.NightCapPaise` maps to `SFFolio.capPerNight`. `FolioLineView.NightRestOfChargeId` maps to `Line.nightRestOf` through protoId. Tests: `sync-sf2b-cap.mjs` (3) and the server DTO assert in `Sf2bCapTests`. |
+| 5 refusal order | Closed | The server checks CapAmountOk first on open and on route. The prototype open handler now calls parseCap before ensureRoutesFree. Both sides assert SF_CAP_AMOUNT. |
+| 6 locks | Closed | `FindNightPartnerAsync` WITH (UPDLOCK, HOLDLOCK); `NightCapAsync` folio row WITH (UPDLOCK). |
+| 7 partner folio guard | Closed with note | Both sides refuse with the same text before anything is posted. The prototype is tested. Note: the server throws plain INVALID_TRANSITION with no `SF_FOLIO_INVOICED` reason code, while the prototype sends `SF_FOLIO_INVOICED`. The builder argues this path cannot be reached on the server (invoiced means departed), so it is low risk. Align the code when this is next touched. |
+| 8 ORDER BY | Closed | The rest-not-reversed filter is added to the ORDER BY subquery. |
+
+Other checks: money stays integer paise everywhere (long and number paise, no decimals added). SF_CAP_* codes and texts are unchanged on both sides. The new tests assert what the DONE note says, except for the gaps listed under 3.
+
+Full prototype `npm test` (one run, through Invoke-Serialized): **3566/3566 passed, 0 failed** in 4 processes. The builder's own earlier failure is fixed.
