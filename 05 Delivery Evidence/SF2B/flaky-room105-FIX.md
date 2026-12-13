@@ -24,7 +24,7 @@ Run through `tools\Invoke-Serialized.ps1` (label sf2b-flaky), `dotnet test tests
 |---|---|
 | 1 (with build) | Passed 1/1, 15 s |
 | 2 | Passed 1/1, 20 s |
-| 3 | not run: a new gate (sf2b-20261213-1135) started and `PAUSE-LANE-BUILDS` held lane builds (serializer exit 75) |
-| whole `Hcc.Integration.Tests` | NOT run, same reason; run it after that gate ends |
+| 3 (after the second gate ended) | Passed 1/1, 12 s |
+| whole `Hcc.Integration.Tests` (`--logger trx`, serialized, 13:08-13:23) | Passed 105/105, 0 failed, 0 skipped, 14 m 29 s; trx `Sagar_WORKPC_2026-12-13_13_08_40_net10.0.trx` |
 
-The failure itself (stay-over projector winning the race) cannot be forced from the test alone; it is explained from the code and from the gate logs. A forced check: run the project under load and watch that the test passes with 1 or 2 task rows.
+The first gate failed this test at 7 m 47 s into the Integration project (104 of 105 passed). The same project now passes 105/105 on this branch. The race itself cannot be forced from the test, so the evidence is the code reading above plus the full-project pass; the test now accepts both timings (0 or 1 stay-over row) and so cannot depend on them.
