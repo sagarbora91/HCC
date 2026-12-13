@@ -20,3 +20,20 @@ The SFQ-10 rule is built as briefed on both sides. `SF_GROUP_MEMBER` is gone (ru
 
 ## Not re-run by the auditor
 No heavy job was run (the lock is shared with lane `cap`); test counts are the builder's (Groups 58/58, Billing 120/120, Invoices 63/63, npm 3544/3544). Claims checked by reading the tests: each new server test exercises the refusal through the command service against SQL.
+
+## Re-check of fix round (eefe5282..de894014, Opus)
+Verdict: **PASS**
+
+| # | Status | Evidence |
+|---|---|---|
+| 1 | Closed | `CreateAsync` calls `IGroupStore.BlockCompanyFolioCompanyIdsAsync` (live pickups, live company folios, `UPDLOCK, HOLDLOCK`) after the company lock and refuses `SF_GROUP_SAME_COMPANY`; SQL test refuses X (no group row written) and allows Y. |
+| 2 | Closed | DONE open point 1 replaced with the CreateGroup hole. |
+| 3 | Closed | Attach reads the stay's company folios with `UPDLOCK, HOLDLOCK` under the group lock (group -> folio). No reverse path: `OpenFolio` locks folios via `LockStayAsync` and reads group company and company name without locks, so no folio -> group / folio -> company cycle; attach vs open and create vs open serialise on the folio rows. |
+| 4 | Closed | `MoveGroupRoutedText` now says a settled / closed group's lines stay on folio A. |
+| 5 | Closed | DONE "Not verified (audit note 5)". |
+| 6-8 | Closed | DONE "Gate open list (audit notes 6-8)". |
+| 9 | n/a | Note only. |
+
+- CRLF: `git diff --stat` with and without `--ignore-cr-at-eol` match (6 files, +58 / -3).
+- Hcc.Groups.Tests through the lock: 59/59 passed (2 m 15 s).
+- Cosmetic: DONE fix section has "Counts on the final code: see below." followed by the counts line; harmless.
