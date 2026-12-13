@@ -89,7 +89,18 @@ public sealed class SqlGstMasterStore(SqlConnectionFactory connections) : IGstMa
                   WHERE c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.service_date BETWEEN @from AND @to AND res.property_id = @p
                     AND NOT EXISTS (SELECT 1 FROM bill.charge r WHERE r.reverses_charge_id IS NOT NULL AND r.reverses_charge_id = c.charge_id)
                     AND c.night_rest_of_charge_id IS NULL
-                  ORDER BY c.amount_paise + COALESCE((SELECT SUM(rr2.amount_paise) FROM bill.charge rr2 WHERE rr2.night_rest_of_charge_id = c.charge_id AND rr2.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge rv2 WHERE rv2.reverses_charge_id = rr2.charge_id)), 0) DESC)
+                  ORDER BY c.amount_paise DESC)
+          UNION ALL
+          -- SF2B-CAP: a capped night's tariff is the SUM of its pair; the pairs are few and read through the filtered IX_charge_night_rest, so the index-ordered branch above stays a plain TOP (1)
+          SELECT MAX(c.amount_paise + rs.s)
+          FROM (SELECT rr.night_rest_of_charge_id AS cap_id, SUM(rr.amount_paise) AS s FROM bill.charge rr
+                WHERE rr.night_rest_of_charge_id IS NOT NULL AND rr.reverses_charge_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM bill.charge rv WHERE rv.reverses_charge_id = rr.charge_id)
+                GROUP BY rr.night_rest_of_charge_id) rs
+          JOIN bill.charge c ON c.charge_id = rs.cap_id
+          JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation res ON res.reservation_id = f.reservation_id
+          WHERE c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.service_date BETWEEN @from AND @to AND res.property_id = @p
+            AND NOT EXISTS (SELECT 1 FROM bill.charge r WHERE r.reverses_charge_id = c.charge_id)
         ) x;
         """;
 
