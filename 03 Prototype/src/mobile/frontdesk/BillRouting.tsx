@@ -47,7 +47,6 @@ export function MfBillRouting({b}:{b:Booking}){
     return sfFolios(b).find(f=>f.payer.ref===ref)?.payer.name??udhaar.find(g=>g.id===ref)?.name??'Udhaar guest';
   };
   const header=<div className="mf-route-head"><SplitIcon size={18}/><strong>Who pays</strong></div>;
-  if(mfIsGroupMember(s,b))return <div className="mf-route">{header}<div className="info-note"><Info size={16}/>{MF_GROUP_MESSAGE}</div></div>;
   const problem=mfRoutingProblem(b,cur),cmds=mfRoutingPlan(b,cur,`${modal?.key??'mf-route'}:${b.version}`),dirty=cmds.length>0;
   async function save(){
     setSaving(true);setMsg(null);
@@ -58,6 +57,7 @@ export function MfBillRouting({b}:{b:Booking}){
     setSaving(false);setWant(null);setEditing(false);setMsg({ok:true,text:'Bill routing saved. Later postings follow it; nothing already posted moves.'});
   }
   return <div className="mf-route">{header}
+    {mfIsGroupMember(s,b)&&<div className="info-note"><Info size={16}/>{MF_GROUP_MESSAGE}</div>}
     {!editing&&<>
       <div className="mf-route-rows">{SF_ROUTE_CATEGORIES.map(k=><div key={k} className="mf-route-row"><span>{k==='room'?'Room':'Extras'}</span><strong>{label(have[k])}</strong></div>)}</div>
       {!sfIsSplit(b)&&<p className="mf-note">One folio: the guest pays everything. Send the room or the extras to a company or an Udhaar account if someone else pays.</p>}

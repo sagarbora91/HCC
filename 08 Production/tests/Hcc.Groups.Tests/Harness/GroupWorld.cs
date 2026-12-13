@@ -82,7 +82,24 @@ public sealed partial class GroupWorld : IAsyncDisposable
         CreditBilling = new BillingService(Platform.Commands, BillingStore, Policy, new NoStayNights(), gst, Clock, gstStore, new SqlBusinessDayGuard(), credit: Credit);
         CreditGroups = new GroupCommands(Platform.Commands, Store, Policy, new BillingGroupFolioPort(BillingStore), gst, Clock, new SqlBusinessDayGuard(), Credit);
         CreditBook = new CompanyQueries(CompanyStore, Policy, Credit);
+        // SF2B-GRPSPLIT (SFQ-10): the split-folio commands over the same database, with the real company credit as the D7 guard
+        SplitStore = new SqlSplitFolioStore(c, BillingStore, Credit);
+        Split = new SplitFolioService(Platform.Commands, Policy, SplitStore, Clock);
+        Mover = new FolioChargeMoveService(Platform.Commands, Policy, SplitStore, BillingStore, Clock, gstStore);
+        SplitBilling = new BillingService(Platform.Commands, BillingStore, Policy, new NoStayNights(), gst, Clock, gstStore, new SqlBusinessDayGuard(), credit: Credit, split: SplitStore);
+        // /SF2B-GRPSPLIT
     }
+
+    // SF2B-GRPSPLIT
+    public SqlSplitFolioStore SplitStore { get; }
+
+    public SplitFolioService Split { get; }
+
+    public FolioChargeMoveService Mover { get; }
+
+    /// <summary>Billing with the split-folio store wired: a new line goes to the folio its category is routed to.</summary>
+    public BillingService SplitBilling { get; }
+    // /SF2B-GRPSPLIT
 
     public CompanyCredit Credit { get; }
 

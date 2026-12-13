@@ -15,13 +15,13 @@ public static class SplitFolioRules
     public const string FolioLimit = "SF_FOLIO_LIMIT", RouteTaken = "SF_ROUTE_TAKEN", CompanyFolio = "SF_COMPANY_FOLIO",
         CompanyMismatch = "SF_COMPANY_MISMATCH", // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): no longer raised; the booking's company may differ from a company folio's company
         CompanyTwice = "SF_COMPANY_TWICE", CompanyInactive = "SF_COMPANY_INACTIVE", // SF2B-TWOCO: the same company twice on one stay; a retired company account
-        GroupMember = "SF_GROUP_MEMBER", PayerKindReason = "SF_PAYER_KIND",
+        GroupSameCompany = "SF_GROUP_SAME_COMPANY", PayerKindReason = "SF_PAYER_KIND", // SF2B-GRPSPLIT (owner 2 Dec 2026, SFQ-10): SF_GROUP_MEMBER is gone; a group member may be split
         FolioNotEmpty = "SF_FOLIO_NOT_EMPTY", FolioInvoiced = "SF_FOLIO_INVOICED",
         DepositFolio = "SF_DEPOSIT_FOLIO", FolioUnknown = "SF_FOLIO_UNKNOWN",
         FolioNoInvoice = "SF_FOLIO_NO_INVOICE", NilInvoiceCorrection = "SF_NIL_INVOICE_CORRECTION", // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
         // SF2B-MOVE (SFQ-5): move a posted charge to another folio. DepositFolio now guards OTA credit only (SFQ-12: a deposit sits on the folio of whoever paid it).
         MoveSameFolio = "SF_MOVE_SAME_FOLIO", MoveLine = "SF_MOVE_LINE", MoveInvoiced = "SF_MOVE_INVOICED", MoveReason = "SF_MOVE_REASON",
-        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT", MoveDiscountExceeds = "SF_MOVE_DISCOUNT_EXCEEDS",
+        MoveGroupRouted = "SF_MOVE_GROUP_ROUTED", MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT", MoveDiscountExceeds = "SF_MOVE_DISCOUNT_EXCEEDS",
         // SF2B-CAP (SFQ-2): the per-night cap of a company folio
         CapNeedsRoom = "SF_CAP_NEEDS_ROOM", CapAmount = "SF_CAP_AMOUNT", MoveCapPair = "SF_MOVE_CAP_PAIR", CapBillCorrection = "SF_CAP_BILL_CORRECTION", CapTaxMismatch = "SF_CAP_TAX_MISMATCH";
 
@@ -98,18 +98,19 @@ public static class SplitFolioRules
         return new HccException(code, message, d);
     }
 
-    /// <summary>Checks for OpenFolio (§4): stay Confirmed or InHouse, not a group member, ≤ 4 live folios, payer kind guest / company / udhaar,
+    /// <summary>Checks for OpenFolio (§4): stay Confirmed or InHouse, ≤ 4 live folios (SF2B-GRPSPLIT, SFQ-10: a group member may be split; a company folio for the group's own company is refused), payer kind guest / company / udhaar,
     /// one live folio per company (SF2B-TWOCO, owner 2 Dec 2026, SFQ-14: two different companies may each pay a part of one stay; the booking's own company
     /// is not compared), exclusive routes. <paramref name="companyName"/> = the company's current name from its account (the refusal text uses it, as the prototype does). Returns the seq for the new folio (the lowest never-used seq: a removed letter is not reused).</summary>
     public static int EnsureCanOpen(FolioRoutingSnapshot snap, string status, bool groupMember, string payerKind, long? companyId,
-        string? customerKey, IReadOnlyCollection<FolioRouteCategory> routes, string? companyName = null)
+        string? customerKey, IReadOnlyCollection<FolioRouteCategory> routes, string? companyName = null, long? groupCompanyId = null)
     {
         ArgumentNullException.ThrowIfNull(snap);
         ArgumentNullException.ThrowIfNull(routes);
         if (status is not ("Confirmed" or "InHouse"))
             throw Refuse(HccErrorCode.INVALID_TRANSITION, "INVALID_TRANSITION", $"A folio can be opened only on a Confirmed or In-house stay (this one is {status}).");
-        if (groupMember)
-            throw Refuse(HccErrorCode.INVALID_TRANSITION, GroupMember, "This stay is a member of a group: its routing belongs to the group master folio (Groups & corporate).");
+        // SF2B-GRPSPLIT (SFQ-10): that money already reaches the group's company through the master share of folio A
+        if (groupMember && payerKind == "company" && companyId is { } coId && groupCompanyId == coId)
+            throw Refuse(HccErrorCode.INVALID_TRANSITION, GroupSameCompany, GroupSameCompanyMessage(companyName));
         if (payerKind is not ("guest" or "company" or "udhaar"))
             throw Refuse(HccErrorCode.VALIDATION, PayerKindReason, "A split folio is paid by a guest, a company or an Udhaar credit guest.");
         if (snap.Folios.Count >= FolioRouting.MaxFolios || snap.Live.Count() >= FolioRouting.MaxFolios)
@@ -125,6 +126,13 @@ public static class SplitFolioRules
         EnsureRoutesFree(snap, routes, exceptSeq: null);
         return snap.Folios.Count == 0 ? 2 : snap.Folios.Max(f => f.Seq) + 1;
     }
+
+    /// <summary>Refusal text of a company folio for the company a group master is billed to (SF2B-GRPSPLIT; prototype <c>sfGroupSameCompanyMsg</c>, same words).</summary>
+    public static string GroupSameCompanyMessage(string? company) =>
+        $"{company ?? "This company"} is already billed for this stay through the group master. A member's company folio is for a different company.";
+
+    /// <summary>Refusal text of moving a line that has a master share (SF2B-GRPSPLIT, SFQ-10; prototype has no routed lines).</summary>
+    public const string MoveGroupRoutedText = "This line is routed to the group master. Re-route it to the guest in the group first (Groups & corporate), then move it. Once the group is settled or closed its lines stay on folio A.";
 
     /// <summary>Refusal text of a second folio for a company that already holds one on the stay (prototype <c>sfCompanyTwiceMsg</c>, same words).</summary>
     public static string CompanyTwiceMessage(string company, string letter) => $"{company} already pays folio {letter} of this stay. A company holds one folio per stay.";

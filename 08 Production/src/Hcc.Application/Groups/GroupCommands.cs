@@ -80,6 +80,9 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
             {
                 if (credit is null) throw HccException.Validation("Company accounts are not available on this server.");
                 company = await credit.LockAsync(tx, ctx.PropertyId, cid, c).ConfigureAwait(false);
+                // SF2B-GRPSPLIT (SFQ-10): a block pickup that already has a company folio for this company would be billed twice (folio + master share)
+                if (req.GroupBlockId is { } pbid && (await store.BlockCompanyFolioCompanyIdsAsync(tx, pbid, c).ConfigureAwait(false)).Contains(cid))
+                    throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.GroupSameCompany, SplitFolioRules.GroupSameCompanyMessage(company.Name));
             }
 
             var g = await store.InsertGroupAsync(tx, new NewGroup(ctx.PropertyId, req.GroupBlockId, details, ctx.PrincipalId, Now, company?.CompanyId), c).ConfigureAwait(false);
@@ -163,6 +166,9 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
                 if (s.Members.Any(m => m.ReservationId == req.ReservationId)) throw Invalid("This reservation is already a member of the group.");
                 if (facts.AttachedGroupId is not null || facts.BlockGroupId is not null) throw Invalid("This reservation already belongs to another group.");
                 if (facts.GroupBlockId is not null) throw Invalid("This reservation is a pickup of a group block; it belongs to the group on that block.");
+                // SF2B-GRPSPLIT (SFQ-10): a split stay with a company folio for the group's own company may not join (that money already reaches the company through the master)
+                if (s.Group.CompanyId is { } groupCompany && facts.CompanyFolioCompanyIds is { } held && held.Contains(groupCompany))
+                    throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.GroupSameCompany, SplitFolioRules.GroupSameCompanyMessage(null));
                 await store.AttachMemberAsync(tx, s.Group.GroupId, req.ReservationId, ctx.PrincipalId, Now, c).ConfigureAwait(false);
                 publicNo = N(req.ReservationId);
             }
@@ -248,6 +254,9 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
         return await runner.RunAsync(ctx, req, async (tx, c) =>
         {
             var s = await OpenGroupAsync(tx, ctx, req.GroupId, req.ExpectedVersion, c).ConfigureAwait(false);
+            // SF2B-GRPSPLIT (SFQ-10): a line of folio B–D is paid by that folio's payer and never takes a master share, so it is not re-routed here
+            if (s.Charges.Any(c => c.Line.ChargeId == req.ChargeId && !c.Primary))
+                throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, "GRP_LINE_NOT_ON_PRIMARY", "This line is on a split folio paid by its own payer (not folio A): it is never routed to the group master.");
             var ledger = GroupLedger.Build(s);
             var member = ledger.Members.FirstOrDefault(m => m.Lines.Any(l => l.Charge.Line.ChargeId == req.ChargeId))
                 ?? throw NotFound("That posted line is not on a member folio of this group.");

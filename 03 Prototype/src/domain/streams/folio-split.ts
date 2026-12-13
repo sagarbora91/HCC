@@ -79,7 +79,7 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 
 // F8-SF-DOMAIN · helpers added by lane sf-domain (SF-CONTRACT §3, §7, §8 R8). Pure; single-folio stays keep today's answers.
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
-export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_COMPANY_TWICE','SF_COMPANY_INACTIVE','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
+export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_COMPANY_TWICE','SF_COMPANY_INACTIVE','SF_GROUP_SAME_COMPANY','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION', // SF2B-INV: SF_FOLIO_NO_INVOICE, SF_NIL_INVOICE_CORRECTION; SF_SPLIT_BILL_CORRECTION is no longer raised
   'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT','SF_MOVE_DISCOUNT_EXCEEDS',
   'SF_ADJUST_PICK_LINE','SF_ADJUST_LINE','SF_ADJUST_CAP','SF_ADJUST_TWICE','SF_ADJUST_SUM',
@@ -101,7 +101,7 @@ export function sfCompanyFolios(b:Booking):SFFolio[]{
   return live(b).filter(f=>f.payer.kind==='company');
 }
 /** Refusal text when a company-credit request on a stay with two or more company folios does not name its folio (prototype handler and sync client use the same words). */
-export const sfCompanyFolioNamedMsg=(cfs:readonly SFFolio[]):string=>`This stay has ${cfs.length} company folios (${cfs.map(f=>f.id).join(', ')}): name the folio that asks for company credit.`;
+export const sfCompanyFolioNamedMsg=(cfs:readonly {id:string}[]):string=>`This stay has ${cfs.length} company folios (${cfs.map(f=>f.id).join(', ')}): name the folio that asks for company credit.`;
 /** Refusal text of a second folio for a company that already holds one on the stay (SF_COMPANY_TWICE; prototype handler and sync client share it). */
 export const sfCompanyTwiceMsg=(company:string,folio:string):string=>`${company} already pays folio ${folio} of this stay. A company holds one folio per stay.`;
 /** The company account a receipt of a stay is owed by: on a split stay the payer company of the receipt's company folio, else the booking's own
@@ -111,6 +111,22 @@ export function sfReceiptCompany(b:Booking,r:Receipt):string|undefined{
   if(f?.payer.kind==='company')return f.payer.ref;
   return b.company?.account;
 }
+// SF2B-GRPSPLIT (owner 2 Dec 2026, SFQ-10): a group member may be split. The prototype has no master ledger: a `billTo: 'company'` block bills folio A of its member to the block company.
+/** The company account a member of a bill-to-company group block is billed to through the block (the prototype's "group master"), or undefined. */
+export function sfBlockCompanyOf(s:State,b:Booking):string|undefined{
+  const blocks=((s.groupsX as Partial<GRPState>|undefined)?.blocks)??[];
+  return blocks.find(x=>x.billTo==='company'&&x.company&&x.members.some(m=>m.booking===b.id))?.company;
+}
+/** Refusal text of a company folio for the block's own company (SF_GROUP_SAME_COMPANY; server twin SplitFolioRules.GroupSameCompanyMessage). */
+export const sfGroupSameCompanyMsg=(company:string):string=>`${company} is already billed for this stay through the group master. A member's company folio is for a different company.`;
+/** The company account a receipt of a stay is owed by, with the group rule: a company folio's payer, else on a split member of a bill-to-company block folio A's company credit is the block company's. */
+export function sfReceiptCompanyOf(s:State,b:Booking,r:Receipt):string|undefined{
+  const f=sfIsSplit(b)?sfFolio(b,sfReceiptFolio(b,r)):undefined;
+  if(f?.payer.kind==='company')return f.payer.ref;
+  if(f&&f.id===SF_PRIMARY&&sfBlockCompanyOf(s,b))return sfBlockCompanyOf(s,b);
+  return b.company?.account;
+}
+// /SF2B-GRPSPLIT
 /** True when a non-split stay is billed to company account `companyId` (its own link or a bill-to-company block it belongs to; as grpAccountOf). */
 function billedTo(s:State,b:Booking,companyId:string):boolean{
   if(b.company?.account)return b.company.account===companyId;
@@ -125,7 +141,8 @@ function billedTo(s:State,b:Booking,companyId:string):boolean{
 export function sfCompanyLines(s:State,b:Booking,companyId:string):Line[]{
   if(sfIsSplit(b)){
     // SF2B-TWOCO (SFQ-14): each company is attributed only its own folio (a stay with two company folios is listed once per company, never twice for one)
-    if(sfCompanyFolios(b).length)return sfCompanyFolios(b).filter(f=>f.payer.ref===companyId).flatMap(f=>sfView(b,f.id).lines);
+    const blockCo=sfBlockCompanyOf(s,b); // SF2B-GRPSPLIT (SFQ-10): a split block member: folio A is the block company's, each company folio its own company's
+    if(blockCo||sfCompanyFolios(b).length)return [...(blockCo===companyId?sfView(b,SF_PRIMARY).lines:[]),...sfCompanyFolios(b).filter(f=>f.payer.ref===companyId).flatMap(f=>sfView(b,f.id).lines)];
   }
   return billedTo(s,b,companyId)?b.lines:[];
 }

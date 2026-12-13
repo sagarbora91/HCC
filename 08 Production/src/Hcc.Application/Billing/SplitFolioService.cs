@@ -11,7 +11,7 @@ namespace Hcc.Application.Billing;
 
 /// <summary>A reservation as the split-folio commands see it, read with the folio rows locked (the store creates the primary folio, seq 1,
 /// when the reservation has none yet — a Confirmed booking before its first advance).</summary>
-public sealed record SplitFolioStay(long ReservationId, string Status, bool GroupMember, long? BookingCompanyId, FolioRoutingSnapshot Snapshot);
+public sealed record SplitFolioStay(long ReservationId, string Status, bool GroupMember, long? BookingCompanyId, FolioRoutingSnapshot Snapshot, long? GroupCompanyId = null); // SF2B-GRPSPLIT: GroupCompanyId = the company the member's open group master is billed to
 
 /// <summary>A company account as OpenFolio copies it onto the folio (name + GSTIN at open).</summary>
 public sealed record SplitFolioCompany(long CompanyId, string Name, string? Gstin, bool Active);
@@ -68,6 +68,10 @@ public interface ISplitFolioStore
 
     Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
     // /SF2B-MOVE
+
+    // SF2B-GRPSPLIT (SFQ-10): does the posted charge hold a master share (a grp.line_route row whose net or tax target is the master)? A default body keeps a store without groups compiling.
+    Task<bool> ChargeIsMasterRoutedAsync(ICommandTransaction tx, long chargeId, CancellationToken ct) => Task.FromResult(false);
+    // /SF2B-GRPSPLIT
 }
 
 /// <summary>
@@ -111,7 +115,7 @@ public sealed class SplitFolioService(ICommandRunner runner, IAccessPolicy polic
             // SF2B-TWOCO: the SF_COMPANY_TWICE text names the company by its current account name (as the prototype), not the name stored on the folio at open
             var currentCo = kind == "company" && req.CompanyId is { } coId ? await store.CompanyAsync(tx, ctx.PropertyId, coId, c).ConfigureAwait(false) : null;
             if (req.NightCapPaise is { } amt0 && !SplitFolioRules.CapAmountOk(amt0)) throw SplitFolioRules.Refuse(HccErrorCode.VALIDATION, SplitFolioRules.CapAmount, SplitFolioRules.CapAmountText); // SF2B-CAP audit 5: the amount first, as the prototype
-            var seq = SplitFolioRules.EnsureCanOpen(stay.Snapshot, stay.Status, stay.GroupMember, kind, req.CompanyId, req.CustomerKey, routes, currentCo?.Name);
+            var seq = SplitFolioRules.EnsureCanOpen(stay.Snapshot, stay.Status, stay.GroupMember, kind, req.CompanyId, req.CustomerKey, routes, currentCo?.Name, stay.GroupCompanyId);
             if (req.NightCapPaise is { } openCap) SplitFolioRules.EnsureCap(openCap, kind, seq, routes.Contains(FolioRouteCategory.Room)); // SF2B-CAP
             string? name = req.PayerName?.Trim(), gstin = req.PayerGstin?.Trim().ToUpperInvariant();
             if (kind == "company")
@@ -267,6 +271,12 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             if (dayHooks is not null && await dayHooks.IsLockedAsync(tx, propertyId, d, ct).ConfigureAwait(false)) throw SplitFolioRules.LockedPeriod(d, "accounting day or GST month");
             if (years is not null && await years.LockedFyAsync(tx, propertyId, d, ct).ConfigureAwait(false) is { } fy) throw SplitFolioRules.LockedPeriod(d, "financial year " + fy);
         }
+
+        // SF2B-GRPSPLIT (SFQ-10): a line of folio A that holds a master share stays where the group put it until it is re-routed to the guest
+        foreach (var x in picked.Where(x => x.Folio.Seq == FolioRouting.PrimarySeq))
+            if (await split.ChargeIsMasterRoutedAsync(tx, x.Line.ChargeId, ct).ConfigureAwait(false))
+                throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.MoveGroupRouted, SplitFolioRules.MoveGroupRoutedText);
+        // /SF2B-GRPSPLIT
 
         var fromFolio = picked[0].Folio.FolioId;
         SplitFolioRules.EnsureNotLeavingDiscount(

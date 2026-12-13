@@ -68,7 +68,11 @@ public class SplitFolioTests
     {
         var single = Single();
         Assert.Equal(2, SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "company", 7, null, [FolioRouteCategory.Room]));
-        Assert.Equal("SF_GROUP_MEMBER", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", true, "guest", null, null, [])));
+        // SF2B-GRPSPLIT (owner 2 Dec 2026, SFQ-10): a group member may be split; only the group's own company is refused as a folio payer
+        Assert.Equal(2, SplitFolioRules.EnsureCanOpen(single, "InHouse", true, "guest", null, null, []));
+        Assert.Equal(2, SplitFolioRules.EnsureCanOpen(single, "InHouse", true, "company", 8, null, [], null, groupCompanyId: 7));
+        Assert.Equal("SF_GROUP_SAME_COMPANY", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", true, "company", 7, null, [], "Acme", groupCompanyId: 7)));
+        Assert.Equal(2, SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "company", 7, null, [], null, groupCompanyId: 7)); // not a member: no group check
         Assert.Equal("SF_PAYER_KIND", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "group", null, null, [])));
         Assert.Equal("SF_PAYER_KIND", Reason(() => SplitFolioRules.EnsureCanOpen(single, "InHouse", false, "udhaar", null, " ", [])));
         Assert.Throws<HccException>(() => SplitFolioRules.EnsureCanOpen(single, "Departed", false, "guest", null, null, []));
