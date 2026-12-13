@@ -17,3 +17,14 @@ The test closes 24 Oct (opens 25 Oct) and straight after closes 25 Oct. The stay
 `EndToEndTests.cs`: the one-per-stay assertion now counts `kind = 'checkout'` (still exactly 1), plus two new assertions: no task of any other kind than `stayover` exists for the stay, and a stay-over row can only be the one with causal key `hk:stayover:<room 105>:20261025` (0 or 1 rows). Any real duplicate checkout clean, or any unexpected task, still fails.
 
 ## Runs
+
+Run through `tools\Invoke-Serialized.ps1` (label sf2b-flaky), `dotnet test tests/Hcc.Integration.Tests --filter Sign_in_book_check_in_post_nights`, after the first gate (07:00-08:16) ended:
+
+| run | result |
+|---|---|
+| 1 (with build) | Passed 1/1, 15 s |
+| 2 | Passed 1/1, 20 s |
+| 3 | not run: a new gate (sf2b-20261213-1135) started and `PAUSE-LANE-BUILDS` held lane builds (serializer exit 75) |
+| whole `Hcc.Integration.Tests` | NOT run, same reason; run it after that gate ends |
+
+The failure itself (stay-over projector winning the race) cannot be forced from the test alone; it is explained from the code and from the gate logs. A forced check: run the project under load and watch that the test passes with 1 or 2 task rows.
