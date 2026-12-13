@@ -5,6 +5,7 @@ import type {Approval,Booking,GuestAgreedRate,STRRateChange} from '../../../doma
 import {money} from '../../../domain/money';
 import {gstForRoomNight} from '../../../domain/gst';
 import {sfLineFolio} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN
+import {sfNightLines,sfCapOn} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {folioExpiresAt,folioKind,folioApprovalExpired} from '../../../domain/streams/folio';
 import {strRefusal,strCanDirect,strPlan,strEffectiveFrom,strNightClosed,strState,strAgreedRate,strThresholdBps,strTariff,strOverThreshold,strReductionBps,strJudgedText,type STRScope} from '../../../domain/streams/stay-rate';
 
@@ -24,8 +25,13 @@ export function strApply(k:Kit,x:Booking,c:STRInput,approval?:Approval):STRRateC
     for(const l of strPlan(s,x,c.scope)){
       const rev=id('reversal'),nl=id('line');
       x.lines.push({id:rev,label:`Reversal · ${l.label} · rate change`,amount:-l.amount,date:s.date,kind:'adjustment',taxBps:l.taxBps,reversalOf:l.id,...(approval?{approvalId:approval.id}:{})});
+      // SF2B-CAP (owner 2 Dec 2026, SFQ-2): a capped night is a pair: the guest's rest line is reversed with its cap line, and the night is re-posted at the new rate cut by the cap NOW in force on the folio that held the cap line (never each half at the full rate)
+      const rest=x.lines.find(r=>r.nightRestOf===l.id&&!r.reversalOf&&!x.lines.some(v=>v.reversalOf===r.id));
+      if(rest)x.lines.push({id:id('reversal'),label:`Reversal · ${rest.label} · rate change`,amount:-rest.amount,date:s.date,kind:'adjustment',taxBps:rest.taxBps,reversalOf:rest.id,...(approval?{approvalId:approval.id}:{})});
+      const fol=x.folios?.length?sfLineFolio(x,l):undefined;
       // DEC-069: GST slab of that night's actual (new) price, on that night's date.
-      x.lines.push({id:nl,label:`Room night · ${l.date} · rate ${money(c.rate)}`,amount:c.rate,date:l.date,kind:'room',taxBps:gstForRoomNight(s,l.date,c.rate).bps,...(x.folios?.length?{folio:sfLineFolio(x,l)}:{})}); // F8-SF-DOMAIN: re-post on the original night's folio (I4)
+      const ls=sfNightLines(s,{capId:nl,restId:id('line'),label:`Room night · ${l.date} · rate ${money(c.rate)}`,date:l.date,rate:c.rate,bps:gstForRoomNight(s,l.date,c.rate).bps,folio:fol,cap:fol?sfCapOn(x,fol):undefined});
+      for(const n of ls)x.lines.push(fol&&!n.folio?{...n,folio:fol}:n); // F8-SF-DOMAIN: re-post on the original night's folio (I4)
       reposted.push({reversal:rev,line:nl,night:l.date});
     }
   }

@@ -77,7 +77,7 @@ public sealed partial class SqlCustomerReadStore(SqlConnectionFactory connection
     private const string ChargeColumns = """
         f.reservation_id, c.kind, c.amount_paise, c.tax_bps,
                CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL
-                     AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id AND x.reverses_charge_id IS NOT NULL) THEN 1 ELSE 0 END
+                     AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id AND x.reverses_charge_id IS NOT NULL) THEN (CASE WHEN c.night_rest_of_charge_id IS NULL THEN 1 ELSE 2 END) ELSE 0 END -- SF2B-CAP: 2 = the guest's rest line of a capped night (adds money, not a night)
         """;
 
     private const string GuestColumns = "guest_id, full_name, phone, email, preferences, notes";
@@ -216,6 +216,7 @@ public sealed partial class SqlCustomerReadStore(SqlConnectionFactory connection
         await rd.NextResultAsync(ct).ConfigureAwait(false);
         var lines = new Dictionary<long, List<FolioLine>>();
         var rooms = new Dictionary<long, List<long>>();
+        var restSums = new Dictionary<long, long>(); // SF2B-CAP
         while (await rd.ReadAsync(ct).ConfigureAwait(false))
         {
             var id = rd.GetInt64(0);
@@ -227,11 +228,12 @@ public sealed partial class SqlCustomerReadStore(SqlConnectionFactory connection
                 if (!rooms.TryGetValue(id, out var r)) rooms[id] = r = [];
                 r.Add(amount);
             }
+            else if (rd.GetInt32(4) == 2) restSums[id] = restSums.GetValueOrDefault(id) + amount; // SF2B-CAP: a rest line's money joins the average, it is not another night
         }
 
         return res.Select(x => new CrmStay(x.Id, x.No, x.Guest, x.Name, x.Arr, x.Dep, x.Status, x.Room,
             lines.TryGetValue(x.Id, out var ls) ? FolioTotals.Compute(ls, []).Total.Value : 0,
-            rooms.TryGetValue(x.Id, out var rr) && rr.Count > 0 ? (long)Math.Round((decimal)rr.Sum() / rr.Count, MidpointRounding.AwayFromZero) : 0)).ToList();
+            rooms.TryGetValue(x.Id, out var rr) && rr.Count > 0 ? (long)Math.Round((decimal)(rr.Sum() + restSums.GetValueOrDefault(x.Id)) / rr.Count, MidpointRounding.AwayFromZero) : 0)).ToList();
     }
 
     public async Task<CrmOverlay> OverlayAsync(int propertyId, string customerKey, CancellationToken ct = default)

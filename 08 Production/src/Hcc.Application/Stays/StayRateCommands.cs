@@ -203,7 +203,8 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
         var d7 = await Hcc.Application.Billing.CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, s.ReservationId, c).ConfigureAwait(false); // F8-FIX M2
         var touched = new HashSet<long>();
         var reversed = lines.Where(l => l.ReversesChargeId is not null).Select(l => l.ReversesChargeId!.Value).ToHashSet();
-        var nights = lines.Where(l => l.Kind == ChargeKind.Room && l.ReversesChargeId is null)
+        var capNow = split is null ? null : await split.NightCapAsync(tx, s.ReservationId, c).ConfigureAwait(false); // SF2B-CAP: the per-night cap in force now
+        var nights = lines.Where(l => l.Kind == ChargeKind.Room && l.ReversesChargeId is null && l.NightRestOfChargeId is null) // SF2B-CAP: a capped night is planned once (its cap line); the rest line is reversed with it
             .Select(l => new StayRoomNight(l.ChargeId, l.ServiceDate, l.Amount, reversed.Contains(l.ChargeId))).ToList();
         var from = StayRateRules.EffectiveFrom(input.Scope, bd, s.Arrival, s.Departure, Closed);
         var plan = StayRateRules.RepostPlan(nights, input.Scope, bd, s.Arrival, s.Departure, Closed);
@@ -218,14 +219,43 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
                 -original.Tax, original.ChargeId, approvalId, changedBy, now, ExplicitFolio: explicitFolio);
             var reversalId = await billing.InsertChargeAsync(tx, reversal, c).ConfigureAwait(false);
             await ReversalGstAsync(tx, original, reversalId, reversal.Tax, c).ConfigureAwait(false);
+            // SF2B-CAP (owner 2 Dec 2026, SFQ-2): the night's rest line (the guest's share) is reversed with its cap line, and the night is re-posted at the new rate cut by the cap NOW in force on
+            // the folio that held the cap line (new rate <= cap: one line there). Never each half at the full rate.
+            if (lines.FirstOrDefault(l => l.NightRestOfChargeId == original.ChargeId && !reversed.Contains(l.ChargeId)) is { } restOld)
+            {
+                var restFolio = folioOf[restOld.ChargeId];
+                touched.Add(restFolio);
+                var restRev = new NewCharge(restFolio, ChargeKind.Correction, bd, Clip($"Reversal · rate change · {restOld.Label}"), -restOld.Amount, restOld.TaxBps,
+                    -restOld.Tax, restOld.ChargeId, approvalId, changedBy, now, ExplicitFolio: explicitFolio);
+                var restRevId = await billing.InsertChargeAsync(tx, restRev, c).ConfigureAwait(false);
+                await ReversalGstAsync(tx, restOld, restRevId, restRev.Tax, c).ConfigureAwait(false);
+                await tx.PublishAsync("ChargePosted", restFolio, new { folioId = restFolio, chargeId = restRevId, kind = "correction", serviceDate = bd, amountPaise = restRev.Amount.Value, taxPaise = restRev.Tax.Value }, c).ConfigureAwait(false);
+            }
             var g = await gst.RoomNightAsync(tx, propertyId, n.Night, input.Rate, c).ConfigureAwait(false);
-            var line = new NewCharge(nightFolio, ChargeKind.Room, n.Night, FolioStatement.RoomNightLabel(n.Night), input.Rate, g.Bps, GstMath.LineTax(input.Rate, g.Bps),
-                null, approvalId, changedBy, now, ExplicitFolio: explicitFolio);
+            var nightCap = capNow is { } cn && cn.CapFolioId == nightFolio ? cn.CapPaise : (long?)null;
+            var cutNight = SplitFolioRules.CutNight(input.Rate.Value, nightCap, g.Bps, (a, b) => GstMath.LineTax(new Paise(a), b).Value);
+            var line = cutNight is { } cutN
+                ? new NewCharge(nightFolio, ChargeKind.Room, n.Night, FolioStatement.RoomNightLabel(n.Night) + " · company share", new Paise(cutN.CapAmount), g.Bps, GstMath.LineTax(new Paise(cutN.CapAmount), g.Bps), null, approvalId, changedBy, now, ExplicitFolio: true)
+                : new NewCharge(nightFolio, ChargeKind.Room, n.Night, FolioStatement.RoomNightLabel(n.Night), input.Rate, g.Bps, GstMath.LineTax(input.Rate, g.Bps),
+                    null, approvalId, changedBy, now, ExplicitFolio: explicitFolio);
             var lineId = await billing.InsertChargeAsync(tx, line, c).ConfigureAwait(false);
             if (gstSnapshots is not null)
             {
                 var split = GstMath.Split(line.Tax);
                 await gstSnapshots.RecordAsync(tx, new GstChargeSnapshot(lineId, g.Category, g.Bps, g.Itc, line.Tax, split.Cgst, split.Sgst, g.Rule), c).ConfigureAwait(false);
+            }
+            if (cutNight is { } cutR && capNow is { } cr)
+            {
+                var restNew = new NewCharge(cr.PrimaryFolioId, ChargeKind.Room, n.Night, FolioStatement.RoomNightLabel(n.Night) + " · guest share", new Paise(cutR.Remainder), g.Bps, GstMath.LineTax(new Paise(cutR.Remainder), g.Bps),
+                    null, approvalId, changedBy, now, ExplicitFolio: true, NightRestOfChargeId: lineId);
+                var restNewId = await billing.InsertChargeAsync(tx, restNew, c).ConfigureAwait(false);
+                touched.Add(cr.PrimaryFolioId);
+                if (gstSnapshots is not null)
+                {
+                    var restSplit = GstMath.Split(restNew.Tax);
+                    await gstSnapshots.RecordAsync(tx, new GstChargeSnapshot(restNewId, g.Category, g.Bps, g.Itc, restNew.Tax, restSplit.Cgst, restSplit.Sgst, g.Rule), c).ConfigureAwait(false);
+                }
+                await tx.PublishAsync("ChargePosted", cr.PrimaryFolioId, new { folioId = cr.PrimaryFolioId, chargeId = restNewId, kind = "room", serviceDate = n.Night, amountPaise = restNew.Amount.Value, taxPaise = restNew.Tax.Value }, c).ConfigureAwait(false);
             }
 
             await tx.PublishAsync("ChargePosted", nightFolio, new { folioId = nightFolio, chargeId = reversalId, kind = "correction", serviceDate = bd, amountPaise = reversal.Amount.Value, taxPaise = reversal.Tax.Value }, c).ConfigureAwait(false);

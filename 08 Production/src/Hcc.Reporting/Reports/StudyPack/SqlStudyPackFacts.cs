@@ -17,7 +17,8 @@ public sealed class SqlStudyPackFacts(SqlPlatform platform) : IStudyPackFacts
         """;
 
     private const string NightsSql = """
-        SELECT COALESCE(sr.room_no, rm.room_no, ''), c.service_date, c.amount_paise
+        SELECT COALESCE(sr.room_no, rm.room_no, ''), c.service_date,
+               c.amount_paise + COALESCE((SELECT SUM(rr.amount_paise) FROM bill.charge rr WHERE rr.night_rest_of_charge_id = c.charge_id AND rr.reverses_charge_id IS NULL AND rr.reversed_by_charge_id IS NULL), 0) -- SF2B-CAP: a capped night is ONE night at cap + rest
           FROM bill.charge c
           JOIN bill.folio f ON f.folio_id = c.folio_id
           JOIN inv.reservation r ON r.reservation_id = f.reservation_id
@@ -25,7 +26,7 @@ public sealed class SqlStudyPackFacts(SqlPlatform platform) : IStudyPackFacts
           LEFT JOIN gst.stay s ON s.reservation_id = r.reservation_id
           OUTER APPLY (SELECT TOP (1) x.room_no FROM gst.stay_segment sg JOIN inv.room x ON x.room_id = sg.room_id
                         WHERE sg.stay_id = s.stay_id AND sg.from_date <= c.service_date AND (sg.to_date IS NULL OR sg.to_date > c.service_date) ORDER BY sg.seq DESC) sr
-         WHERE r.property_id = @p AND r.status NOT IN ('Cancelled','Expired') AND c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL
+         WHERE r.property_id = @p AND r.status NOT IN ('Cancelled','Expired') AND c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.night_rest_of_charge_id IS NULL
            AND c.service_date BETWEEN @from AND @to
          ORDER BY c.service_date, c.charge_id;
         """;

@@ -24,7 +24,7 @@ public sealed class RoomWiseRevenueReport(SqlPlatform platform) : IReportSelecto
 
     private static readonly string Sql = $"""
         SELECT rm.room_no, COALESCE(rt.name, rt.code), COALESCE(fl.name, 'Floor ' + CAST(rm.floor_id AS NVARCHAR(20))), c.kind, c.label, c.amount_paise,
-               CASE WHEN c.kind = 'room' AND c.amount_paise > 0 AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END
+               CASE WHEN c.kind = 'room' AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END
           FROM bill.charge c
           JOIN bill.folio f ON f.folio_id = c.folio_id
           JOIN inv.reservation r ON r.reservation_id = f.reservation_id

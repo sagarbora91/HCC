@@ -24,7 +24,8 @@ export type SFFolio={id:SFFolioId;payer:SFPayer;
   /** Simulated clock and user of SF_FOLIO_OPEN. */ openedAt:string;openedBy:string;
   /** This folio's tax invoice number, allocated at checkout in the hotel's one INV series (SF-CONTRACT §5). */ invoiceNo?:string;
   /** SF2B-INV (owner 2 Dec 2026, SFQ-11): the invoices this folio had before a bill correction re-issued it (as Booking.invoiceRevisions, per folio). */ invoiceRevisions?:{no:string;date:string;supersedes:string}[];
-  /** Simulated clock of SF_FOLIO_REMOVE (only an empty folio is removed; the letter is not reused). */ removedAt?:string};
+  /** Simulated clock of SF_FOLIO_REMOVE (only an empty folio is removed; the letter is not reused). */ removedAt?:string;
+  /** SF2B-CAP (owner 2 Dec 2026, SFQ-2): a company folio holding `room` may pay at most this much per night (paise, net of GST, whole rupees); the rest of each night goes to folio A. */ capPerNight?:number};
 
 /** Folios that are not removed, in letter order. */
 const live=(b:Booking)=>(b.folios??[]).filter(f=>!f.removedAt).sort((x,y)=>x.id<y.id?-1:x.id>y.id?1:0);
@@ -81,7 +82,8 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_COMPANY_TWICE','SF_COMPANY_INACTIVE','SF_GROUP_MEMBER','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION', // SF2B-INV: SF_FOLIO_NO_INVOICE, SF_NIL_INVOICE_CORRECTION; SF_SPLIT_BILL_CORRECTION is no longer raised
   'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT','SF_MOVE_DISCOUNT_EXCEEDS',
-  'SF_ADJUST_PICK_LINE','SF_ADJUST_LINE','SF_ADJUST_CAP','SF_ADJUST_TWICE','SF_ADJUST_SUM'] as const; // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
+  'SF_ADJUST_PICK_LINE','SF_ADJUST_LINE','SF_ADJUST_CAP','SF_ADJUST_TWICE','SF_ADJUST_SUM',
+  'SF_CAP_NEEDS_ROOM','SF_CAP_AMOUNT','SF_MOVE_CAP_PAIR','SF_CAP_BILL_CORRECTION','SF_CAP_TAX_MISMATCH'] as const; // SF2B-CAP (SFQ-2) // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
 // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): SF_COMPANY_MISMATCH is no longer raised (the booking's company may differ from a company folio's company); SF_COMPANY_FOLIO is no longer raised for a second company folio
 // (it still means: company credit on a folio that is not a company folio, cash on a company folio, or a request that does not name which of two company folios); new: SF_COMPANY_TWICE, SF_COMPANY_INACTIVE.
 export type SFReason=typeof SF_REASONS[number];
@@ -137,7 +139,7 @@ export function sfNewLineFolio(b:Booking,l:Line):SFFolioId{
   if(l.correctionOf){const o=b.lines.find(x=>x.id===l.correctionOf);return (o?sfLineFolio(b,o):SF_PRIMARY) as SFFolioId;}
   if(l.kind==='adjustment')return SF_PRIMARY;
   // SF2B-MEALS20 (SFQ-3): a SEPARATE plan line goes through the route of `extras` (sfRouteCategory); a BUNDLED plan line (CP, composite supply with the night) keeps the old rule: the folio of that night's room line, else route(room). A reversal / rate re-post of a plan line stays on that line's own folio (reversalOf above).
-  if(l.planCode&&l.planBundled){const n=b.lines.find(x=>x.kind==='room'&&x.date===l.date&&!x.reversalOf&&x.folio);if(n)return n.folio as SFFolioId;return sfRouteTarget(b,'room');}
+  if(l.planCode&&l.planBundled){const n=b.lines.find(x=>x.kind==='room'&&x.date===l.date&&!x.reversalOf&&!x.nightRestOf&&x.folio); /* SF2B-CAP: the bundled add-on follows the CAP line (the company's), never the rest line */if(n)return n.folio as SFFolioId;return sfRouteTarget(b,'room');}
   if(l.id===`late-half:${b.id}`)return sfRouteTarget(b,'extras');
   return sfRouteTarget(b,sfRouteCategory(l));
 }

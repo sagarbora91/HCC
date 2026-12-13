@@ -195,3 +195,4 @@ export * from '../../domain/streams/tariffcard';
 export * from '../../domain/streams/rpt-revcat';
 export * from '../../domain/streams/digest';
 // F4-T2 end
+export * from '../../domain/streams/folio-cap'; // SF2B-CAP: per-night cap of a company folio (SFQ-2)

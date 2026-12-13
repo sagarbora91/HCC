@@ -8,6 +8,7 @@ import {addDays,nights,money} from '../money';
 import {rmsOffline} from './roomoffline';
 import {sfView,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfReceiptCompany,sfRouteTarget} from './folio-split'; // F8-SF-DOMAIN
 import {catPlanNightLine} from './catalogue'; // SF2B-MEALS20
+import {sfCapOn,sfCapShare} from './folio-cap'; // SF2B-CAP
 
 export type GRPCompany={id:string;name:string;
   /** GSTIN-format placeholder — always fictional in this prototype. */
@@ -160,7 +161,9 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
   const f=sfFolios(b).find(x=>x.id===folio);
   if(b.status!=='Departed'&&f&&sfRouteTarget(b,'room')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){
     const pl=catPlanNightLine(s,b,d),bundled=!!pl?.planBundled; // SF2B-MEALS20 fix 1: a bundled plan's add-on rides with the night, both at the slab of (rate + add-on)
-    net+=b.rate;tax+=gstLineTax(b.rate,bundled?pl!.taxBps:gstForRoomNight(s,d,b.rate).bps);
+    // SF2B-CAP (owner 2 Dec 2026, SFQ-2): an unposted night puts min(rate, cap) on the capped company folio, GST at the slab of the FULL night; the guest's share is never company exposure
+    const part=sfCapShare(sfCapOn(b,folio),b.rate);
+    net+=part;tax+=gstLineTax(part,bundled?pl!.taxBps:gstForRoomNight(s,d,b.rate).bps);
     if(bundled){net+=pl!.amount;tax+=gstLineTax(pl!.amount,pl!.taxBps);}
   }
   // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3): the agreed nights not yet posted bring their separately priced meal plan only to the folio `extras` is routed to (a plan is posted as its own line

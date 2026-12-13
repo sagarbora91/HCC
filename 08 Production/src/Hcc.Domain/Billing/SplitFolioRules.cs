@@ -21,7 +21,53 @@ public static class SplitFolioRules
         FolioNoInvoice = "SF_FOLIO_NO_INVOICE", NilInvoiceCorrection = "SF_NIL_INVOICE_CORRECTION", // SF2B-INV: SF_SPLIT_BILL_CORRECTION is gone (owner 2 Dec 2026, SFQ-11: a split stay's folio invoice is cancelled and re-issued)
         // SF2B-MOVE (SFQ-5): move a posted charge to another folio. DepositFolio now guards OTA credit only (SFQ-12: a deposit sits on the folio of whoever paid it).
         MoveSameFolio = "SF_MOVE_SAME_FOLIO", MoveLine = "SF_MOVE_LINE", MoveInvoiced = "SF_MOVE_INVOICED", MoveReason = "SF_MOVE_REASON",
-        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT", MoveDiscountExceeds = "SF_MOVE_DISCOUNT_EXCEEDS";
+        MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT", MoveDiscountExceeds = "SF_MOVE_DISCOUNT_EXCEEDS",
+        // SF2B-CAP (SFQ-2): the per-night cap of a company folio
+        CapNeedsRoom = "SF_CAP_NEEDS_ROOM", CapAmount = "SF_CAP_AMOUNT", MoveCapPair = "SF_MOVE_CAP_PAIR", CapBillCorrection = "SF_CAP_BILL_CORRECTION", CapTaxMismatch = "SF_CAP_TAX_MISMATCH";
+
+    // SF2B-CAP · per-night cap (owner 2 Dec 2026, SFQ-2). Words are the prototype's (domain/streams/folio-cap.ts).
+    public const string CapNeedsRoomText = "A per-night cap belongs on a company folio that holds the room route. Route the room to this company folio first (or clear the cap before taking the room away).";
+    public const string CapAmountText = "The cap per night is a whole number of rupees, at least Rs 1 (before GST).";
+    public const string MoveCapPairText = "A room night split by the company's per-night cap (company share + guest share) cannot be moved to another folio. Clear the cap, or use a credit note.";
+    public const string CapBillCorrectionText = "A room rate cannot be corrected on a bill whose room night is split by a per-night cap. Use a credit note.";
+    public const string CapTaxMismatchText = "The two shares of this capped night do not add up to the tax of the whole night. Nothing was posted.";
+
+    /// <summary>Whole rupees, at least Rs 1 (integer paise, a multiple of 100).</summary>
+    public static bool CapAmountOk(long paise) => paise >= 100 && paise % 100 == 0;
+
+    /// <summary>A cap may be set on a live COMPANY folio (never folio A) that holds the room route after this command; the amount is whole rupees.</summary>
+    public static void EnsureCap(long capPaise, string payerKind, int seq, bool holdsRoom)
+    {
+        if (!CapAmountOk(capPaise)) throw Refuse(HccErrorCode.VALIDATION, CapAmount, CapAmountText);
+        if (payerKind != "company" || seq == FolioRouting.PrimarySeq || !holdsRoom) throw Refuse(HccErrorCode.VALIDATION, CapNeedsRoom, CapNeedsRoomText);
+    }
+
+    /// <summary>Taking `room` away from a folio that still carries a cap is refused (clear the cap first, or in the same command).</summary>
+    public static void EnsureRoomKeepsCap(FolioRoutingSnapshot snap, FolioRef f, IReadOnlyCollection<FolioRouteCategory> newRoutes)
+    {
+        ArgumentNullException.ThrowIfNull(snap);
+        if (f.Seq == FolioRouting.PrimarySeq)
+        {
+            // routing `room` to folio A takes it from the capped folio that holds it
+            if (newRoutes.Contains(FolioRouteCategory.Room) && snap.Routes.TryGetValue(FolioRouteCategory.Room, out var fid)
+                && snap.Folios.FirstOrDefault(x => x.FolioId == fid) is { Removed: false, NightCapPaise: not null })
+                throw Refuse(HccErrorCode.VALIDATION, CapNeedsRoom, CapNeedsRoomText);
+            return;
+        }
+        var holdsNow = snap.Routes.TryGetValue(FolioRouteCategory.Room, out var h) && h == f.FolioId;
+        if (holdsNow && f.NightCapPaise is not null && !newRoutes.Contains(FolioRouteCategory.Room)) throw Refuse(HccErrorCode.VALIDATION, CapNeedsRoom, CapNeedsRoomText);
+    }
+
+    /// <summary>The cap cut of one night: rate at or under the cap (or no cap) = one line (returns null); otherwise (cap line, rest line) amounts. Throws when the tax of the two lines differs from the tax of the whole night.</summary>
+    public static (long CapAmount, long Remainder)? CutNight(long ratePaise, long? capPaise, int bps, Func<long, int, long> lineTax)
+    {
+        ArgumentNullException.ThrowIfNull(lineTax);
+        if (capPaise is not { } cap || ratePaise <= cap) return null;
+        var rest = ratePaise - cap;
+        if (lineTax(cap, bps) + lineTax(rest, bps) != lineTax(ratePaise, bps)) throw Refuse(HccErrorCode.VALIDATION, CapTaxMismatch, CapTaxMismatchText);
+        return (cap, rest);
+    }
+    // /SF2B-CAP
 
     /// <summary>D7 refusal wording: <c>CompanyCreditRules.Message(..., what)</c>.</summary>
     public const string CreditWhat = "split folio";
@@ -145,7 +191,7 @@ public static class SplitFolioRules
 
     // SF2B-MOVE · move a posted charge to another folio of the same stay (SFQ-5, owner 2 Dec 2026; SF-CONTRACT deviation 6 rewritten, §4)
     /// <summary>A posted charge as the move rules see it. <paramref name="Reversed"/> = a reversal row exists for it.</summary>
-    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed, int TaxBps = 0, long? AdjustsChargeId = null, long AmountPaise = 0); // SF2B-MEALS20: AdjustsChargeId = the charge a discount names (SFQ-20); SF2B stage-2 fix 1: AmountPaise = net (a discount is negative)
+    public sealed record MovableLine(long ChargeId, ChargeKind Kind, long FolioId, long? ReversesChargeId, bool Reversed, int TaxBps = 0, long? AdjustsChargeId = null, long AmountPaise = 0, bool CapPair = false); // SF2B-CAP: CapPair = half of a capped night (SFQ-2); SF2B-MEALS20: AdjustsChargeId = the charge a discount names (SFQ-20); SF2B stage-2 fix 1: AmountPaise = net (a discount is negative)
 
     /// <summary>The refusal of a move whose line falls in a locked accounting day, GST month or financial year (one typed reason; unlock first). A closed but not locked
     /// business day is allowed: the pair nets to zero there and keeps the date of supply.</summary>
@@ -208,6 +254,7 @@ public static class SplitFolioRules
         for (var i = 0; i < lines.Count; i++)
         {
             var l = lines[i];
+            if (l.CapPair) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveCapPair, MoveCapPairText); // SF2B-CAP
             if (l.ReversesChargeId is not null) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "A reversal line cannot be moved.");
             if (l.Reversed) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "This line is already reversed or moved.");
             if (l.Kind == ChargeKind.Correction) throw Refuse(HccErrorCode.INVALID_TRANSITION, MoveLine, "A credit note or correction line follows its original: it cannot be moved on its own.");

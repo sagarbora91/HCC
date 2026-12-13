@@ -27,7 +27,8 @@ import {folioIntoBooking,approvalFromServer,type SrvFolio,type SrvInvoice} from 
 /** GET /folios/by-reservation/{id}/summary row (Hcc.Contracts.Billing FolioSummaryDto). */
 export type SrvFolioSummary={folioId:number;seq:number;letter:string;payerKind:string;payerName:string|null;payerGstin:string|null;companyId:number|null;
   customerKey:string|null;routes:string[];netPaise:number;taxPaise:number;totalPaise:number;paidPaise:number;depositPaise:number;balancePaise:number;
-  invoiceNo:string|null;removed:boolean};
+  invoiceNo:string|null;removed:boolean;
+  /** SF2B-CAP (SFQ-2): the per-night cap of a company folio holding room (paise, before GST); null / absent = none. */ nightCapPaise?:number|null};
 /** OpenFolio / SetFolioRouting / RemoveFolio result (FolioCommandResult). */
 export type SrvFolioCommandResult={reservationId:number;folioId:number;seq:number;letter:string;payerKind:string;routes:string[];removed:boolean};
 /** CheckoutStay result fields the split checkout reads (CheckoutStayResult.InvoiceNos: null on a single-folio stay). */
@@ -124,7 +125,8 @@ export async function sfLoadSplit(c:LoaderCtx,b:Booking,primary:SrvFolio,primary
       }
     }
     folios.push({id:letter,payer:payerOf(r,b),routes:r.removed?[]:r.routes.filter((x):x is SFRouteCategory=>SF_ROUTE_CATEGORIES.includes(x as SFRouteCategory)),
-      openedAt:'',openedBy:'',...(invoiceNo?{invoiceNo}:{}),...(r.removed?{removedAt:SF_REMOVED}:{})});
+      openedAt:'',openedBy:'',...(invoiceNo?{invoiceNo}:{}),...(r.nightCapPaise?{capPerNight:r.nightCapPaise}:{}), // SF2B-CAP
+      ...(r.removed?{removedAt:SF_REMOVED}:{})});
   }
   const next:Booking&{srvApprovals?:Approval[]}={...b,lines,receipts,folios};
   // SF-CONTRACT §2.1: Booking.invoiceNo = folio A's invoice, else the first in invoice order (SF2A-INVORDER: same helper as the prototype CHECKOUT).
@@ -224,6 +226,7 @@ export const moneySplit:SyncArea={
         const p=(c.cmd.payer??{}) as Partial<SFPayer>,kind=p.kind as string,routes=routesOf(c.cmd.routes) as SFRouteCategory[];
         const body:Record<string,unknown>={reservationId:serverId(b.id,'Booking'),payerKind:kind,companyId:null,customerKey:null,payerName:null,payerGstin:null,routes,
           reason:text(c.cmd.reason)||null};
+        if(typeof c.cmd.capPerNight==='number')body.nightCapPaise=c.cmd.capPerNight; // SF2B-CAP (SFQ-2): per-night cap of a company folio holding room
         if(kind==='company')body.companyId=serverId(text(p.ref),'Company account');
         else if(kind==='udhaar'){const g=udhaarGuest(c.state,text(p.ref));body.customerKey=g?.creditAccount?.customerKey??text(p.ref);body.payerName=g?.name??null;}
         else{body.payerName=text(p.name);const g=text(p.gstin).toUpperCase();if(g)body.payerGstin=g;}
@@ -233,7 +236,8 @@ export const moneySplit:SyncArea={
       async send(c){
         const b=bookingOf(c.state,c.cmd.id);if(!b)throw new HccClientError('NOT_FOUND','Booking not found.');
         const letter=sfLetter(b,c.cmd.folio,''),routes=routesOf(c.cmd.routes) as SFRouteCategory[],reason=text(c.cmd.reason),reservationId=serverId(b.id,'Booking');
-        if(letter!==SF_PRIMARY)return {result:await c.api.command<SrvFolioCommandResult>('SetFolioRouting',{reservationId,folioSeq:sfSeq(letter),routes,reason})};
+        if(letter!==SF_PRIMARY)return {result:await c.api.command<SrvFolioCommandResult>('SetFolioRouting',{reservationId,folioSeq:sfSeq(letter),routes,reason,
+          ...(typeof c.cmd.capPerNight==='number'?{nightCapPaise:c.cmd.capPerNight}:c.cmd.capPerNight===null?{clearNightCap:true}:{})})}; // SF2B-CAP: set / change / clear the per-night cap
         // Folio A: each folio B–D that holds one of the categories keeps only the others (prototype SF_ROUTE_SET on A); A takes what is left.
         const out:SrvFolioCommandResult[]=[];
         for(const f of sfFolios(b))if(f.id!==SF_PRIMARY&&f.routes.some(r=>routes.includes(r)))

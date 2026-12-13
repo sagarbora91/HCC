@@ -7,10 +7,10 @@ namespace Hcc.Contracts.Billing;
 /// <summary>POST /api/v1/commands/OpenFolio (billing, PERM-FOL-002). PayerKind guest | company | udhaar (group refused: SF_PAYER_KIND).
 /// company: CompanyId (name + GSTIN copied from the account); udhaar: CustomerKey of an LF B2 credit guest; guest: PayerName, optional GSTIN.</summary>
 public sealed record OpenFolioRequest(long ReservationId, string PayerKind, long? CompanyId, string? CustomerKey, string? PayerName, string? PayerGstin,
-    IReadOnlyList<string> Routes, string? Reason);
+    IReadOnlyList<string> Routes, string? Reason, long? NightCapPaise = null); // SF2B-CAP (SFQ-2): per-night cap of a company folio holding room, paise net of GST, whole rupees
 
 /// <summary>POST /api/v1/commands/SetFolioRouting (billing). Applies to postings after it is set; routes exclusive across folios B–D.</summary>
-public sealed record SetFolioRoutingRequest(long ReservationId, int FolioSeq, IReadOnlyList<string> Routes, string Reason);
+public sealed record SetFolioRoutingRequest(long ReservationId, int FolioSeq, IReadOnlyList<string> Routes, string Reason, long? NightCapPaise = null, bool ClearNightCap = false); // SF2B-CAP: NightCapPaise sets the cap, ClearNightCap removes it (a cap change applies to nights posted after it)
 
 /// <summary>POST /api/v1/commands/RemoveFolio (billing). Not folio A; only an empty folio (no charge, no receipt).</summary>
 public sealed record RemoveFolioRequest(long ReservationId, int FolioSeq);
@@ -21,7 +21,8 @@ public sealed record FolioCommandResult(long ReservationId, long FolioId, int Se
 /// <summary>GET /api/v1/folios/{reservationId}: one row per folio (live and removed), seq order. Figures from FolioStatement per folio.</summary>
 public sealed record FolioSummaryDto(long FolioId, int Seq, string Letter, string PayerKind, string? PayerName, string? PayerGstin, long? CompanyId,
     string? CustomerKey, IReadOnlyList<string> Routes, long NetPaise, long TaxPaise, long TotalPaise, long PaidPaise, long DepositPaise, long BalancePaise,
-    string? InvoiceNo, bool Removed);
+    string? InvoiceNo, bool Removed,
+    long? NightCapPaise = null); // SF2B-CAP (SFQ-2): the per-night cap of a company folio holding room (paise, before GST); null = none
 
 /// <summary>Checkout "settle and invoice every folio" (SF-CONTRACT §5): the invoice per folio in invoice order — company, Udhaar, guest, letter order within each (SF2A-INVORDER; a ₹0 folio gets none).</summary>
 public sealed record FolioInvoiceIssued(long FolioId, int Seq, string Letter, string? InvoiceNo, long TotalPaise);

@@ -276,14 +276,16 @@ public sealed class SqlCatalogueStore : ICatalogueStore
     {
         // A night posted before the plan was chosen keeps no plan line (prototype: the plan applies from the next room night posted).
         await using var cmd = CatSql.Sql(tx).Command("""
-            SELECT f.folio_id, r.reservation_id, m.meal_plan_id, m.code, m.gst_treatment, c.amount_paise, r.adults + r.children,
+            SELECT f.folio_id, r.reservation_id, m.meal_plan_id, m.code, m.gst_treatment,
+                   c.amount_paise + COALESCE((SELECT SUM(rr.amount_paise) FROM bill.charge rr WHERE rr.night_rest_of_charge_id = c.charge_id AND NOT EXISTS (SELECT 1 FROM bill.charge rv WHERE rv.reverses_charge_id = rr.charge_id)), 0), -- SF2B-CAP (SFQ-2): a capped night is ONE candidate: the cap line's folio, the room amount = cap line + live rest line
+                   r.adults + r.children,
                    (SELECT TOP 1 pp.amount_paise FROM bill.meal_plan_price pp WHERE pp.meal_plan_id = m.meal_plan_id AND pp.effective_from <= @d ORDER BY pp.effective_from DESC),
                    (SELECT p1.folio_id FROM bill.folio p1 WHERE p1.reservation_id = r.reservation_id AND p1.folio_seq = 1)
               FROM bill.folio f WITH (UPDLOCK, HOLDLOCK)
               JOIN inv.reservation r ON r.reservation_id = f.reservation_id
               JOIN bill.reservation_meal_plan rm ON rm.reservation_id = r.reservation_id
               JOIN bill.meal_plan m ON m.meal_plan_id = rm.meal_plan_id
-              JOIN bill.charge c ON c.folio_id = f.folio_id AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL
+              JOIN bill.charge c ON c.folio_id = f.folio_id AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL AND c.night_rest_of_charge_id IS NULL
              WHERE r.property_id = @p AND r.status = 'InHouse' AND c.posted_utc >= rm.updated_utc
                -- SF2B stage-2 fix 5: "posted before the plan was chosen" is judged on the FIRST room row of the date on any folio (a move or a re-post writes a newer row; it must not earn a first plan line)
                AND NOT EXISTS (SELECT 1 FROM bill.charge e JOIN bill.folio ef ON ef.folio_id = e.folio_id

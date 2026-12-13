@@ -157,7 +157,7 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
                SUM(CASE WHEN k.kind IN ('service','correction') THEN c.amount_paise ELSE 0 END),
                SUM(CASE WHEN k.kind = 'discount' THEN c.amount_paise ELSE 0 END),
                SUM(c.tax_paise),
-               SUM(CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.amount_paise > 0 THEN 1 ELSE 0 END),
+               SUM(CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL THEN 1 ELSE 0 END),
                COUNT(*)
           FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
           LEFT JOIN bill.charge o ON c.kind = 'correction' AND o.charge_id = c.reverses_charge_id
