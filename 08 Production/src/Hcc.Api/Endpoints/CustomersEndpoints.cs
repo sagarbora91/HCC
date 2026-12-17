@@ -63,11 +63,6 @@ public static class CustomersEndpoints
             var (property, principal) = http.HccActor();
             return Results.Ok(await q.DuplicatesAsync(property, principal, ct));
         });
-        g.MapGet("/customers/merge-dismissals", async (HttpContext http, CustomerQueries q, CancellationToken ct) => // SF3-SMALLFIX
-        {
-            var (property, principal) = http.HccActor();
-            return Results.Ok(await q.DismissalsAsync(property, principal, ct));
-        });
         g.MapGet("/customers/merges", async (HttpContext http, CustomerQueries q, CancellationToken ct, string? status = null) =>
         {
             var (property, principal) = http.HccActor();

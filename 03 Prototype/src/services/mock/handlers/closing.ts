@@ -14,9 +14,10 @@ import {cbIsLocked,cbLockedMessage} from '../../../domain/streams/cashbook';
 import {dgsWriteDrafts} from '../../../domain/streams/digest'; // F4-T2
 import {cxPendingTransfers,cxSlice} from '../../../domain/streams/cashout';
 import {closingNightTargets,closingHasNight,closingSummary,shiftStatus,shiftDenominationTotal,SHIFT_MANAGER_DIFF_LIMIT,EXPENSE_MANAGER_LIMIT,
-  closingUnlimitedRoles,closingReopened,closingReopenRefusal,closingReopenMessage,closingPendingCorrections,closingResummary,closingBlockingApprovals,
+  closingUnlimitedRoles,closingReopened,closingReopenRefusal,closingReopenMessage,closingPendingCorrections,closingResummary,closingBlockingApprovals,closingHooks,
   type ClosingReopen} from '../../../domain/streams/closing';
 import {closingCanOverride,closingOverridable,closingOverrideReason,closingOverrideDescribe,CLOSE_CODE,CLOSE_OVERRIDE_HINT} from '../../../domain/streams/closing-override'; // SF2A-CLOSEBLOCK (QWQ-1)
+import {measBlockClose} from '../../../domain/reports/meas-daily/night-audit'; // SF3-SMALLFIX: meas.daily.blockClose
 import {accSlice,accLockOf} from '../../../domain/streams/accounting';
 import {mnyMethod,mnyMethodFor,mnyIsDrawer,mnyCategory,mnyVendor,mnyApprovalLimit} from '../../../domain/streams/money-master';
 import {mstFail} from '../../../domain/streams/masters';
@@ -42,6 +43,7 @@ const limited=(role:string)=>!closingUnlimitedRoles.includes(role);
 const need=(k:Kit,ok:(s:Kit['s'],uid:string)=>boolean,what:string)=>{if(!ok(k.s,k.uid))k.fail('FORBIDDEN',`Access denied: ${what}.`);};
 const closeShift=(k:Kit,expected:number,counted:number,countedBy:string)=>{k.s.shiftClose={expected,counted,countedBy};k.s.shiftOpen=false;};
 
+closingHooks.measReasons=s=>measBlockClose(s).reasons; // SF3-SMALLFIX: the preflight lists the open measurement exceptions while meas.daily.blockClose is on
 export const handlers:Record<string,Handler>={
   // PERM-CLS-002 close.nightPost
   NIGHT_POST:k=>{k.req('close');k.open();postNights(k);return 'Idempotent room-night posting for '+k.s.date;},
@@ -133,6 +135,9 @@ export const handlers:Record<string,Handler>={
     const transfers=cxPendingTransfers(s);
     assert(!transfers.length,`Accept or send back ${transfers.length} pending till transfer${transfers.length===1?'':'s'} first (${transfers.map(r=>r.id).join(', ')}).`,'INVALID_TRANSITION');
     assert(!s.shiftOpen,'Close and reconcile the cash shift first.','INVALID_TRANSITION');
+    // SF3-SMALLFIX: the Owner's switch meas.daily.blockClose (default off): open measurement exceptions block the close, never overridable. Server twin: CloseRules.Meas.
+    const meas=measBlockClose(s);
+    assert(!meas.blocked,`Day close ${s.date} is blocked: measurement exceptions are open — ${meas.reasons.join('; ')}. Resolve them, or ask the Owner to switch "Day close waits for open measurement exceptions" off in Master configuration.`,'CLOSE_MEAS_EXCEPTIONS');
     // SF2A-CLOSEBLOCK: key cards and backup (after every older check, so an old blocker is always reported first); POS was checked above.
     const soft=closingOverridable(s);
     if(!over&&soft.length){

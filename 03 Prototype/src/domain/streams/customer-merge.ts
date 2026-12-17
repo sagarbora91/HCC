@@ -6,11 +6,13 @@
 //                    preferences follow the server rule (survivor's kept, a different text of the other becomes a note), notes are carried over.
 //                    The credit account is NOT touched (it belongs to the guest profile / Udhaar party id, not to the customer view).
 // Demo: the slice below is the state (aliases, merge requests, dismissed pairs). Production: the server is the truth — clients/sync/customer-merge.ts fills the
-// same slice from GET /customers/duplicates and /customers/merges (`server` set); a dismissal has no server command, so it is demo-only.
+// same slice from GET /customers/duplicates and /customers/merges (`server` set). SF3-SMALLFIX (D-6): "Not the same person" is a server command too (DismissCustomerMergePair,
+// the pair is never proposed again, the Owner restores it with ReverseCustomerMergeDismissal).
 import type {State} from '../types';
 import {can} from '../selectors';
 import {customerIndex,type Customer,type LegacyLookup} from './customers';
 import {guestAccess,guestMaskPhone} from './guests';
+import {money} from '../money';
 
 export type CMXStatus='Pending'|'Approved'|'Rejected';
 export type CMXMerge={id:string;source:string;target:string;sourceName:string;targetName:string;reason:string;status:CMXStatus;
@@ -31,7 +33,9 @@ export type CMXSlice={
   merges:CMXMerge[];
   /** Demo: pair ids dismissed with "Not the same person". */dismissed:string[];seq:number;
   /** Production only: what GET /customers/duplicates and /customers/merges returned for this reader. */
-  server?:{canMerge:boolean;pairs:CMXPair[]}};
+  server?:{canMerge:boolean;pairs:CMXPair[];/** SF3-SMALLFIX (D-6): the live "Not the same person" decisions (dismissal id = the server's row id); the Owner can restore one. */dismissed?:CMXDismissal[]}};
+/** SF3-SMALLFIX (D-6): a pair marked "Not the same person". Demo: id = the pair id (a|b); production: the server's dismissal id. */
+export type CMXDismissal={id:string;nameA:string;nameB:string};
 
 export const CMX_REASON_MIN=5,CMX_REASON_MAX=300;
 export const cmxEmpty=():CMXSlice=>({aliases:{},merges:[],dismissed:[],seq:0});
@@ -100,22 +104,41 @@ export function cmxPairs(s:State,uid:string,legacy?:LegacyLookup):CMXPair[]{
   return [...out.values()].sort((p,q)=>p.id<q.id?-1:1);
 }
 
-export type CMXView={server:boolean;canMerge:boolean;pairs:CMXPair[];pending:CMXMerge[];recent:CMXMerge[]};
+export type CMXView={server:boolean;canMerge:boolean;pairs:CMXPair[];pending:CMXMerge[];recent:CMXMerge[];/** SF3-SMALLFIX: pairs marked "Not the same person" (Owner only: the one who may restore them). */dismissed:CMXDismissal[]};
 /** Everything the screens show. A role without the right gets nothing (no list, no action). */
 export function cmxView(s:State,uid:string,legacy?:LegacyLookup):CMXView{
   const x=cmxSlice(s),canMerge=cmxMayMerge(s,uid);
-  if(!canMerge)return {server:!!x.server,canMerge:false,pairs:[],pending:[],recent:[]};
+  if(!canMerge)return {server:!!x.server,canMerge:false,pairs:[],pending:[],recent:[],dismissed:[]};
   const newest=(p:CMXMerge,q:CMXMerge)=>q.proposedAt.localeCompare(p.proposedAt)||q.id.localeCompare(p.id);
   return {server:!!x.server,canMerge,pairs:x.server?x.server.pairs:cmxPairs(s,uid,legacy),
-    pending:x.merges.filter(m=>m.status==='Pending').sort(newest),recent:x.merges.filter(m=>m.status!=='Pending').sort(newest).slice(0,10)};
+    pending:x.merges.filter(m=>m.status==='Pending').sort(newest),recent:x.merges.filter(m=>m.status!=='Pending').sort(newest).slice(0,10),
+    dismissed:can(s,uid,'admin')?cmxDismissed(s,legacy):[]};
 }
 
+/** SF3-SMALLFIX (D-6): the pairs marked "Not the same person", for the Owner to restore. Production: the server's list; demo: the dismissed pair ids with the customers' names (a name holding a phone number is masked). */
+export function cmxDismissed(s:State,legacy?:LegacyLookup):CMXDismissal[]{
+  const x=cmxSlice(s);
+  if(x.server)return x.server.dismissed??[];
+  if(!x.dismissed.length)return [];
+  const names=new Map(customerIndex(s,legacy).map(c=>[c.key,c.name]));
+  return x.dismissed.map(id=>{const [a,b]=id.split('|');return {id,nameA:cmxSafeName(names.get(a)??'Customer'),nameB:cmxSafeName(names.get(b)??'Customer')};});
+}
+/** SF3-SMALLFIX (D-6/D26-3): the two merge buttons of a pair must read differently even when both customers have the same name (that is what makes them duplicates):
+ *  "Merge into <name>", plus what tells the two apart (mobile number, else e-mail, else the number of stays) when the names are the same; never two equal labels. */
+export function cmxKeepLabels(p:CMXPair):Record<string,string>{
+  const same=cmxNormName(p.a.name)===cmxNormName(p.b.name);
+  const tell=(m:CMXMember)=>{const ph=m.phone&&m.phone!=='—'?m.phone:'';return ph||m.email||`${m.stays} stay${m.stays===1?'':'s'}`;};
+  const out:Record<string,string>={[p.a.key]:`Merge into ${p.a.name}`,[p.b.key]:`Merge into ${p.b.name}`};
+  if(same){out[p.a.key]+=` (${tell(p.a)})`;out[p.b.key]+=` (${tell(p.b)})`;}
+  if(out[p.a.key]===out[p.b.key]){out[p.a.key]+=' · first record';out[p.b.key]+=' · second record';}
+  return out;
+}
 /** Compare table rows: label, value of a, value of b; `differs` marks rows to highlight. */
 export function cmxRows(p:CMXPair,showMoney:boolean):{label:string;a:string;b:string;differs:boolean}[]{
   const d=(l:string,a:string,b:string)=>({label:l,a:a||'—',b:b||'—',differs:a.trim().toLowerCase()!==b.trim().toLowerCase()});
   const rows=[d('Name',p.a.name,p.b.name),d('Mobile',p.a.phone,p.b.phone),d('E-mail',p.a.email,p.b.email),d('Stays',String(p.a.stays),String(p.b.stays)),d('Nights',String(p.a.nights),String(p.b.nights)),
     d('First stay',p.a.firstStay??'',p.b.firstStay??''),d('Last stay',p.a.lastStay??'',p.b.lastStay??'')];
-  if(showMoney&&(p.a.lifetime!==undefined||p.b.lifetime!==undefined))rows.push(d('Lifetime spend','₹'+((p.a.lifetime??0)/100).toLocaleString('en-IN'),'₹'+((p.b.lifetime??0)/100).toLocaleString('en-IN')));
+  if(showMoney&&(p.a.lifetime!==undefined||p.b.lifetime!==undefined))rows.push(d('Lifetime spend',money(p.a.lifetime??0),money(p.b.lifetime??0)));
   rows.push(d('Preferences',p.a.preferences??'Not loaded',p.b.preferences??'Not loaded'),d('Notes',p.a.notes??'Not loaded',p.b.notes??'Not loaded'));
   if(p.a.tags.length||p.b.tags.length)rows.push(d('Tags',p.a.tags.join(', '),p.b.tags.join(', ')));
   if(p.a.credit||p.b.credit)rows.push(d('Credit account',p.a.credit??'None',p.b.credit??'None'));

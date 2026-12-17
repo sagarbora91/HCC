@@ -152,6 +152,9 @@ export function closingNightTargets(s:State):Booking[]{
   return s.bookings.filter(x=>x.status==='In house'&&x.arrival<=s.date&&x.departure>s.date).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
 }
 export const closingHasNight=(b:Booking,date:string)=>b.lines.some(l=>l.kind==='room'&&l.date===date);
+/** SF3-SMALLFIX: the open measurement exceptions while the Owner's switch meas.daily.blockClose is ON (empty = off / none). Set by handlers/closing.ts (it owns the import of the report
+ *  functions: importing them here makes an import cycle with the reports that read closings). Unset = no measurement item. */
+export const closingHooks:{measReasons?:(s:State)=>string[]}={};
 export type PreflightItem={label:string;booking?:string;page?:string};
 export type PreflightIssue={id:string;title:string;hint:string;page?:string;items:PreflightItem[]};
 /** Pending approvals that hold up the day close. Role-template (policy) and Master configuration requests do not (DEC-113, as on the
@@ -187,6 +190,9 @@ export function closingPreflight(s:State):PreflightIssue[]{
       items:naDepartedWithKeys(s).map(b=>({label:`Room ${b.room} · ${b.guest} · departed, key card still active`,booking:b.id}))},
     {id:'backup',title:'Backup OK today',hint:'Check the backup (System health): run it again or fix its destination, then close again.',page:'syshealth',
       items:(bk=>bk.ok?[]:[{label:bk.detail,page:'syshealth'}])(naBackupToday(s))},
+    // SF3-SMALLFIX: while the Owner's switch meas.daily.blockClose is ON, open measurement exceptions block the close (not overridable). Off = no items. Server twin: CloseRules.Meas.
+    {id:'meas',title:'Measurement exceptions open',hint:'Resolve the exceptions listed (Measurement reports), or ask the Owner to switch "Day close waits for open measurement exceptions" off in Master configuration.',
+      items:(closingHooks.measReasons?.(s)??[]).map(label=>({label}))},
     {id:'shift',title:'Cash shift reconciled',hint:st==='Submitted'?'The count awaits difference approval.':'Count the drawer and submit the shift.',page:'cashier',
       items:st==='Closed'?[]:[{label:st==='Submitted'?'Count submitted · difference awaiting approval':'Cash shift open · '+money(drawer(s))+' expected',page:'cashier'}]},
   ];

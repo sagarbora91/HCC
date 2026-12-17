@@ -89,3 +89,8 @@ button.pill.cfg-switch:focus-visible{outline:3px solid var(--primary);outline-of
 .mf-cap>.mf-route-hint{grid-column:1/-1}
 @media(max-width:360px){.mf-cap{grid-template-columns:minmax(0,1fr)}}
 /* /SF2B-FU */
+/* SF3-SMALLFIX (D26-2): in the compare table the two customers cells (Notes above all, long texts) were told apart only by a faint row line, so in high contrast they ran together. A rule between the two columns in every theme and a full strong grid in high contrast; tokens only. */
+.cmx-table td+td,.cmx-table th+th{border-left:1px solid var(--line)}
+[data-theme="hc"] .cmx-table th,[data-theme="hc"] .cmx-table td{border:1px solid var(--line-strong)}
+[data-theme="hc"] .cmx-table td{padding:8px 10px}
+/* /SF3-SMALLFIX */

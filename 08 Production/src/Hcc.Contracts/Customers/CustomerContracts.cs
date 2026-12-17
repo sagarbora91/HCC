@@ -37,7 +37,8 @@ public sealed record CustomerProfile(
 
 public sealed record DuplicateCandidate(string Reason, IReadOnlyList<CustomerSummary> Customers, string SuggestedSurvivor);
 
-public sealed record DuplicateList(IReadOnlyList<DuplicateCandidate> Groups);
+/// <summary>SF3-SMALLFIX (D-6): <c>Dismissed</c> = the live "Not the same person" decisions (null / empty when none); those pairs are not in <c>Groups</c>.</summary>
+public sealed record DuplicateList(IReadOnlyList<DuplicateCandidate> Groups, IReadOnlyList<MergeDismissalView>? Dismissed = null);
 
 public sealed record MergeView(long MergeId, string SourceKey, string TargetKey, string SourceName, string TargetName, string Reason, string Status, int ProposedBy, string ProposedUtc, int? DecidedBy, string? DecidedUtc, string? DecisionNote, string Version);
 
@@ -71,6 +72,4 @@ public sealed record DismissCustomerMergePairRequest(string KeyA, string KeyB);
 public sealed record ReverseCustomerMergeDismissalRequest(long DismissalId);
 
 public sealed record MergeDismissalView(long DismissalId, string KeyA, string KeyB, string NameA, string NameB, int DismissedBy, string DismissedUtc, int? ReversedBy, string? ReversedUtc);
-
-public sealed record MergeDismissalList(IReadOnlyList<MergeDismissalView> Dismissals);
 // /SF3-SMALLFIX

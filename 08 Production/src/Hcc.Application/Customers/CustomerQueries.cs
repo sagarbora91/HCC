@@ -202,10 +202,14 @@ public sealed class CustomerQueries(IAccessPolicy policy, ICustomerReadStore rea
         var src = await reads.HeadsAsync(propertyId, ct).ConfigureAwait(false);
         var index = src.Heads();
         var found = CustomerRules.FindDuplicates(index.Heads, index.Emails(await reads.GuestEmailsAsync(propertyId, ct).ConfigureAwait(false)));
-        if (found.Count == 0) return new DuplicateList([]);
+        // SF3-SMALLFIX (D-6): pairs marked "Not the same person" are never proposed again (live decisions only; the Owner can reverse one). They travel with the list so
+        // the screen can show them and the Owner can restore one (no extra route).
+        var keys = await CustomerKeySpace.ForAsync(reads, propertyId, [], ct).ConfigureAwait(false);
+        var live = await reads.DismissalsAsync(propertyId, true, ct).ConfigureAwait(false);
+        var dismissedView = live.Count == 0 ? null : live.Select(d => CustomerViews.Dismissal(d, keys)).ToList();
+        if (found.Count == 0) return new DuplicateList([], dismissedView);
         var memberKeys = found.SelectMany(g => g.Keys).ToHashSet(StringComparer.Ordinal);
         var (byKey, _) = await src.CustomersAsync(reads, propertyId, index, index.Heads.Where(h => memberKeys.Contains(h.Key)).ToList(), ct).ConfigureAwait(false);
-        var keys = await CustomerKeySpace.ForAsync(reads, propertyId, [], ct).ConfigureAwait(false);
         var legacy = await LegacyRoll.ForAsync(reads, propertyId, byKey.Keys.ToList(), src.Aliases, ct).ConfigureAwait(false);
         var groups = new List<DuplicateCandidate>();
         // SF3-SMALLFIX (D-6): pairs marked "Not the same person" are never proposed again (live dismissals only; the Owner can reverse one).
@@ -232,15 +236,7 @@ public sealed class CustomerQueries(IAccessPolicy policy, ICustomerReadStore rea
                 keys.TokenOf(members.Skip(1).Aggregate(members[0].Key, (best, c) => CustomerRules.SuggestSurvivor(byKey[best], c)))));
         }
 
-        return new DuplicateList(groups.Where(g => g.Customers.Count > 0).ToList());
-    }
-
-    /// <summary>SF3-SMALLFIX: every "Not the same person" decision (live and reversed, newest first), for the Owner / Manager who may merge.</summary>
-    public async Task<MergeDismissalList> DismissalsAsync(int propertyId, int principalId, CancellationToken ct = default)
-    {
-        await MergeAccessAsync(propertyId, principalId, ct).ConfigureAwait(false);
-        var keys = await CustomerKeySpace.ForAsync(reads, propertyId, [], ct).ConfigureAwait(false);
-        return new MergeDismissalList((await reads.DismissalsAsync(propertyId, false, ct).ConfigureAwait(false)).Select(d => CustomerViews.Dismissal(d, keys)).ToList());
+        return new DuplicateList(groups.Where(g => g.Customers.Count > 0).ToList(), dismissedView);
     }
 
     public async Task<MergeList> MergesAsync(int propertyId, int principalId, string? status, CancellationToken ct = default)
