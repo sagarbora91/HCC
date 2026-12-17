@@ -17,10 +17,10 @@
     },
     {
      "key": "bad-debt-schedule",
-     "title": "Bad Debt Schedule (legacy, write-off provision 100 %; GST is an estimate, CA to confirm)",
-     "columns": ["fy","bills","due","gst","net"],
+     "title": "Bad Debt Schedule (legacy, filed under the year on the bill number; write-off provision 100 %; GST is an estimate, CA to confirm)",
+     "columns": ["fy","bills","due","gst","net","hallBills","hallsDue","totalDue"],
      "rows": [
-      ["total","Total",0,0,0,0]
+      ["total","Total",0,0,0,0,0,0,0]
      ]
     },
     {

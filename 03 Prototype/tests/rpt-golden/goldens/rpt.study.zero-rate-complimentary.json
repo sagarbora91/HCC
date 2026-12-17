@@ -8,11 +8,17 @@
    "tables": [
     {
      "key": "rate-changes-by-fy",
-     "title": "Rate changes by FY (billed rate differs from the stay rate)",
-     "columns": ["fy","stays","changed","share"],
+     "title": "Rate changes by FY (billed rate differs from the stay rate; events = \"rate changed from A to B\" in the stay notes)",
+     "columns": ["fy","stays","changed","share","events","toZero","up","down"],
      "rows": [
-      ["row","FY 2026-27",8,0,0]
+      ["row","FY 2026-27",8,0,0,0,0,0,0]
      ]
+    },
+    {
+     "key": "rate-change-events",
+     "title": "Rate changed from A to B (FY 2026-27)",
+     "columns": ["stay","date","room","from","to","reason"],
+     "rows": []
     },
     {
      "key": "zero-events",

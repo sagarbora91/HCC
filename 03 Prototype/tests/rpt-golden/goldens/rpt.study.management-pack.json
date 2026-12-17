@@ -18,7 +18,7 @@
       ["row",2,"Occupancy and operations","rpt.study.occupancy-history","Occupancy history (three denominators)","included",8],
       ["row",2,"Occupancy and operations","rpt.study.operations-patterns","Operations patterns","included",9],
       ["row",2,"Occupancy and operations","rpt.study.rooms-and-rates","Rooms, rates and discounts","included",10],
-      ["row",2,"Occupancy and operations","rpt.study.zero-rate-complimentary","Zero-rate and complimentary stays","included",12],
+      ["row",2,"Occupancy and operations","rpt.study.zero-rate-complimentary","Zero-rate and complimentary stays","included",13],
       ["row",3,"Receivables","rpt.study.receivables-bad-debt","Receivables and bad debt (legacy + live ageing)","included",11],
       ["row",4,"Revenue management","rpt.study.revenue-kpi","Occupancy, ADR, RevPAR by month, FY, type, channel","included",5],
       ["row",4,"Revenue management","rpt.study.channel-economics","Channel economics and net ADR","included",4],
@@ -97,9 +97,9 @@
     {
      "key": "rpt.study.revenue-monthly:fy-summary",
      "title": "1. Monthly revenue and cash (FY history) · FY summary",
-     "columns": ["fy","data","bills","netBilled","gst","billed","chargedNights","adr","received","receivedPct","note"],
+     "columns": ["fy","data","bills","netBilled","gst","billed","hallBills","hallsBilled","billedAll","chargedNights","adr","received","receivedPct","note"],
      "rows": [
-      ["row","FY 2026-27","live",8,1950000,97500,2047500,8,243750,1950000,95.2,"Partial year"]
+      ["row","FY 2026-27","live",8,1950000,97500,2047500,0,0,2047500,8,243750,1950000,95.2,"Partial year"]
      ]
     },
     {
@@ -129,9 +129,9 @@
     {
      "key": "rpt.study.year-comparison:summary",
      "title": "1. Year comparison · Summary",
-     "columns": ["fy","billed","nights","occ","adr","yoy","note"],
+     "columns": ["fy","billed","hallsBilled","billedAll","nights","occ","adr","yoy","note"],
      "rows": [
-      ["row","FY 2026-27",2047500,16,33.3,243750,null,"Partial year, use like-for-like"]
+      ["row","FY 2026-27",2047500,0,2047500,16,33.3,243750,null,"Partial year, use like-for-like"]
      ]
     },
     {
@@ -636,11 +636,17 @@
     },
     {
      "key": "rpt.study.zero-rate-complimentary:rate-changes-by-fy",
-     "title": "2. Zero-rate and complimentary stays · Rate changes by FY (billed rate differs from the stay rate)",
-     "columns": ["fy","stays","changed","share"],
+     "title": "2. Zero-rate and complimentary stays · Rate changes by FY (billed rate differs from the stay rate; events = \"rate changed from A to B\" in the stay notes)",
+     "columns": ["fy","stays","changed","share","events","toZero","up","down"],
      "rows": [
-      ["row","FY 2026-27",8,0,0]
+      ["row","FY 2026-27",8,0,0,0,0,0,0]
      ]
+    },
+    {
+     "key": "rpt.study.zero-rate-complimentary:rate-change-events",
+     "title": "2. Zero-rate and complimentary stays · Rate changed from A to B (FY 2026-27)",
+     "columns": ["stay","date","room","from","to","reason"],
+     "rows": []
     },
     {
      "key": "rpt.study.zero-rate-complimentary:zero-events",
@@ -735,10 +741,10 @@
     },
     {
      "key": "rpt.study.receivables-bad-debt:bad-debt-schedule",
-     "title": "3. Receivables and bad debt (legacy + live ageing) · Bad Debt Schedule (legacy, write-off provision 100 %; GST is an estimate, CA to confirm)",
-     "columns": ["fy","bills","due","gst","net"],
+     "title": "3. Receivables and bad debt (legacy + live ageing) · Bad Debt Schedule (legacy, filed under the year on the bill number; write-off provision 100 %; GST is an estimate, CA to confirm)",
+     "columns": ["fy","bills","due","gst","net","hallBills","hallsDue","totalDue"],
      "rows": [
-      ["total","Total",0,0,0,0]
+      ["total","Total",0,0,0,0,0,0,0]
      ]
     },
     {
@@ -1464,7 +1470,7 @@
      "rows": [
       ["row","Footer: Legacy to 30 Oct 2026 / HCC live. Legacy rows carry the legacy marker; HCC live data starts 31 Oct 2026."],
       ["row","21 of 21 study reports included; the others are listed in the contents with the reason."],
-      ["row","Definitions (contract §9.2): occupancy = distinct room-nights slept ÷ (rooms in service × days); ADR = room charge before GST ÷ charged nights; FY April–March; halls excluded."]
+      ["row","Definitions (contract §9.2): occupancy = distinct room-nights slept ÷ (rooms in service × days); ADR = room charge before GST ÷ charged nights; FY April–March; halls excluded from these room figures and shown as their own halls line in billed and bad debt (SF3 A2, MEAS answers 1 and 3)."]
      ]
     }
    ]
