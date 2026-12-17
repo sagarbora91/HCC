@@ -74,9 +74,9 @@ public sealed class Sf3MoveViewTests
         Assert.Equal(1_004_000L, await LongAsync(s, $"SELECT total_paise FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = {r.FolioB}"));
 
         Task<int> Lines(long folio, string like) => s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice_line l JOIN ivc.invoice i ON i.invoice_id = l.invoice_id WHERE i.source_kind = 'folio' AND i.source_id = {folio} AND l.description LIKE N'{like}'", Ct);
-        // the same literal strings as the prototype's printed folio and the server's folio print (Sf3 prototype test stream-sf3-moveview.mjs); the approver is the Owner, Sagar (fictional demo user)
+        // the same literal strings as the prototype's printed folio and the server's folio print (Sf3 prototype test stream-sf3-moveview.mjs); the approver is the Owner, display name "Sagar (Owner)" (fictional demo user)
         var by = await s.ScalarAsync("SELECT display_name FROM plat.app_user WHERE user_id = (SELECT approved_by FROM bill.charge_move WHERE original_charge_id = " + laundry + ")", Ct);
-        Assert.Equal("Sagar", ((string)by!).Split(" · ")[0]); // the name that prints is the display name
+        Assert.Equal("Sagar (Owner)", (string)by!); // the name that prints is the server display name as it is (the prototype prints the part before " · ": "Sagar")
         var who = (string)by;
         Assert.Equal(1, await Lines(r.FolioA, $"Laundry (Moved to folio B · approved by {who})"));                                                   // the original on A
         Assert.Equal(1, await Lines(r.FolioA, $"Moved to folio B · Laundry (Reversal of the move to folio B · approved by {who})"));               // its reversal
