@@ -79,6 +79,8 @@ Integrator f12-int (Opus 5.5) worked in `E:\Projects\HCC\worktrees\meas` on bran
 
 ## 5. Legacy golden test (this PC, 7 Nov 2026): FAIL, written down
 
+> Update 18 Dec 2026: the billed, bad-debt and zero-rate differences below are answered in code by SF3 lane A2 `measlegacy` (halls own line, bad debt by `legacy_fy`, rate-change events); measured before / after in `05 Delivery Evidence/SF3/sf3-measlegacy-golden-diff.md`. Hall events stay the rough count.
+
 There is no HCC database with imported `lgc` data on this PC: `.\SQLEXPRESS` holds only EtpReporting, EtpScratch and the test databases, and the LG run of 1 Nov was a dry run. So `tools/meas-legacy-golden.ps1` gained a mode, `-Extract <LG-EXTRACT folder>`.
 - The new `tools/legacy/meas_golden_lgc.mjs` reads `lgc_*.csv` from `E:\Projects\HCC\Existing Software\LG-EXTRACT\20261101-0531` (read only; never committed).
 - It builds the legacy rows with the server loader's rules and runs the 21 ported study selectors. The prototype selectors are the parity-tested twins of the server.

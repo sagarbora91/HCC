@@ -15,7 +15,7 @@ Server (`08 Production/src/Hcc.Reporting/Analytics`): `LegacyCore.cs`, `LegacyRe
 Tools: `tools/legacy/meas_golden_lgc.mjs`, `meas_golden_map.json` (two column regexes), `legacy_rules.py` (`parse_rate_changes`), `selftest_checks.py` (two checks).
 Tests: `03 Prototype/tests/stream-sf3-measlegacy.mjs` (6), `08 Production/tests/Hcc.Meas.Tests/Analytics/Sf3MeasLegacyTests.cs` (4, never run), regenerated `08 Production/tests/Hcc.Reporting.Tests/MeasStudyA/fy26-parity.json` (written by `stream-meas-study-a`; new columns and the new empty `rate-change-events` section only).
 Evidence: `sf3-measlegacy-golden-diff.md`, this file.
-No migration was needed: `lgc.bill.legacy_fy` and `lgc.stay.notes` already exist (migration 4600). 4967-4969 unused. `extract.py` unchanged: it already writes "Rate changed A -> B" into the stay note; `legacy_rules.parse_rate_changes` is the one place that turns it into paise (self-test 238 checks OK).
+No migration was needed: `lgc.bill.legacy_fy` and `lgc.stay.notes` already exist (migration 4600). 4967-4969 unused. `extract.py` unchanged: it already writes "Rate changed A -> B" into the stay note; the note is parsed three times: `legacy_rules.parse_rate_changes` (used only by the extractor self-test), the golden harness (`meas_golden_lgc.mjs`, own regex and `Math.round(parseFloat*100)`) and the server (`SqlAnalyticsInputSource.cs`, own regex and `decimal * 100`, half away from zero). The three agree for notes with at most two decimals, which is what the legacy app writes (self-test 238 checks OK).
 
 ## The rule now in force
 - **Halls (answers 1, 3):** hall bills (room CON / CONAC / CONF) never enter rooms bills, stays or rooms. They are loaded as `halls`. billed shows two lines: rooms (`Total billed`, unchanged) and halls (`Halls billed`), plus `Total billed incl. halls`. Bad debt shows rooms (`Due`) and halls (`Halls due`), plus `Total due incl. halls`. Unpaid legacy hall bills are bad debt (DEC-265).
@@ -42,6 +42,7 @@ No migration was needed: `lgc.bill.legacy_fy` and `lgc.stay.notes` already exist
 - Halls billed = `net_paise` (total incl. GST), as the workbook's "Total billed"; hall GST = the four GST columns.
 - Rate-change event date = check-out date, arrival when none (workbook rule). An event on a stay the rooms study leaves out (hall stay) still counts, as in the workbook; its room is the first room of the stay or empty.
 - The cut-over table shows a "Legacy halls" row only when halls were loaded.
+- On the 13 legacy bills that carry a hall and a guest room together, the whole bill, room part included, is in the halls line; it is not split and not counted twice (before the lane those 13 bills were left out of rooms too, so rooms do not move). DEC-199, legacy oddities kept.
 - Hall event counts left as the rough count (owner answer 6).
 
 ## For the CA
@@ -51,10 +52,10 @@ Unpaid hall bills are shown as bad debt with a GST estimate included; whether th
 None blocking. The golden shows billed, bad debt and zero-rate equal to the workbooks on all ten FYs; hall events stay the rough count.
 
 ## Shared files touched
-None of the append-block files. `fy26-parity.json` regenerated. No migration, no `Hcc.slnx` line (new test file is inside an existing project). No file owned by another lane.
+None of the append-block files. Files outside the A2 row of contract section 3, accepted by the orchestrator (fix round, 18 Dec): `03 Prototype/src/domain/analytics/types.ts` (optional fields only), the five goldens `rpt.study.management-pack`, `receivables-bad-debt`, `revenue-monthly`, `year-comparison`, `zero-rate-complimentary` in `03 Prototype/tests/rpt-golden/goldens/` (new columns, one new empty section, titles, pack section count 12 to 13), `08 Production/tests/Hcc.Reporting.Tests/MeasStudyA/fy26-parity.json` (regenerated; input unchanged), the new `sf3-a2-parity.json` beside it, and the two generated `catalogue.json` copies. No migration, no `Hcc.slnx` line (new test file is inside an existing project). No file owned by another lane.
 
 ## Contract paragraphs corrected
-None. (Contract section 7 A2 and MEAS-DONE section 5 stay as written; MEAS-DONE's "owner decisions pending" for billed, bad debt and zero-rate are now answered in code.)
+`05 Delivery Evidence/Measurement/MEAS-DONE.md` section 5 gets a one-line pointer to this lane (billed, bad debt and zero-rate "owner decisions pending" are now answered in code); its measured table stays as the 7 Nov record. Contract section 7 A2 stays as written.
 
 ## Decisions proposed (reserved DEC-307 to 309)
 - **DEC-307:** study billed shows rooms and halls as two lines plus a total including halls; unpaid hall bills are their own bad-debt line (MEAS answers 1, 3).
