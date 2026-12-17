@@ -24,7 +24,7 @@ export const zeroRateComplimentary:AnalyticsSelector=(i,p)=>{
   for(const c of rcs??[]){ // one 'Zero rate' event per "-> 0" edit, dated as the workbook (check-out date, arrival when none)
     if(c.toPaise!==0)continue;const s=st.get(c.stay)??{id:c.stay,guestKey:'',room:c.room,from:c.date,to:c.date,nights:1,ratePaise:c.fromPaise,source:'',status:'Departed',legacy:true}; // a stay the rooms study leaves out (hall stay) still counts, as in the workbook
     const dup=seen.has(s.id);seen.add(s.id);
-    const nb=billOf.get(s.id),nexp=c.fromPaise*nightsOf(s);const ev:Ev={stay:s,bill:nb,cat:'Zero rate',date:c.date,expected:nexp,short:nb?Math.max(0,nexp-nb.roomChargePaise):0,dup}; // SF3-A2 fix round 3: a note row with a bill has the shortfall too (estimate B)evs.push(ev);
+    const nb=billOf.get(s.id),nexp=c.fromPaise*nightsOf(s);const ev:Ev={stay:s,bill:nb,cat:'Zero rate',date:c.date,expected:nexp,short:nb?Math.max(0,nexp-nb.roomChargePaise):0,dup};evs.push(ev); // SF3-A2 fix round 3: a note row with a bill has the shortfall too (estimate B)
     if(!dup)kept.set(s.id,ev);
     else{const k=kept.get(s.id);if(k&&k.expected===0&&c.fromPaise>0){k.expected=c.fromPaise*nightsOf(k.stay);k.short=k.bill?Math.max(0,k.expected-k.bill.roomChargePaise):0;}} // SF3-A2 fix round 2: a legacy stay carries the rate after the change (0), so the kept row takes the first non-zero A of its "-> 0" notes
   }
