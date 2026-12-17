@@ -138,8 +138,9 @@ public sealed class CustomerCommands(ICommandRunner runner, IAccessPolicy policy
         return await runner.RunAsync(ctx with { Operation = OpDismiss }, req, async (tx, c) =>
         {
             var (id, created) = await store.InsertDismissalAsync(tx, ctx.PropertyId, first.Key, second.Key, first.Name, second.Name, ctx.PrincipalId, UtcNow, c).ConfigureAwait(false);
-            if (created)
-                await tx.AuditAsync("CRM_MERGE_DISMISS", Target(keys, first.Key), $"{SafeName(first.Name)} and {SafeName(second.Name)} are not the same person · not proposed again", c).ConfigureAwait(false);
+            // every command audits (the runner insists); a repeat says so and changes nothing
+            await tx.AuditAsync("CRM_MERGE_DISMISS", Target(keys, first.Key),
+                $"{SafeName(first.Name)} and {SafeName(second.Name)} are not the same person · " + (created ? "not proposed again" : "already dismissed, no change"), c).ConfigureAwait(false);
             return CustomerViews.Dismissal((await store.LockDismissalAsync(tx, ctx.PropertyId, id, c).ConfigureAwait(false))!, keys);
         }, ct).ConfigureAwait(false);
     }
@@ -154,8 +155,9 @@ public sealed class CustomerCommands(ICommandRunner runner, IAccessPolicy policy
         return await runner.RunAsync(ctx with { Operation = OpReverseDismissal }, req, async (tx, c) =>
         {
             var d = await store.LockDismissalAsync(tx, ctx.PropertyId, req.DismissalId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Dismissal not found.");
-            if (await store.ReverseDismissalAsync(tx, d.DismissalId, ctx.PrincipalId, UtcNow, c).ConfigureAwait(false))
-                await tx.AuditAsync("CRM_MERGE_DISMISS_REVERSE", Target(keys, d.KeyA), $"{SafeName(d.NameA)} and {SafeName(d.NameB)}: \"not the same person\" reversed · may be proposed again", c).ConfigureAwait(false);
+            var reversed = await store.ReverseDismissalAsync(tx, d.DismissalId, ctx.PrincipalId, UtcNow, c).ConfigureAwait(false);
+            await tx.AuditAsync("CRM_MERGE_DISMISS_REVERSE", Target(keys, d.KeyA),
+                $"{SafeName(d.NameA)} and {SafeName(d.NameB)}: \"not the same person\" " + (reversed ? "reversed · may be proposed again" : "was reversed already, no change"), c).ConfigureAwait(false);
             return CustomerViews.Dismissal((await store.LockDismissalAsync(tx, ctx.PropertyId, d.DismissalId, c).ConfigureAwait(false))!, keys);
         }, ct).ConfigureAwait(false);
     }

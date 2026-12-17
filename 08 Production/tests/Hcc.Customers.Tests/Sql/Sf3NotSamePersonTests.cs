@@ -60,13 +60,14 @@ public class Sf3NotSamePersonTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Dismissing_again_is_idempotent_in_either_order_and_audited_once()
+    public async Task Dismissing_again_is_idempotent_in_either_order_and_audited_as_no_change()
     {
         var first = await Dismiss("manager", CrmWorld.VikramName, CrmWorld.VikramPhone);
         var again = await Dismiss("owner", CrmWorld.VikramPhone, CrmWorld.VikramName);
         Assert.Equal(first.DismissalId, again.DismissalId);
         Assert.Equal(1, await _w.CountAsync("SELECT COUNT(*) FROM crm.merge_dismissal", Ct));
-        Assert.Equal(1, await _w.CountAsync("SELECT COUNT(*) FROM plat.audit_event WHERE action = 'CRM_MERGE_DISMISS'", Ct));
+        Assert.Equal(2, await _w.CountAsync("SELECT COUNT(*) FROM plat.audit_event WHERE action = 'CRM_MERGE_DISMISS'", Ct)); // every command audits; the repeat says "no change"
+        Assert.Equal(1, await _w.CountAsync("SELECT COUNT(*) FROM plat.audit_event WHERE action = 'CRM_MERGE_DISMISS' AND detail LIKE '%already dismissed, no change%'", Ct));
         // the same idempotency key replays too
         var key = Key();
         await _w.Commands.DismissPairAsync(_w.Ctx("manager", key), new DismissCustomerMergePairRequest(CrmWorld.VikramName, CrmWorld.VikramPhone), Ct);
@@ -99,7 +100,8 @@ public class Sf3NotSamePersonTests : IAsyncLifetime
         Assert.Null((await Dups("owner")).Dismissed);
         // reversing twice changes nothing; an unknown id is NOT_FOUND
         await _w.Commands.ReverseDismissalAsync(_w.Ctx("owner", Key()), new ReverseCustomerMergeDismissalRequest(d.DismissalId), Ct);
-        Assert.Equal(1, await _w.CountAsync("SELECT COUNT(*) FROM plat.audit_event WHERE action = 'CRM_MERGE_DISMISS_REVERSE'", Ct));
+        Assert.Equal(1, await _w.CountAsync("SELECT COUNT(*) FROM plat.audit_event WHERE action = 'CRM_MERGE_DISMISS_REVERSE' AND detail LIKE '%reversed · may be proposed again%'", Ct));
+        Assert.Equal(1, await _w.CountAsync("SELECT COUNT(*) FROM plat.audit_event WHERE action = 'CRM_MERGE_DISMISS_REVERSE' AND detail LIKE '%was reversed already, no change%'", Ct));
         await Fails(HccErrorCode.NOT_FOUND, async () => await _w.Commands.ReverseDismissalAsync(_w.Ctx("owner", Key()), new ReverseCustomerMergeDismissalRequest(999_999), Ct));
         // the pair can be dismissed again after a reversal (a new live row; the old one stays as history)
         var second = await Dismiss("manager", CrmWorld.VikramName, CrmWorld.VikramPhone);

@@ -5,6 +5,7 @@ using Hcc.Application.Commands;
 using Hcc.Application.Configuration;
 using Hcc.Application.Reporting.Rpt;
 using Hcc.Closing.Tests.Harness;
+using Hcc.Contracts;
 using Hcc.Contracts.Closing;
 using Hcc.Domain.Closing;
 using Hcc.Domain.Configuration;
