@@ -129,6 +129,15 @@ public sealed class Sf3MeasBlockCloseTests
             Task.FromResult<IReadOnlyList<PreflightItem>>([.. labels.Select(l => new PreflightItem(l, "reports"))]);
     }
 
+    /// <summary>Clean at the first look (the preflight step), red from the second (after the room nights): what the last look before the barrier is for.</summary>
+    private sealed class TurnsRed : ICloseMeasurementSource
+    {
+        public int Calls { get; private set; }
+
+        public Task<IReadOnlyList<PreflightItem>> OpenExceptionsAsync(int propertyId, DateOnly businessDate, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<PreflightItem>>(++Calls == 1 ? [] : [new PreflightItem("Manager's flash: KPIs more than 10 % below target (1 exception)", "reports")]);
+    }
+
     private static ClosingService WithMeasurements(Hotel h, ICloseMeasurementSource source) =>
         new(h.Platform.Commands, h.Get<IClosingStore>(), h.Get<IReportSource>(), h.Get<IAccessPolicy>(), h.Billing, h.Get<ICloseStepObserver>(), h.Get<TimeProvider>(),
             signalSource: h.Get<ICloseSignalSource>(), measurements: source);
@@ -156,5 +165,19 @@ public sealed class Sf3MeasBlockCloseTests
         // nothing open (or the switch off): the very same day closes
         var clear = WithMeasurements(h, new FixedMeasurements());
         Assert.Equal("Completed", (await CloseAsync(clear, h, h.Manager, null)).Value.Status);
+    }
+
+    [Fact]
+    public async Task An_exception_that_appears_after_the_preflight_still_stops_the_close_before_the_barrier()
+    {
+        await using var h = await Hotel.CreateAsync(Ct);
+        var source = new TurnsRed();
+        var svc = WithMeasurements(h, source);
+        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => CloseAsync(svc, h, h.Owner, "Closing past everything now"));
+        Assert.Equal("CLOSE_MEAS_EXCEPTIONS", ex.Details!["reason"].GetString());
+        Assert.False(ex.Details["overridable"].GetBoolean());
+        Assert.Equal(2, source.Calls); // the preflight step looked once, the last look before the barrier a second time
+        // nothing closed: no barrier row, the business date has not moved
+        Assert.Equal(0, Convert.ToInt32(await h.ScalarAsync("SELECT COUNT(*) FROM cls.business_day;", Ct), System.Globalization.CultureInfo.InvariantCulture));
     }
 }

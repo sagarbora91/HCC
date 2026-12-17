@@ -94,6 +94,7 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
             await PreflightStepAsync(caller, date, attempt, overrideReason is not null, ct).ConfigureAwait(false);
             await NightsStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
             await CashStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
+            await MeasurementsBeforeBarrierAsync(caller, date, ct).ConfigureAwait(false); // SF3-SMALLFIX
             await CloseAndSnapshotAsync(caller, date, attempt, overrideReason, ct).ConfigureAwait(false);
         }
 
@@ -221,6 +222,19 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
             KeyCards = (sig.Rooms ?? []).Select(r => new PreflightItem($"Room {r} · departed, key card still active", "keys")).ToList(),
             BackupIssues = backupOk ? [] : [new PreflightItem(backupDetail, "syshealth")],
         };
+    }
+
+    /// <summary>
+    /// SF3-SMALLFIX: the last look at the measurement exceptions, OUTSIDE the barrier transaction (the reports read on their own connections). The preflight step
+    /// of the same call has already checked them, but the room nights are posted after it and can create a red row (the flash, a high balance); nothing may close with
+    /// an open exception while <c>meas.daily.blockClose</c> is on. Not overridable. (Every call of RunBusinessDayClose runs the preflight step first; there is no way to
+    /// start at a later step: a run whose barrier is already in is a closed day and skips this.)
+    /// </summary>
+    private async Task MeasurementsBeforeBarrierAsync(Caller caller, DateOnly date, CancellationToken ct)
+    {
+        if (measurements is null) return;
+        var issues = await measurements.OpenExceptionsAsync(caller.PropertyId, date, ct).ConfigureAwait(false);
+        if (issues.Count > 0) throw CloseRules.Blocked(date, [CloseRules.MeasCheck(issues)]);
     }
 
     private string StepKey(AttemptResult a, CloseStep step) => $"cls:{a.RunId}:{CloseSteps.Code(step)}:{a.Attempt}";

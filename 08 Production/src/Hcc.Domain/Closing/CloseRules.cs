@@ -117,6 +117,10 @@ public static class CloseRules
 
     private static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    /// <summary>SF3-SMALLFIX: the measurement check as listed by the preflight and as raised by the last look before the barrier.</summary>
+    public static PreflightCheck MeasCheck(IReadOnlyList<PreflightItem> items) =>
+        new(Meas, "Measurement exceptions open", "Resolve the exceptions listed (Measurement reports), or ask the Owner to switch \"Day close waits for open measurement exceptions\" off in Master configuration.", items.Count > 0, items);
+
     /// <summary>All checks in close order; a check with items is blocking (REQ-CLOSE-002).</summary>
     public static IReadOnlyList<PreflightCheck> Evaluate(PreflightData data)
     {
@@ -156,7 +160,7 @@ public static class CloseRules
                     ? $"Till {s.TillCode} · count submitted · difference awaiting approval"
                     : $"Till {s.TillCode} · shift open ({Iso(s.BusinessDate)}) · {s.Expected} expected", "shift:" + s.ShiftId))),
             // SF3-SMALLFIX: listed only while it has items (the list of checks stays what it was while the switch is off)
-            .. (data.MeasIssues is { Count: > 0 } ? (PreflightCheck[])[Check(Meas, "Measurement exceptions open", "Resolve the exceptions listed (Measurement reports), or ask the Owner to switch \"Day close waits for open measurement exceptions\" off in Master configuration.", data.MeasIssues)] : []),
+            .. (data.MeasIssues is { Count: > 0 } ? (PreflightCheck[])[MeasCheck(data.MeasIssues)] : []),
         ];
     }
 
