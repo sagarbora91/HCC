@@ -295,9 +295,8 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
             var (src, ch) = SourceOf(ls.Source);
             // SF3-A2 (MEAS answer 6): every "Rate changed A -> B" entry of the stay note, dated at check-out (arrival when none), as the zero-rate workbook
             var stayRooms = rooms.Where(x => !IsHall(x, TypeOf(x))).ToList();
-            if (stayRooms.Count > 0)
-                foreach (System.Text.RegularExpressions.Match m in RateChangedRx.Matches(ls.Notes ?? ""))
-                    rateChanges.Add(new AnRateChange(baseId, ls.Departure ?? ls.Arrival, stayRooms[0], PaiseOf(m.Groups[1].Value), PaiseOf(m.Groups[2].Value), m.Groups[3].Success && m.Groups[3].Value.Trim().Length > 0 ? m.Groups[3].Value.Trim() : null));
+            foreach (System.Text.RegularExpressions.Match m in RateChangedRx.Matches(ls.Notes ?? ""))
+                rateChanges.Add(new AnRateChange(baseId, ls.Departure ?? ls.Arrival, stayRooms.FirstOrDefault() ?? rooms.FirstOrDefault() ?? "", PaiseOf(m.Groups[1].Value), PaiseOf(m.Groups[2].Value), m.Groups[3].Success && m.Groups[3].Value.Trim().Length > 0 ? m.Groups[3].Value.Trim() : null));
             foreach (var room in rooms)
             {
                 if (IsHall(room, TypeOf(room))) continue;

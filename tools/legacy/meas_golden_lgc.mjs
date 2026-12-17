@@ -48,7 +48,7 @@ for(const r of lst){
   if(!rooms.length)rooms=String(r.room_no).split(',').map(x=>x.trim()).filter(Boolean);
   const base=`L${r.legacy_fy}-${N(r.legacy_booking_id)}`;const [src,ch]=sourceOf(r.source_tag);
   const sRooms=rooms.filter(x=>!isHall(x,typeOf(x)));
-  if(sRooms.length)for(const m of String(r.notes??'').matchAll(RC))rateChanges.push({stay:base,date:r.departure_date||arrival,room:sRooms[0],fromPaise:paiseOf(m[1]),toPaise:paiseOf(m[2]),...(m[3]?.trim()?{reason:m[3].trim()}:{})});
+  for(const m of String(r.notes??'').matchAll(RC))rateChanges.push({stay:base,date:r.departure_date||arrival,room:sRooms[0]??rooms[0]??'',fromPaise:paiseOf(m[1]),toPaise:paiseOf(m[2]),...(m[3]?.trim()?{reason:m[3].trim()}:{})});
   for(const room of rooms){
     if(isHall(room,typeOf(room)))continue;
     const id=firstStayId.has(ref)?base+'/'+room:base;if(!firstStayId.has(ref))firstStayId.set(ref,id);stayIdByRoom.set(ref+'#'+room,id);

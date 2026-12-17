@@ -26,7 +26,9 @@ public static class LegacyZero
         }
         foreach (var c in rcs ?? [])
         {
-            if (c.ToPaise != 0 || !st.TryGetValue(c.Stay, out var cs)) continue; // one 'Zero rate' event per "-> 0" edit, dated as the workbook
+            if (c.ToPaise != 0) continue; // one 'Zero rate' event per "-> 0" edit, dated as the workbook
+            // a stay the rooms study leaves out (hall stay) still counts, as in the workbook
+            var cs = st.TryGetValue(c.Stay, out var known) ? known : new AnStay(c.Stay, "", c.Room, c.Date, c.Date, 1, c.FromPaise, "", null, null, null, "Departed", false, true);
             billOf.TryGetValue(cs.Id, out var cb);
             evs.Add(new Ev(cs, cb, "Zero rate", c.Date, c.FromPaise * NightsOf(cs), 0));
         }

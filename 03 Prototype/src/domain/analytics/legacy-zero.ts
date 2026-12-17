@@ -21,7 +21,7 @@ export const zeroRateComplimentary:AnalyticsSelector=(i,p)=>{
     evs.push({stay:s,bill:b,cat:s.complimentary?'Complimentary':zeroBill?'Zero room charge':'Zero rate',date:b?.date??s.to,expected:exp,short:b?Math.max(0,exp-b.roomChargePaise):0});
   }
   for(const c of rcs??[]){ // one 'Zero rate' event per "-> 0" edit, dated as the workbook (check-out date, arrival when none)
-    if(c.toPaise!==0)continue;const s=st.get(c.stay);if(!s)continue;
+    if(c.toPaise!==0)continue;const s=st.get(c.stay)??{id:c.stay,guestKey:'',room:c.room,from:c.date,to:c.date,nights:1,ratePaise:c.fromPaise,source:'',status:'Departed',legacy:true}; // a stay the rooms study leaves out (hall stay) still counts, as in the workbook
     evs.push({stay:s,bill:billOf.get(s.id),cat:'Zero rate',date:c.date,expected:c.fromPaise*nightsOf(s),short:0});
   }
   const cats=['Complimentary','Zero room charge','Zero rate'];
