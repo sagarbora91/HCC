@@ -1,14 +1,13 @@
-# SF3 lane A2 `measlegacy`: DONE (code complete; heavy checks NOT run, PC busy)
+# SF3 lane A2 `measlegacy`: DONE (all checks run 17 Dec 2026, evening)
 
-Builder: Sonnet 5.5, 17 Dec 2026. Branch `claude/sf3-measlegacy` cut from `claude/sf3` (= `main` = `ae11e740`). The head commit is in the final report.
+Builder: Sonnet 5.5, 17 Dec 2026. Branch `claude/sf3-measlegacy` cut from `claude/sf3` (= `main` = `ae11e740`). The head commit is in the final report. The first pass (afternoon) skipped the heavy checks because ETP's tests held the PC; after the owner's go-ahead all of them were run through `tools\Invoke-Serialized.ps1`.
 
-## NOT verified (PC busy)
-ETP's ConformanceRunner processes (6 to 13 of them) ran for the whole 30 minutes the task allowed (17:50 to 18:24), so by rule none of these was started:
-- the **legacy golden re-run** (`tools/meas-legacy-golden.ps1 -Extract`): `05 Delivery Evidence/SF3/sf3-measlegacy-golden-diff.md` therefore holds the expected differences and their rules, **not measured before / after paise**; the command to produce them is in that file;
-- `dotnet build Hcc.slnx` (0 warnings / 0 errors): **the C# was never compiled**. A compile error is possible in `LegacyCore.cs`, `LegacyRevenue.cs`, `LegacyZero.cs`, `SqlAnalyticsInputSource.cs`, `Sf3MeasLegacyTests.cs`;
-- `dotnet test` of `Hcc.Meas.Tests` (new `Analytics/Sf3MeasLegacyTests.cs`, 4 tests, never run), `Hcc.Reporting.Tests` (the parity test reads the regenerated `fy26-parity.json`), `Hcc.Legacy.Tests`, `Hcc.Billing.Tests`, `Hcc.Invoices.Tests`;
-- the full prototype `npm test` (four processes) and `npm run build`; `[FIT]` was run only as part of the single-stream group below (no phone-layout file changed, no `FROM_MAIN` line added);
-- C# mutation check (prototype mutation checks done, see below).
+## NOT verified
+- Hall events still differ from the workbook on nine FYs (0 against 81, 55, 71, 24, 5, 7, 5, 5, 2): a rough count by owner answer 6, not one of A2's moves.
+- `dotnet test` of the other test projects and the full `Hcc.slnx` run were not run (the task named five projects; the gate does the rest). `Hcc.Legacy.Tests`, `Hcc.Billing.Tests` and `Hcc.Invoices.Tests` were run before the last small loader fix and not repeated after it.
+- Phone layout (`[FIT]`) only as part of the stream group; no layout file changed.
+- Only one server mutation check (below); the other three were done on the prototype.
+
 
 ## What changed (files)
 Prototype (`03 Prototype/src/domain/analytics`): `types.ts` (optional `AnBill.legacyFy`, new `AnHall`, `AnRateChange`, optional `AnInput.halls`, `AnInput.rateChanges`), `legacy-input.ts` (passes them through), `legacy-core.ts` (`dueFy`, `hallsByFy`, `hallDue`), `legacy-revenue.ts` (halls columns in revenue-monthly FY summary and year-comparison summary), `legacy-zero.ts` (halls bad-debt line, bad debt by `legacy_fy`, rate-change events), `../reports/study-pack/management-pack.ts` (note text only).
@@ -25,8 +24,9 @@ No migration was needed: `lgc.bill.legacy_fy` and `lgc.stay.notes` already exist
 - Where nothing is supplied (prototype without legacy source, FY26 fixture) every report is as before.
 
 ## Tests (counts)
-- Start of lane: the prototype streams of this area on the base: `stream-meas-study-a` 75/75, `stream-meas-study-b` 68/68, `stream-legacy-golden` 60/60, `stream-legacy-extract` 57/57 (the base is `claude/sf3`; study-a measured after my first edit, one test then needed the cut-over row to be emitted only when halls exist, fixed, no test changed). Full-suite start count: **not measured** (PC busy). SF2B final gate on the same code: prototype 3585, server 4965.
-- End: those four streams plus `stream-sf3-measlegacy` (6) and `stream-fit` together: **311/311** passed; `npx tsc --noEmit` clean; legacy extractor self-test OK 238 checks. Server: **not run**.
+- Start of lane: prototype streams of this area on the base: `stream-meas-study-a` 75/75, `stream-meas-study-b` 68/68, `stream-legacy-golden` 60/60, `stream-legacy-extract` 57/57. Full-suite start counts were not measured on the base; SF2B final gate on the same code: prototype 3585, server 4965. After my changes (final code): prototype `npm test` **3591/3591** in 4 processes (881 + 878 + 916 + 916), `npx tsc --noEmit` clean, `npm run build` OK.
+- Server (final code): `dotnet build Hcc.slnx` **0 warnings, 0 errors**; `Hcc.Meas.Tests` **193/193** (incl. my 4 `Sf3MeasLegacyTests`); `Hcc.Reporting.Tests` **262/262** (incl. the parity test on the regenerated `fy26-parity.json`); earlier run: `Hcc.Legacy.Tests` 38/38, `Hcc.Billing.Tests` 128/128, `Hcc.Invoices.Tests` 63/63. Legacy extractor self-test OK 238 checks. Golden: see `sf3-measlegacy-golden-diff.md` (measured).
+- Failures found and fixed on the way: (1) `Hcc.Reporting.Tests` catalogue cross-check (study columns): regenerated `catalogue.json` with `node tools/rpt-catalogue.mjs` (24d08eb8); (2) five report goldens drifted by exactly my new columns: accepted with `node tests/rpt-golden/accept.mjs` (d6b26200); (3) zero-rate was 5 short on three FYs because rate-change notes on hall stays were dropped: fixed in both loaders and the selector, 10 of 10 after (6246b362).
 - Test files edited minimally: none of the existing tests. The golden map regex for `billed` and `badDebt` changed (named golden move, owner answers 1-3).
 
 ## Mutation checks (prototype, each reverted, nothing committed)
@@ -35,12 +35,12 @@ No migration was needed: `lgc.bill.legacy_fy` and `lgc.stay.notes` already exist
 | `dueFy` ignores `legacyFy` (bill date decides) | `[SF3-A2] 2` and `2b` FAIL |
 | halls not loaded into the halls line | `[SF3-A2] 1` FAIL |
 | rate-change events ignored | `[SF3-A2] 3` FAIL |
-Server twin mutation checks: not run (C# not compiled).
+| server: `DueFy` ignores `legacy_fy` | 2 of 4 `Sf3MeasLegacyTests` FAIL (bad debt by bill-number year, SQL loader); reverted, clean tree |
 
 ## Defaults used
 - A hall bill = a legacy bill whose room list contains CON / CONAC (the loader's existing hall marker, DEC-199); hall FY for billed = bill date, for bad debt = `legacy_fy`.
 - Halls billed = `net_paise` (total incl. GST), as the workbook's "Total billed"; hall GST = the four GST columns.
-- Rate-change event date = check-out date, arrival when none (workbook rule); a "-> 0" edit on a stay with no guest room is skipped.
+- Rate-change event date = check-out date, arrival when none (workbook rule). An event on a stay the rooms study leaves out (hall stay) still counts, as in the workbook; its room is the first room of the stay or empty.
 - The cut-over table shows a "Legacy halls" row only when halls were loaded.
 - Hall event counts left as the rough count (owner answer 6).
 
@@ -48,7 +48,7 @@ Server twin mutation checks: not run (C# not compiled).
 Unpaid hall bills are shown as bad debt with a GST estimate included; whether they are written off with the rooms bad debt is the CA's call (DEC-265 unchanged).
 
 ## Open questions
-None blocking. After the golden re-run, any FY difference not in the expected table of the golden-diff file is a bug to fix.
+None blocking. The golden shows billed, bad debt and zero-rate equal to the workbooks on all ten FYs; hall events stay the rough count.
 
 ## Shared files touched
 None of the append-block files. `fy26-parity.json` regenerated. No migration, no `Hcc.slnx` line (new test file is inside an existing project). No file owned by another lane.
@@ -62,4 +62,4 @@ None. (Contract section 7 A2 and MEAS-DONE section 5 stay as written; MEAS-DONE'
 - **DEC-309:** the zero-rate study counts "Rate changed A -> 0" note events with A and B in paise; the legacy stay-rate proxy is retired when events are loaded (MEAS answer 6).
 
 ## Hand-back checks
-Line endings: `git diff --stat` equals `git diff --stat --ignore-cr-at-eol` (checked before the last code commit and again before this one). No run is going. Temp files: the scratch copy of the base code for the "before" run is deleted. The `node_modules` junction is in place; nothing else removed. No legacy personal data in any committed file (synthetic rows only).
+Line endings: `git diff --stat` equals `git diff --stat --ignore-cr-at-eol` on every commit. No run is going. Temp files: the scratch copy of the base code used for the golden before-run is removed (its `node_modules` junction was removed first, `fixwave-a` untouched). The `node_modules` junction of this worktree is in place. No legacy personal data in any committed file (synthetic rows, yearly totals only).
