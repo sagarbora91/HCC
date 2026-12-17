@@ -104,7 +104,7 @@ public sealed class StayChangeCapTests
         await h.PayAsync(fb, 420000, "UPI", ct: Ct);
         await h.PayAsync(fa, 210000, "UPI", ct: Ct);
         await h.Stays.CheckoutStayAsync(h.Ctx(h.Reception, "CheckoutStay"), new CheckoutStayRequest(stay, await h.VersionAsync($"SELECT row_ver FROM gst.stay WHERE stay_id = {stay}", Ct)), Ct);
-        Assert.Equal("Departed", Convert.ToString(await h.ScalarAsync($"SELECT status FROM gst.stay WHERE stay_id = {stay}", Ct)));
+        Assert.Equal("CheckedOut", Convert.ToString(await h.ScalarAsync($"SELECT status FROM gst.stay WHERE stay_id = {stay}", Ct)));
         Assert.Equal(4, await h.LongAsync(rows, Ct));
     }
 }

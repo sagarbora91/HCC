@@ -300,7 +300,8 @@ export function renderBar(s:any,uid:string,id:string,folio:string){
     let r=refusal(()=>execute(s,'owner',{type:'SF_ROUTE_SET',id,folio:'B',routes:['room'],reason:'Cap it',capPerNight:150050}));
     assert.deepEqual([r.reason,r.code,r.message],['SF_CAP_AMOUNT','VALIDATION',X.SF_CAP_AMOUNT_TEXT]);
     assert.equal(L.sfCapInput('1500.50').text,r.message,'the helper uses the command\'s own words');
-    r=refusal(()=>execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'guest',name:'Aunt Pays'},routes:['room'],capPerNight:100000,reason:'Aunt pays the room'}));
+    const g=stay(300000,null,3,{post:false});
+    r=refusal(()=>execute(g.s,'owner',{type:'SF_FOLIO_OPEN',id:g.id,payer:{kind:'guest',name:'Aunt Pays'},routes:['room'],capPerNight:100000,reason:'Aunt pays the room'}));
     assert.deepEqual([r.reason,r.code,r.message],['SF_CAP_NEEDS_ROOM','VALIDATION',X.SF_CAP_NEEDS_ROOM_TEXT]);
     r=refusal(()=>execute(s,'owner',{type:'SF_ROUTE_SET',id,folio:'B',routes:[],reason:'No room now'}));
     assert.deepEqual([r.reason,r.code,r.message],['SF_CAP_NEEDS_ROOM','VALIDATION',X.SF_CAP_NEEDS_ROOM_TEXT]);

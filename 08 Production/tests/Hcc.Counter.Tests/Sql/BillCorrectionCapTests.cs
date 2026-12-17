@@ -1,3 +1,4 @@
+using Hcc.Contracts;
 using Hcc.Application.Invoices;
 using Hcc.Application.Stays;
 using Hcc.Closing.Tests.Harness;
