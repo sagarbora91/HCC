@@ -7,7 +7,9 @@ using Hcc.Application.Configuration;
 using Hcc.Application.Reporting.Rpt;
 using Hcc.Closing.Tests.Harness;
 using Hcc.Contracts;
+using Hcc.Contracts.Billing;
 using Hcc.Contracts.Closing;
+using Hcc.Contracts.Configuration;
 using Hcc.Domain.Errors;
 using Hcc.Reporting.Reports.MeasDaily;
 
@@ -59,7 +61,8 @@ public sealed class Sf3MeasRealReportsTests
         await using var h = await Hotel.CreateAsync(Ct);
         var clean = await RunEachSelectorAsync(h);
         Assert.Equal(8, clean.Count);
-        Assert.All(clean, x => Assert.Equal(0, x.Rows));
+        // an empty hotel misses its occupancy target, so the Manager's flash is red by itself (that is the rule); every other daily-control report is quiet
+        Assert.All(clean.Where(x => x.Id != "rpt.guests.manager-flash"), x => Assert.Equal(0, x.Rows));
         await RedRowAsync(h);
         var red = await RunEachSelectorAsync(h);
         Assert.Equal(1, red.Single(x => x.Id == "rpt.money.high-balance").Rows);
@@ -79,11 +82,12 @@ public sealed class Sf3MeasRealReportsTests
 
         // ON: the real report's line is listed and the close is refused, the override passes nothing
         await SwitchAsync(h, true);
-        var item = Assert.Single(await src.OpenExceptionsAsync(h.PropertyId, D, Ct));
-        Assert.Equal("High balance: stays over the limit or threshold (1 exception)", item.Label);
+        var open = await src.OpenExceptionsAsync(h.PropertyId, D, Ct);
+        const string high = "High balance: stays over the limit or threshold (1 exception)";
+        Assert.Contains(open, i => i.Label == high); // the real report's line for the real red row (the empty hotel's flash is red as well)
         var meas = Assert.Single((await h.Closing.GetPreflightAsync(h.As(h.Owner), D, Ct)).Checks, c => c.Id == "meas");
         Assert.True(meas.Blocking);
-        Assert.Equal([item.Label], meas.Items.Select(i => i.Label));
+        Assert.Equal(open.Select(i => i.Label), meas.Items.Select(i => i.Label));
         foreach (var (who, reason) in new[] { (h.Manager, (string?)null), (h.Manager, "Closing past everything now"), (h.Owner, "Closing past everything now") })
         {
             var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => h.Closing.RunBusinessDayCloseAsync(h.As(who), Hotel.Key(), new RunBusinessDayCloseRequest(D, "run-" + Guid.NewGuid().ToString("N")[..12], reason), Ct));
