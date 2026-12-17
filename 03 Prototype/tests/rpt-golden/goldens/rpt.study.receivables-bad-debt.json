@@ -8,7 +8,7 @@
    "tables": [
     {
      "key": "summary",
-     "title": "Summary by FY (legacy = bad debt, DEC-265)",
+     "title": "Summary by FY (legacy = bad debt, DEC-265; halls rows: share of the halls subtotal)",
      "columns": ["fy","kind","bills","due","share"],
      "rows": [
       ["row","FY 2026-27","Live receivable",8,97500,100],
