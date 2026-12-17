@@ -93,7 +93,7 @@ public sealed class SqlMoneyReportSource(SqlConnectionFactory connections) : IMo
                    ISNULL((SELECT TOP 1 rm.room_no FROM inv.room_night n JOIN inv.room rm ON rm.room_id = n.room_id WHERE n.reservation_id = r.reservation_id ORDER BY n.night, rm.room_no), ''),
                    ISNULL((SELECT TOP 1 i.invoice_no FROM ivc.invoice i WHERE i.property_id = @p AND i.source_kind = 'folio' AND i.source_id = x.folio_id ORDER BY i.invoice_id DESC), r.public_no),
                    ISNULL(x.principal_id, 0)
-              FROM pay.receipt x JOIN bill.folio f ON f.folio_id = x.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
+              FROM pay.receipt_books x JOIN bill.folio f ON f.folio_id = x.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
              WHERE r.property_id = @p AND x.business_date BETWEEN @from AND @to ORDER BY x.business_date, x.receipt_id;
             SELECT b.business_date, b.invoice_no, b.party_name, b.total_paise, b.method, b.issued_by, b.status, b.credit_date, b.credit_note_no, b.bill_id
               FROM ctr.bill b WHERE b.property_id = @p AND b.settlement_mode = 'paid'

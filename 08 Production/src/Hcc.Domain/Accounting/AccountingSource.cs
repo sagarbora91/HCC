@@ -113,6 +113,14 @@ public static class SourceRules
     }
 
     /// <summary>
+    /// SF3-B1 (RPQ-3): a receipt's payment type corrected on the APPROVAL date. Journal: Dr the new method's ledger · Cr the old method's ledger, for the receipt's amount (the original voucher
+    /// is not touched; its tender leg is reversed and the new one posted here). The guest ledger, revenue and GST do not move; no new ledger. <paramref name="toParty"/> / <paramref name="fromParty"/> = the tenders' till / bank party ledgers.
+    /// </summary>
+    public static AccountingSource ReceiptMethodChange(string sourceKey, string fromTender, string toTender, DateOnly date, long amountPaise, string? fromParty, string? toParty, string narration)
+        => new(sourceKey, SourceKinds.Receipt, "method-change", date, VoucherType.Journal, narration,
+            [new SourceEntry("method:" + toTender, amountPaise, 0, PartyLedgers.Clip(toParty)), new SourceEntry("method:" + fromTender, 0, amountPaise, PartyLedgers.Clip(fromParty))]);
+
+    /// <summary>
     /// DEC-076: money received from a company against its company-credit receivable = Receipt (Dr tender · Cr company receivables, the
     /// <c>receipt:company-credit</c> ledger the checkout's company credit debited). Sub <c>company-payment</c>, so the daily company-credit
     /// reconciliation (Sub <c>company-credit</c>) is unchanged.

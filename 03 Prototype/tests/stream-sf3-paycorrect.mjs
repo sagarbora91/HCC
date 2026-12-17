@@ -111,7 +111,7 @@ export async function register({test,M,assert}){
     assert.equal(reason(()=>execute(s,'owner',CORR(id,cash.id,'UPI',{reason:'x'.repeat(201)}))),'PC_REASON');
     assert.equal(msgOf(()=>execute(s,'owner',CORR(id,cash.id,'UPI',{reason:''}))),'Give the reason for correcting the payment type (10 to 200 characters).');
     assert.equal(codeOf(()=>execute(s,'owner',CORR(id,'RCPT-nope'))),'NOT_FOUND');
-    assert.equal(msgOf(()=>execute(s,'owner',CORR(id,cash.id,'UPI',{reference:''}))),'Enter a demonstration transaction reference.','UPI needs its reference');
+    assert.equal(msgOf(()=>execute(s,'owner',CORR(id,cash.id,'UPI',{reference:''}))),'Enter the transaction reference for a non-cash payment.','UPI needs its reference');
     // the receipt kinds that are not payment types
     for(const kind of ['refund','deposit-return','company-credit','guest-credit','ota-credit','deposit-apply']){
       const x=structuredClone(s);bk(x,id).receipts.push({id:'R-'+kind,amount:1000,method:'Cash',date:x.date,kind,reference:'x',actor:'owner'});

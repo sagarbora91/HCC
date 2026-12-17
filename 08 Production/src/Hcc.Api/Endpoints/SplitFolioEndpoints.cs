@@ -26,6 +26,11 @@ public static class SplitFolioEndpoints
         services.TryAddSingleton<Hcc.Application.Accounting.IYearLockGuard>(_ => new Hcc.Infrastructure.SqlServer.Accounting.SqlYearLockGuard()); // SF2B-MOVE: the moved line's date must not be in a locked year
         services.AddSingleton<FolioChargeMoveService>(); // SF2B-MOVE (SFQ-5): MoveFolioCharge; also decides its 'line-move' approvals through DecideApproval
         services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<FolioChargeMoveService>()); // SF2B-MOVE
+        // SF3-PAYCORRECT (RPQ-3): CorrectPaymentType; also decides its 'payment-type' approvals through DecideApproval
+        services.AddSingleton<IReceiptMethodChangeStore, Hcc.Infrastructure.SqlServer.Billing.SqlReceiptMethodChangeStore>();
+        services.AddSingleton<PaymentTypeCorrectionService>();
+        services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<PaymentTypeCorrectionService>());
+        // /SF3-PAYCORRECT
         return services;
     }
 
@@ -41,6 +46,8 @@ public static class SplitFolioEndpoints
             => http.HccReply(await s.RemoveAsync(http.HccCommand(SplitFolioService.OpRemove), body, ct).ConfigureAwait(false)));
         g.MapPost("/commands/" + FolioChargeMoveService.OpMove, async (HttpContext http, MoveFolioChargeRequest body, FolioChargeMoveService s, CancellationToken ct) // SF2B-MOVE
             => http.HccReply(await s.MoveAsync(http.HccCommand(FolioChargeMoveService.OpMove), body, ct).ConfigureAwait(false)));
+        g.MapPost("/commands/" + PaymentTypeCorrectionService.Op, async (HttpContext http, CorrectPaymentTypeRequest body, PaymentTypeCorrectionService s, CancellationToken ct) // SF3-PAYCORRECT
+            => http.HccReply(await s.CorrectAsync(http.HccCommand(PaymentTypeCorrectionService.Op), body, ct).ConfigureAwait(false)));
         g.MapGet("/folios/by-reservation/{reservationId:long}/summary", async (long reservationId, HttpContext http, IAccessPolicy policy, ISplitFolioReader reader, CancellationToken ct) =>
         {
             var c = http.HccCaller();

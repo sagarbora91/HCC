@@ -33,7 +33,7 @@ function pcCheck(k:Kit,x:Booking,receiptId:unknown,methodRaw:unknown,reasonRaw:u
   const to=row!.name,from=pcMethodOf(x,r);
   if(to===from)pcFail('VALIDATION','PC_SAME_METHOD',pcSameText(from));
   const reference=txt(referenceRaw);
-  if(row!.needsReference&&!reference)throw new HccError('VALIDATION','Enter a demonstration transaction reference.');
+  if(row!.needsReference&&!reference)throw new HccError('VALIDATION','Enter the transaction reference for a non-cash payment.');
   const refunded=x.receipts.some(y=>y.kind==='refund'&&y.refundOf===r.id)||s.approvals.some(a=>a.id!==exceptApproval&&a.kind==='refund'&&a.target===r.id&&(a.status==='Pending'||a.status==='Approved')&&!folioApprovalExpired(s,a));
   if(refunded)pcFail('INVALID_TRANSITION','PC_HAS_REFUND',PC_HAS_REFUND_TEXT);
   // the receipt's day and the approval day (the books date) must not be in a locked accounting day / GST month / financial year
@@ -43,7 +43,7 @@ function pcCheck(k:Kit,x:Booking,receiptId:unknown,methodRaw:unknown,reasonRaw:u
   }
   const folio=x.folios?.length?sfReceiptFolio(x,r):undefined;
   if(sfIsSplit(x)&&sfFolio(x,sfReceiptFolio(x,r))?.payer.kind==='company'&&mnyIsDrawer(s,to))pcFail('VALIDATION','SF_COMPANY_FOLIO',PC_COMPANY_TEXT);
-  if(mnyIsDrawer(s,to)&&!mnyIsDrawer(s,from)&&!s.shiftOpen)throw new HccError('INVALID_TRANSITION','The cash shift is closed. Open a cashier shift first.');
+  if(mnyIsDrawer(s,to)!==mnyIsDrawer(s,from)&&!s.shiftOpen)throw new HccError('INVALID_TRANSITION','The cash shift is closed. Open a cashier shift first.'); // a drawer leg is booked into the open shift (same words as the server)
   if(request&&s.approvals.some(a=>a.booking===x.id&&a.kind===PC_KIND&&a.target===r.id&&a.status==='Pending'&&!folioApprovalExpired(s,a)))pcFail('INVALID_TRANSITION','PC_PENDING',PC_PENDING_TEXT);
   return {r,from,to,reason,reference,...(folio?{folio}:{})};
 }

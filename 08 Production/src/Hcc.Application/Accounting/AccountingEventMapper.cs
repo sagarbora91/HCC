@@ -53,6 +53,13 @@ public static class AccountingEventMapper
         return SourceRules.WithParties(SourceRules.FolioReceipt(ReceiptKey(receiptId), kind, tender, businessDate, amountPaise, narration), parties);
     }
 
+    public static string ReceiptMethodKey(long changeId) => "receipt-method:" + N(changeId);
+
+    /// <summary>SF3-B1 (RPQ-3): a receipt's payment type corrected: Journal Dr new method · Cr old method on the approval date (SourceRules.ReceiptMethodChange).</summary>
+    public static AccountingSource ReceiptMethodChange(long folioId, long receiptId, long changeId, string from, string to, DateOnly businessDate, long amountPaise, string? fromParty, string? toParty)
+        => SourceRules.ReceiptMethodChange(ReceiptMethodKey(changeId), from, to, businessDate, amountPaise, fromParty, toParty,
+            $"Payment type corrected · {from} to {to} · folio {N(folioId)} · receipt {N(receiptId)}");
+
     /// <summary>LF A7: a counter bill (counter:&lt;id&gt;) or its credit note (counter-credit:&lt;id&gt;) — SourceRules.Counter on the settlement side.</summary>
     public static AccountingSource CounterBill(Counter.CounterBillPostedEvent e, bool credit, PartyContext? parties = null)
     {

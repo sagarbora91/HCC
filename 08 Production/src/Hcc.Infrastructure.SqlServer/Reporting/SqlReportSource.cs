@@ -35,7 +35,7 @@ public sealed class SqlReportSource(SqlConnectionFactory connections) : IReportS
           LEFT JOIN tax.charge_gst g ON g.charge_id = c.charge_id
          WHERE r.property_id = @p AND c.service_date BETWEEN @from AND @to ORDER BY c.charge_id;
         SELECT x.receipt_id, x.folio_id, x.kind, x.method, x.amount_paise, x.business_date
-          FROM pay.receipt x JOIN bill.folio f ON f.folio_id = x.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
+          FROM pay.receipt_books x JOIN bill.folio f ON f.folio_id = x.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
          WHERE r.property_id = @p AND x.business_date BETWEEN @from AND @to ORDER BY x.receipt_id;
         SELECT s.shift_id, s.till_id, t.code, s.business_date, s.status, s.opening_float_paise, s.expected_paise, s.counted_paise, s.submitted_by,
                a.decided_by, a.reason

@@ -28,6 +28,8 @@ public enum AdjustmentAction
     CounterCredit,
     /// <summary>SF2B move (SFQ-5, 4953): a posted charge is moved to another folio of the same stay (a Manager or the Owner decides); folio-bound, target_kind 'charge'.</summary>
     LineMove,
+    /// <summary>SF3 paycorrect (4972, RPQ-3): the payment type of a receipt is corrected (a Manager or the Owner decides); folio-bound, target_kind 'receipt'.</summary>
+    PaymentType,
 }
 
 /// <summary>Approval states (prototype <c>Approval.status</c>).</summary>
@@ -66,6 +68,7 @@ public static class BillingCodes
         AdjustmentAction.GuestCredit => "guest-credit",
         AdjustmentAction.CounterCredit => "counter-credit",
         AdjustmentAction.LineMove => "line-move",
+        AdjustmentAction.PaymentType => "payment-type", // SF3-B1
         _ => throw new ArgumentOutOfRangeException(nameof(a), a, "Unknown action."),
     };
 
@@ -83,6 +86,7 @@ public static class BillingCodes
         "guest-credit" => AdjustmentAction.GuestCredit,
         "counter-credit" => AdjustmentAction.CounterCredit,
         "line-move" => AdjustmentAction.LineMove,
+        "payment-type" => AdjustmentAction.PaymentType, // SF3-B1
         _ => throw HccException.Validation("Action must be discount, refund, credit or correction."),
     };
 
@@ -127,7 +131,7 @@ public static class ApprovalRules
 
     /// <summary>LF-money actions decided by their own module (<c>ILfApprovalDecisions</c>), not by the folio adjustment switch.</summary>
     public static bool IsLfMoney(AdjustmentAction action) => action is AdjustmentAction.RateChange or AdjustmentAction.BillCorrection
-        or AdjustmentAction.GuestCredit or AdjustmentAction.CounterCredit or AdjustmentAction.LineMove;
+        or AdjustmentAction.GuestCredit or AdjustmentAction.CounterCredit or AdjustmentAction.LineMove or AdjustmentAction.PaymentType;
 
     /// <summary>
     /// DEC-073: a bank deposit or a till transfer waits until it is decided. The cash has already left the drawer, so the request never

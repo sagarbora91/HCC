@@ -251,6 +251,10 @@ public static class HccComposition
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.CashCountSheetReport>(services);
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.CounterBillsReport>(services);
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.RefundsReport>(services);
+        // SF3-PAYCORRECT: rpt.money.payment-corrections (RPQ-3)
+        services.AddSingleton<Hcc.Reporting.Reports.P2B.IPaymentCorrectionSource>(sp => new Hcc.Reporting.Reports.P2B.SqlPaymentCorrectionSource(sp.GetRequiredService<SqlPlatform>().Connections));
+        Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.PaymentCorrectionsReport>(services);
+        // /SF3-PAYCORRECT
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.DiscountLogReport>(services);
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.BankBookReport>(services);
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.CompanyCreditReport>(services);

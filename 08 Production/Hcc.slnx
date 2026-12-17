@@ -409,5 +409,9 @@
     <!-- SF3-SMALLFIX -->
     <File Path="database/migrations/4970_crm_merge_dismissal.sql" />
     <!-- /SF3-SMALLFIX -->
+    <!-- SF3-PAYCORRECT -->
+    <File Path="database/migrations/4972_receipt_method_change.sql" />
+    <File Path="database/migrations/4973_receipt_books_view.sql" />
+    <!-- /SF3-PAYCORRECT -->
   </Folder>
 </Solution>
