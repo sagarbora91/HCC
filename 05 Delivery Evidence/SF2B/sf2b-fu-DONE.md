@@ -37,3 +37,15 @@ States: Open-folio form (company + room: cap field empty, "2,000" typed, "12.5" 
 Result: **38 of 38 states PASS** (no page-scroll, no sideways, no modal-clipped, no hidden-action, no touch-size). The cap input has the same font size as every other input of its dialog (12 px laptop, 16 px tablet and phone at text 1; scaled with the text size at 1.3). Text was not shrunk anywhere.
 Dialog scroll (DEC-213): on laptop and tablet-landscape the `sf-split` body (`modal-body`, the sanctioned `[data-fit-scroll]` panel) scrolls both with and without the cap field (823 px with, 773 px without, in a 625 px panel at text 1), so the cap adds about 50 px to a scroll that already existed; the actions stay in view, nothing else scrolls. Tablet-portrait scrolls only the folio-list part when a folio exists. Phone pages scroll naturally by design (DEC-213 is for the desktop layout).
 The earlier builder's "err" probe (laptop-1366, tablet-land) was not a cap error: the screenshots showed an unrelated departed folio. No fit error was found on the cap screens.
+
+## Stage 5 - four mutation checks (done: each test fails when its line is broken, passes when restored)
+Each mutation was applied by exact text replacement (one match each), the named test run through the lock, the file restored with `git checkout -- <file>`, the test run again. Nothing was committed from a mutation; `git status` / `git diff` empty afterwards.
+
+| # | Mutated line | Test | Mutated | Restored |
+|---|---|---|---|---|
+| 1 | `MeasDailyReportsA.cs` line 59: `AND c.night_rest_of_charge_id IS NULL` removed | `Sf2bCapReadersTests.SF2B_FU_manager_flash_adr_counts_a_capped_pair_as_one_night` | FAIL (expected 300000, actual 200000: ADR over 6 lines) | PASS 1/1 |
+| 2 | `RoomWiseRevenueReport.cs` line 27: same condition removed | `SF2B_FU_room_wise_revenue_counts_three_nights_and_sums_cap_and_rest_lines` | FAIL (expected 3 nights, actual 6) | PASS 1/1 |
+| 3 | `SqlCustomerStore.cs` line 80 (`ChargeColumns`): `CASE WHEN c.night_rest_of_charge_id IS NULL THEN 1 ELSE 2 END` replaced by `1` | `SF2B_FU_customer_average_rate_is_per_night_not_per_line` | FAIL (expected 300000, actual 150000: half the rate) | PASS 1/1 |
+| 4 | prototype `domain/reports/p2-a/common.ts` `isLiveNight`: `&&!l.nightRestOf` removed | `HCC_TEST_ONLY=sf2b-fu`: `[SF2B-FU] room move ... a pair is one posted date` ("a pair is one live night") and `[SF2B-FU] early departure ...` ("two nights, not four lines") | FAIL (2 of 67) | PASS 67/67 |
+
+Lesson, no code change: my first attempt used a filter that matched nothing (`Name~` on the server, upper-case `HCC_TEST_ONLY` which matches the test FILE name in lower case) and so "passed" with the mutation in place; that was caught by reading the logs and the whole stage was re-run with the corrected filters. Only the second run is reported above.
