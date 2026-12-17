@@ -81,6 +81,33 @@ public sealed class Sf3MeasLegacyTests(Sf3MeasLegacyFixture f) : IClassFixture<S
         var sb = FyRow(db, "bad-debt-schedule", "2025-26")!;
         Assert.Equal(FyRow(da, "bad-debt-schedule", "2025-26") is { } sa ? L(sa, "due") : 0L, L(sb, "due"));
         Assert.Equal(1800000L, L(sb, "hallsDue")); Assert.Equal(L(sb, "due") + 1800000L, L(sb, "totalDue"));
+        // fix round: Summary by FY lists the halls after the rooms Total, with a subtotal and a Total incl. halls (as the Bad Debt Schedule)
+        var sm = db.Sections!.First(s => s.Key == "summary").Rows.ToList();
+        var iTot = sm.FindIndex(x => (string?)x.Cells["fy"] == "Total"); var iHall = sm.FindIndex(x => (string?)x.Cells["kind"] == "Bad debt (legacy halls)");
+        Assert.True(iTot >= 0 && iHall > iTot); Assert.Equal(4000000L, L(sm[iTot], "due")); Assert.Equal(100.0, Convert.ToDouble(sm[iHall].Cells["share"], CultureInfo.InvariantCulture));
+        Assert.Equal(1800000L, L(sm.First(x => (string?)x.Cells["fy"] == "Halls total"), "due")); Assert.Equal("Total incl. halls", (string?)sm[^1].Cells["fy"]); Assert.Equal(5800000L, L(sm[^1], "due"));
+        Assert.DoesNotContain(da.Sections!.First(s => s.Key == "summary").Rows, x => ((string?)x.Cells["fy"] ?? "").Contains("halls", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static AnStay Stay(string id, string from, string to, int nights, long rate) => new(id, "g" + id, "101", from, to, nights, rate, "Walk-in", null, null, null, "Departed", false, true);
+
+    [Fact]
+    public void SF3_A2_one_stay_with_a_zero_bill_and_a_to_zero_note_is_one_stay_row_and_one_expected_charge()
+    {
+        var bill = new AnBill("LB1", "S1", "2025-05-03", 0, 0, 0, 0, 0, 0, 2, 0, true);
+        var r = LegacyZero.ZeroRateComplimentary(Mini([bill], null, [new("S1", "2025-05-03", "101", 200000, 0, null)], [Stay("S1", "2025-05-01", "2025-05-03", 2, 200000)]), new AnParams(Fy: "2025-26"));
+        Assert.Single(r.Sections!.First(s => s.Key == "zero-events").Rows);
+        var c = FyRow(r, "zero-by-fy-category", "2025-26")!; Assert.Equal((1L, 1L), (L(c, "c_Zero room charge"), L(c, "c_Zero rate")));   // the note still counts in the Zero rate count
+        var g = r.Sections!.First(s => s.Key == "revenue-given-up").Rows; Assert.Equal(400000L, L(g[0], "amount")); Assert.Equal(400000L, L(g[2], "amount"));   // Rs 4,000.00, not Rs 8,000.00
+    }
+
+    [Fact]
+    public void SF3_A2_one_stay_with_two_to_zero_notes_counts_twice_and_its_expected_charge_enters_once()
+    {
+        var bill = new AnBill("LB1", "S1", "2025-05-03", 400000, 0, 0, 0, 20000, 420000, 2, 420000, true);
+        var r = LegacyZero.ZeroRateComplimentary(Mini([bill], null, [new("S1", "2025-05-03", "101", 200000, 0, null), new("S1", "2025-05-03", "101", 150000, 0, null)], [Stay("S1", "2025-05-01", "2025-05-03", 2, 200000)]), new AnParams(Fy: "2025-26"));
+        Assert.Equal(2L, L(FyRow(r, "zero-by-fy-category", "2025-26")!, "c_Zero rate")); Assert.Single(r.Sections!.First(s => s.Key == "zero-events").Rows);
+        Assert.Equal(400000L, L(r.Sections!.First(s => s.Key == "revenue-given-up").Rows[0], "amount"));
     }
 
     [Fact]

@@ -37,6 +37,12 @@ export function register({test,assert}){
     assert.equal(sb.totalDue,sb.due+1800000);
     const tot=rows(db,'bad-debt-schedule').at(-1).cells;assert.equal(tot.hallsDue,1800000);
     assert.ok(rows(db,'summary').some(r=>r.cells.kind==='Bad debt (legacy halls)'&&r.cells.due===1800000),'summary names the halls line');
+    // fix round: the Summary by FY lists the halls after the rooms Total, with their own subtotal and a Total incl. halls (as the Bad Debt Schedule)
+    const sm=rows(db,'summary'),iTot=sm.findIndex(r=>r.cells.fy==='Total'),iHall=sm.findIndex(r=>r.cells.kind==='Bad debt (legacy halls)');
+    assert.ok(iTot>=0&&iHall>iTot,'halls rows sit after the rooms Total');assert.equal(sm[iTot].cells.due,4000000,'rooms Total unchanged');
+    assert.equal(sm[iHall].cells.share,100,'halls share is computed, not null');
+    assert.equal(sm.find(r=>r.cells.fy==='Halls total').cells.due,1800000);assert.equal(sm.at(-1).cells.fy,'Total incl. halls');assert.equal(sm.at(-1).cells.due,5800000,'rooms + halls');
+    assert.equal(rows(da,'summary').some(r=>/halls/i.test(r.cells.fy+r.cells.kind)),false,'no halls rows when no halls are loaded');
   });
 
   test(T+'1b room-nights, occupancy and ADR are identical with and without halls and rate-change events',()=>{
@@ -78,6 +84,24 @@ export function register({test,assert}){
     // a legacy history with no events loaded (rateChanges absent) keeps the old proxy
     const old={...i};delete old.rateChanges;assert.equal(byFy(M.zeroRateComplimentary(old,{fy:'2025-26'}),'zero-by-fy-category','2025-26')['c_Zero rate'],1);
     const none=M.zeroRateComplimentary({...i,rateChanges:[]},{fy:'2025-26'});assert.equal(byFy(none,'zero-by-fy-category','2025-26')['c_Zero rate'],0,'loaded but empty: no zero-rate events');
+  });
+
+  test(T+'3b one stay with a zero bill and a "-> 0" note: one stay row and one expected charge, the Zero rate count still counts the note',()=>{
+    const i=mini({stays:[stay('S1','2025-05-01','2025-05-03')],bills:[bill('LB1','S1','2025-05-03',0,0,0)],rateChanges:[{stay:'S1',date:'2025-05-03',room:'101',fromPaise:200000,toPaise:0}]});
+    const r=M.zeroRateComplimentary(i,{fy:'2025-26'});
+    assert.equal(rows(r,'zero-events').length,1,'one stay row');
+    const c=byFy(r,'zero-by-fy-category','2025-26');assert.equal(c['c_Zero room charge'],1);assert.equal(c['c_Zero rate'],1,'the note still counts in the Zero rate count');
+    const g=rows(r,'revenue-given-up').map(x=>x.cells.amount);assert.equal(g[0],400000,'A: Rs 4,000.00, not Rs 8,000.00');assert.equal(g[2],400000,'C: Rs 4,000.00');
+    assert.equal(rows(r,'zero-by-month').reduce((a,x)=>a+x.cells.expected,0),400000);assert.equal(rows(r,'zero-vs-receipts')[0].cells.stays,1);
+    assert.equal(sec(r,'series.events-by-fy').rows.find(x=>x.cells.label==='2025-26').cells.value,1,'chart counts the stay once');
+  });
+
+  test(T+'3c one stay with two "-> 0" notes: Zero rate count 2, expected charge once',()=>{
+    const i=mini({stays:[stay('S1','2025-05-01','2025-05-03')],bills:[bill('LB1','S1','2025-05-03',400000,420000,420000)],
+      rateChanges:[{stay:'S1',date:'2025-05-03',room:'101',fromPaise:200000,toPaise:0},{stay:'S1',date:'2025-05-03',room:'101',fromPaise:150000,toPaise:0}]});
+    const r=M.zeroRateComplimentary(i,{fy:'2025-26'});
+    assert.equal(byFy(r,'zero-by-fy-category','2025-26')['c_Zero rate'],2);assert.equal(byFy(r,'rate-changes-by-fy','2025-26').toZero,2);
+    assert.equal(rows(r,'zero-events').length,1);assert.equal(rows(r,'revenue-given-up')[0].cells.amount,400000,'expected charge once');
   });
 
   test(T+'4 golden map follows the built reports and the golden diff lists exactly the expected moves',()=>{

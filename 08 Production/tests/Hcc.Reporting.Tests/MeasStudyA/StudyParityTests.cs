@@ -11,8 +11,6 @@ namespace Hcc.Reporting.Tests.MeasStudyA;
 
 public sealed class StudyParityTests
 {
-    private static JsonDocument Load() => JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MeasStudyA", "fy26-parity.json")));
-
     private static string? S(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     private static AnInput ReadInput(JsonElement i)
@@ -22,10 +20,13 @@ public sealed class StudyParityTests
             S(s, "source")!, S(s, "channel"), S(s, "company"), S(s, "purpose"), S(s, "status")!, s.TryGetProperty("complimentary", out var c) && c.GetBoolean(), s.GetProperty("legacy").GetBoolean())).ToList();
         var bills = i.GetProperty("bills").EnumerateArray().Select(b => new AnBill(S(b, "id")!, S(b, "stay")!, S(b, "date")!, b.GetProperty("roomChargePaise").GetInt64(), b.GetProperty("fnbPaise").GetInt64(),
             b.GetProperty("otherPaise").GetInt64(), b.GetProperty("discountPaise").GetInt64(), b.GetProperty("gstPaise").GetInt64(), b.GetProperty("totalPaise").GetInt64(), b.GetProperty("chargedNights").GetInt32(),
-            b.GetProperty("paidPaise").GetInt64(), b.GetProperty("legacy").GetBoolean())).ToList();
+            b.GetProperty("paidPaise").GetInt64(), b.GetProperty("legacy").GetBoolean()) { LegacyFy = S(b, "legacyFy") }).ToList();
         var receipts = i.GetProperty("receipts").EnumerateArray().Select(r => new AnReceipt(S(r, "id")!, S(r, "bill")!, S(r, "date")!, S(r, "method")!, r.GetProperty("amountPaise").GetInt64(), r.GetProperty("legacy").GetBoolean())).ToList();
         var cv = i.GetProperty("covidWindow");
-        return new AnInput(rooms, stays, bills, receipts, S(i, "asOf")!, S(i, "legacyUntil")!, S(cv, "from")!, S(cv, "to")!);
+        var halls = i.TryGetProperty("halls", out var hs) ? hs.EnumerateArray().Select(h => new AnHall(S(h, "id")!, S(h, "date")!, h.GetProperty("netPaise").GetInt64(), h.GetProperty("gstPaise").GetInt64(), h.GetProperty("totalPaise").GetInt64(),
+            h.GetProperty("paidPaise").GetInt64(), S(h, "legacyFy"), h.GetProperty("legacy").GetBoolean())).ToList() : [];
+        var rc = i.TryGetProperty("rateChanges", out var rcs) ? rcs.EnumerateArray().Select(c => new AnRateChange(S(c, "stay")!, S(c, "date")!, S(c, "room")!, c.GetProperty("fromPaise").GetInt64(), c.GetProperty("toPaise").GetInt64(), S(c, "reason"))).ToList() : null;
+        return new AnInput(rooms, stays, bills, receipts, S(i, "asOf")!, S(i, "legacyUntil")!, S(cv, "from")!, S(cv, "to")!) { Halls = halls, RateChanges = rc };
     }
 
     private static readonly Dictionary<string, Func<AnInput, AnParams, ReportResult>> Selectors = new()
@@ -38,12 +39,30 @@ public sealed class StudyParityTests
     [Fact]
     public void All_nine_selectors_equal_the_prototype_tables_on_the_FY26_fixture()
     {
-        using var doc = Load();
-        var input = ReadInput(doc.RootElement.GetProperty("input"));
         Assert.Equal(9, Selectors.Count);
-        foreach (var (id, fn) in Selectors)
+        CompareWithPrototype("fy26-parity.json", Selectors, id => id == "rpt.study.index-vs-base" ? new AnParams(Fy: "2026-27", BaseFy: "2018-19") : new AnParams(Fy: "2026-27"));
+    }
+
+    // SF3-A2 fix round: a second, synthetic case (one hall bill, a legacy_fy that differs from the bill date, rate-change events incl. "-> 0", a stay with a zero bill and a note,
+    // a stay with two notes) written by the prototype stream stream-meas-study-a; a rule changed on one side only fails here.
+    [Fact]
+    public void The_SF3_A2_rules_give_the_same_tables_on_both_sides()
+    {
+        var six = Selectors.Where(k => k.Key is "rpt.study.revenue-monthly" or "rpt.study.year-comparison" or "rpt.study.occupancy-history" or "rpt.study.rooms-and-rates" or "rpt.study.zero-rate-complimentary" or "rpt.study.receivables-bad-debt").ToList();
+        Assert.Equal(6, six.Count);
+        CompareWithPrototype("sf3-a2-parity.json", six, _ => new AnParams(Fy: "2025-26"));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MeasStudyA", "sf3-a2-parity.json")));
+        var i = ReadInput(doc.RootElement.GetProperty("input"));
+        Assert.Single(i.Halls); Assert.Equal(4, i.RateChanges!.Count); Assert.Contains(i.Bills, b => b.LegacyFy == "2024-25");   // the case really carries the new inputs
+    }
+
+    private static void CompareWithPrototype(string file, IEnumerable<KeyValuePair<string, Func<AnInput, AnParams, ReportResult>>> selectors, Func<string, AnParams> paramsOf)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MeasStudyA", file)));
+        var input = ReadInput(doc.RootElement.GetProperty("input"));
+        foreach (var (id, fn) in selectors)
         {
-            var p = id == "rpt.study.index-vs-base" ? new AnParams(Fy: "2026-27", BaseFy: "2018-19") : new AnParams(Fy: "2026-27");
+            var p = paramsOf(id);
             var got = fn(input, p).Sections!;
             var want = doc.RootElement.GetProperty("expected").GetProperty(id).EnumerateArray().ToList();
             Assert.Equal(want.Select(w => S(w, "key")), got.Select(g => g.Key));

@@ -192,4 +192,24 @@ export function register({test,assert}){
     writeFileSync(new URL('../../08 Production/tests/Hcc.Reporting.Tests/MeasStudyA/fy26-parity.json',import.meta.url),JSON.stringify({params,input:inp,expected})+'\n');
     assert.equal(Object.keys(expected).length,9);
   });
+
+  // ── SF3-A2 fix round: a second, synthetic parity case on the new rules (halls, legacy_fy, rate-change events, one stay with a zero bill and a "-> 0" note) ──
+  test(T+'writes the SF3-A2 parity file (halls, legacyFy, rate-change events) for the server twin',()=>{
+    const stayR=(id,from,to,nights,extra={})=>({id,guestKey:'g'+id,room:'101',from,to,nights,ratePaise:200000,source:'Walk-in',status:'Departed',legacy:true,...extra});
+    const billR=(id,stayId,date,room,total,paid,extra={})=>({id,stay:stayId,date,roomChargePaise:room,fnbPaise:0,otherPaise:0,discountPaise:0,gstPaise:total-room,totalPaise:total,chargedNights:2,paidPaise:paid,legacy:true,...extra});
+    const inp={rooms:[{id:'101',type:'Deluxe',inServiceFrom:'2000-01-01'},{id:'102',type:'Deluxe',inServiceFrom:'2000-01-01'}],
+      stays:[stayR('S1','2025-04-01','2025-04-03',2),stayR('S2','2025-05-01','2025-05-03',2),stayR('S3','2025-07-01','2025-07-03',2)],
+      bills:[billR('LB1','S1','2025-04-03',3800000,4000000,0,{legacyFy:'2024-25'}),billR('LB2','S2','2025-05-03',0,0,0,{legacyFy:'2025-26'}),billR('LB3','S3','2025-07-03',400000,420000,420000,{legacyFy:'2025-26'})],
+      receipts:[{id:'LR3',bill:'LB3',date:'2025-07-03',method:'Cash',amountPaise:420000,legacy:true}],
+      halls:[{id:'LH1',date:'2025-06-10',netPaise:10000000,gstPaise:1800000,totalPaise:11800000,paidPaise:10000000,legacyFy:'2025-26',legacy:true}],
+      rateChanges:[{stay:'S1',date:'2025-04-03',room:'101',fromPaise:320000,toPaise:300000,reason:'negotiated'},{stay:'S2',date:'2025-05-03',room:'101',fromPaise:200000,toPaise:0},
+        {stay:'S3',date:'2025-07-03',room:'101',fromPaise:200000,toPaise:0},{stay:'S3',date:'2025-07-03',room:'101',fromPaise:150000,toPaise:0}],
+      asOf:'2026-10-24',legacyUntil:'2026-10-30',covidWindow:{from:'2020-03-01',to:'2021-03-31'}};
+    const params={fy:'2025-26'};
+    const fnMap={'rpt.study.revenue-monthly':M.revenueMonthly,'rpt.study.year-comparison':M.yearComparison,'rpt.study.occupancy-history':M.occupancyHistory,'rpt.study.rooms-and-rates':M.roomsAndRates,
+      'rpt.study.zero-rate-complimentary':M.zeroRateComplimentary,'rpt.study.receivables-bad-debt':M.receivablesBadDebt};
+    const expected=Object.fromEntries(Object.entries(fnMap).map(([id,fn])=>[id,fn(inp,params).sections.map(s=>({key:s.key,columns:s.columns.map(c=>c.key),rows:s.rows.map(x=>({kind:x.kind,cells:x.cells}))}))]));
+    writeFileSync(new URL('../../08 Production/tests/Hcc.Reporting.Tests/MeasStudyA/sf3-a2-parity.json',import.meta.url),JSON.stringify({params,input:inp,expected})+'\n');
+    const z=fnMap['rpt.study.zero-rate-complimentary'](inp,params);assert.equal(rowsOf(z,'zero-events').length,2,'stays S2 and S3, one row each');assert.equal(cell(z,'zero-by-fy-category',0,'c_Zero rate'),3,'three "-> 0" notes');
+  });
 }
