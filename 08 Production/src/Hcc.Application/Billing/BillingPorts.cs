@@ -143,6 +143,9 @@ public interface IBillingStore
     /// <summary>SF2B-INV (SFQ-8 with SFQ-5): the ids of this folio's charges that belong to a moved-away pair (original or reversal in bill.charge_move), read in the command transaction; empty for a store without moves.</summary>
     Task<IReadOnlySet<long>> MovedAwayChargeIdsAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult<IReadOnlySet<long>>(new HashSet<long>());
 
+    /// <summary>SF3-A1: as <see cref="ChargeMovesAsync(long, CancellationToken)"/> but read inside the command transaction (the invoice print text); empty for a store without moves.</summary>
+    Task<IReadOnlyList<ChargeMoveLink>> ChargeMovesAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyList<ChargeMoveLink>>([]);
+
     /// <summary>SF2B-MEALS20 (SFQ-20): does this folio belong to a stay with more than one live folio? Only a split stay refuses an unnamed adjustment on a mixed-rate folio with no room night; false for a store without folios.</summary>
     Task<bool> IsSplitStayAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult(false);
 
