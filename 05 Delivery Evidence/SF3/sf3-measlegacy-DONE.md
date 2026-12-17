@@ -64,3 +64,40 @@ None of the append-block files. Files outside the A2 row of contract section 3, 
 
 ## Hand-back checks
 Line endings: `git diff --stat` equals `git diff --stat --ignore-cr-at-eol` on every commit. No run is going. Temp files: the scratch copy of the base code used for the golden before-run is removed (its `node_modules` junction was removed first, `fixwave-a` untouched). The `node_modules` junction of this worktree is in place. No legacy personal data in any committed file (synthetic rows, yearly totals only).
+
+## Fix round (18 Dec 2026, after the Opus audit `sf3-measlegacy-AUDIT.md`)
+
+| # | Finding | What was done |
+|---|---|---|
+| 1 | Zero-rate double count | One stay row and one expected charge per stay, same rule on both sides (`legacy-zero.ts`, `LegacyZero.cs`): a "-> 0" note on a stay that already has a stay-loop event, or an earlier note event, is marked a duplicate. Duplicates still count in `Zero by FY and category` (so the `Zero rate` column equals the workbook) but add no row to the stay-level tables (zero events, by month, by room, reasons, vs receipts, the events-by-FY chart) and no second expected charge to estimates A, B, C. The `Total` column of the category table stays the sum of its three columns, so a stay with a zero bill and a note shows 1 + 1 = 2 there. Tests: prototype `[SF3-A2] 3b` (zero bill + note: one row, A = C = Rs 4,000.00 not 8,000.00) and `3c` (two notes: count 2, expected once); C# `SF3_A2_one_stay_with_a_zero_bill...` and `..._two_to_zero_notes...`. Golden zero-rate re-measured: 10 of 10 equal the workbook, unchanged. |
+| 2 | Receivables Summary by FY | Halls rows now sit after the rooms `Total`, then `Halls total` (subtotal) and `Total incl. halls`; the halls share is computed (share of the halls subtotal), not null; rooms rows and the rooms Total are unchanged. Nothing is added when no halls are loaded. One assertion block in prototype test 1 and C# test 1. |
+| 3 | Parity coverage | Second synthetic case `08 Production/tests/Hcc.Reporting.Tests/MeasStudyA/sf3-a2-parity.json`, written by `stream-meas-study-a` (one hall bill, bill dated 3 Apr 2025 numbered 2024-25, four rate-change events of which three "-> 0": the finding-1 stay and a stay with two notes) and read by `StudyParityTests.The_SF3_A2_rules_give_the_same_tables_on_both_sides` (six selectors, every cell). `ReadInput` now reads `halls`, `rateChanges` and `legacyFy`. `fy26-parity.json` is unchanged (no diff). |
+| 4 | golden-diff text | Literal tab removed; "Expected differences" table rewritten from the measurement (eight bills numbered 2025-26 dated in 2026-27, Rs 1,05,602.00, move from 2026-27 to 2025-26; 2024-25 does not move; the unpaid Rs 5,500.00 hall bill of 2025-26 named; halls billed per FY listed). |
+| 5 | Rooms-only billed | `dryMetrics` entry `billedRooms` (`rpt.study.revenue-monthly`, `^FY summary`, `^Total billed$`). |
+| 6 | Mixed bills | Said under Defaults: on the 13 mixed bills the room part is in the halls line (DEC-199). |
+| 7 | Hall events | Left alone. |
+| 8 | Files outside the A2 row | Listed and accepted under Shared files touched. |
+| 9 | Prototype test 4 | Kept, not claimed as proof of contract test (4); the proof is the measured run. |
+| 10 | Regex copies | Reworded (three copies); one-line pointer added to MEAS-DONE section 5. |
+
+**Goldens:** no report golden moved in this round (`npm test` passes with the five accepted goldens unchanged): the fix changes only cases with a note on a stay that already has an event, or with halls in the receivables summary, and none of the golden fixtures has those. No existing rooms number moved.
+
+**Runs at the head of the fix round (one at a time through `tools\Invoke-Serialized.ps1`):**
+
+| Job | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm test` (4 processes) | 3594/3594 (3591 + 3 new: 3b, 3c, parity writer) |
+| `dotnet build Hcc.slnx -maxcpucount:1` | 0 warnings, 0 errors |
+| Hcc.Meas.Tests | 195/195 (193 + 2) |
+| Hcc.Reporting.Tests | 263/263 (262 + 1 parity case) |
+| Hcc.Legacy.Tests | 38/38 |
+| Hcc.Billing.Tests | 128/128 |
+| Hcc.Invoices.Tests | 63/63 |
+| Legacy golden (extract mode) | room-nights, occupancy, ADR, repeat % ok on all ten FYs; billed and bad debt equal the workbook on all ten FYs, identical to the table above; zero-rate 10 of 10; only the nine hall-event lines mismatch (unchanged) |
+| Mutation, prototype | duplicate rule off (`dup=false`): tests 3b and 3c FAIL (62/64), reverted |
+| Mutation, server | duplicate rule off (`dup = false`): both new C# zero-rate tests FAIL (4 of 6 `Sf3MeasLegacy` pass), reverted |
+
+`npm run build` was not re-run in the fix round (no UI file changed; last OK on bf157d21).
+
+**Not verified:** the zero-rate stay-level tables on the real extract (the golden reads only the `Zero rate` count; on the audit's reading 6 stays have both a zero bill and a note, so those tables lose 6 rows in 4 years); `dotnet test` of the other projects and the full `Hcc.slnx` (the gate's job); `npm run build` in this round; hall events (rough count, owner answer 6).
