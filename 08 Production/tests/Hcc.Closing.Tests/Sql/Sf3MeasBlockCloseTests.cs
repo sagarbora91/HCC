@@ -130,7 +130,7 @@ public sealed class Sf3MeasBlockCloseTests
     }
 
     private static ClosingService WithMeasurements(Hotel h, ICloseMeasurementSource source) =>
-        new(h.Get<ICommandRunner>(), h.Get<IClosingStore>(), h.Get<IReportSource>(), h.Get<IAccessPolicy>(), h.Billing, h.Get<ICloseStepObserver>(), h.Get<TimeProvider>(),
+        new(h.Platform.Commands, h.Get<IClosingStore>(), h.Get<IReportSource>(), h.Get<IAccessPolicy>(), h.Billing, h.Get<ICloseStepObserver>(), h.Get<TimeProvider>(),
             signalSource: h.Get<ICloseSignalSource>(), measurements: source);
 
     private static Task<CommandResult<CloseRunResult>> CloseAsync(ClosingService svc, Hotel h, int who, string? overrideReason) =>

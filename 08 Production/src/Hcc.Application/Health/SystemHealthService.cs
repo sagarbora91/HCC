@@ -147,7 +147,7 @@ public sealed partial class SystemHealthService(ICommandRunner runner, IAccessPo
         var backups = await store.BackupsAsync(ct).ConfigureAwait(false);
         var dbs = databases is null ? null : await databases.ReadAsync(ct).ConfigureAwait(false);
         // SF3-SMALLFIX: the backup check per database (one database without a good backup is not OK even when the other is).
-        var perDb = backups.PerDatabase is null && dbs is null ? null : BackupHealthRules.WithExpected(backups.PerDatabase, dbs?.Select(d => d.Name) ?? []);
+        var perDb = backups.PerDatabase is null && dbs is null ? null : BackupHealthRules.WithExpected(backups.PerDatabase, dbs?.Select(d => d.Kind == "main" ? "Hcc" : d.Name) ?? []); // the main database's runs are recorded as 'Hcc' (migration 4671 default), whatever its server name
         var byDb = perDb?.Select(d => { var (dbOk, detail) = BackupHealthRules.Judge(d); return new DatabaseBackupView(d.Database, dbOk, detail, View(d.LastBackup), d.LastSuccessUtc is { } t ? Utc(t) : null); }).ToList();
         return new SystemHealthView(Utc(clock.GetUtcNow().UtcDateTime), parked.Select(View).ToList(), View(backups.LastBackup),
             backups.LastSuccessUtc is { } ok ? Utc(ok) : null, View(backups.LastRestoreDrill), alerts.EventLog(), dbs,

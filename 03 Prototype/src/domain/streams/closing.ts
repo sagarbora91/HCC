@@ -190,11 +190,11 @@ export function closingPreflight(s:State):PreflightIssue[]{
       items:naDepartedWithKeys(s).map(b=>({label:`Room ${b.room} · ${b.guest} · departed, key card still active`,booking:b.id}))},
     {id:'backup',title:'Backup OK today',hint:'Check the backup (System health): run it again or fix its destination, then close again.',page:'syshealth',
       items:(bk=>bk.ok?[]:[{label:bk.detail,page:'syshealth'}])(naBackupToday(s))},
-    // SF3-SMALLFIX: while the Owner's switch meas.daily.blockClose is ON, open measurement exceptions block the close (not overridable). Off = no items. Server twin: CloseRules.Meas.
-    {id:'meas',title:'Measurement exceptions open',hint:'Resolve the exceptions listed (Measurement reports), or ask the Owner to switch "Day close waits for open measurement exceptions" off in Master configuration.',
-      items:(closingHooks.measReasons?.(s)??[]).map(label=>({label}))},
     {id:'shift',title:'Cash shift reconciled',hint:st==='Submitted'?'The count awaits difference approval.':'Count the drawer and submit the shift.',page:'cashier',
       items:st==='Closed'?[]:[{label:st==='Submitted'?'Count submitted · difference awaiting approval':'Cash shift open · '+money(drawer(s))+' expected',page:'cashier'}]},
+    // SF3-SMALLFIX: while the Owner's switch meas.daily.blockClose is ON, open measurement exceptions block the close (not overridable). Off = no items. Server twin: CloseRules.Meas.
+    ...(closingHooks.measReasons?.(s)?.length?[{id:'meas',title:'Measurement exceptions open',hint:'Resolve the exceptions listed (Measurement reports), or ask the Owner to switch "Day close waits for open measurement exceptions" off in Master configuration.',
+      items:closingHooks.measReasons!(s).map(label=>({label}))}]:[]),
   ];
 }
 export function approvalKindLabel(kind?:string){return !kind?'Discount':kind==='cash-difference'?'Cash difference':kind==='closed-date-correction'?'Closed-date correction':kind[0].toUpperCase()+kind.slice(1);}
