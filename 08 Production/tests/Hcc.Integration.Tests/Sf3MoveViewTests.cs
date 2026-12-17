@@ -77,7 +77,7 @@ public sealed class Sf3MoveViewTests
         // the same literal strings as the prototype's printed folio and the server's folio print (Sf3 prototype test stream-sf3-moveview.mjs); the approver is the Owner, display name "Sagar (Owner)" (fictional demo user)
         var by = await s.ScalarAsync("SELECT display_name FROM plat.app_user WHERE user_id = (SELECT approved_by FROM bill.charge_move WHERE original_charge_id = " + laundry + ")", Ct);
         Assert.Equal("Sagar (Owner)", (string)by!); // the name that prints is the server display name as it is (the prototype prints the part before " · ": "Sagar")
-        var who = (string)by;
+        var who = (string)by!;
         Assert.Equal(1, await Lines(r.FolioA, $"Laundry (Moved to folio B · approved by {who})"));                                                   // the original on A
         Assert.Equal(1, await Lines(r.FolioA, $"Moved to folio B · Laundry (Reversal of the move to folio B · approved by {who})"));               // its reversal
         Assert.Equal(0, await Lines(r.FolioA, "%Moved from folio%"));
