@@ -55,15 +55,25 @@ export async function register({test,M,assert}){
     assert.ok(n0.approver&&n1.approver&&n2.approver,'the approver is known on all three lines');
   });
 
-  test(T+'the printed folio of A prints "Moved to folio B (approved by …)" under the laundry; the reversal says it in its label; B prints "Moved from folio A"; unmoved lines print as before',()=>{
+  test(T+'the printed folio of A prints the words in the server\'s format: "Laundry (Moved to folio B · approved by Sagar)", the reversal "Moved to folio B · Laundry (Reversal of the move to folio B · approved by Sagar)"; B prints "Laundry (Moved from folio A · approved by Sagar)"',()=>{
     const {s,id}=moved();
     const a=descs(s,id,'A'),b=descs(s,id,'B');
-    assert.ok(a.some(d=>/^Laundry · Moved to folio B \(approved by .+\)$/.test(d)),'A: '+JSON.stringify(a));
-    assert.ok(a.some(d=>d==='Moved to folio B · Laundry'),'the reversal keeps its own label, no second suffix: '+JSON.stringify(a));
+    // the same literal strings are pinned on the server side (Sf3MoveViewTests / SplitFolioMoveViewSqlTests, folio print and invoice line)
+    assert.ok(a.includes('Laundry (Moved to folio B · approved by Sagar)'),'A: '+JSON.stringify(a));
+    assert.ok(a.includes('Moved to folio B · Laundry (Reversal of the move to folio B · approved by Sagar)'),'the reversal: '+JSON.stringify(a));
     assert.ok(!a.some(d=>/Moved from folio/.test(d)));
     assert.ok(a.includes('Room service food'),'an unmoved line prints as before');
-    assert.ok(b.some(d=>/^Laundry · Moved from folio A \(approved by .+\)$/.test(d)),'B: '+JSON.stringify(b));
+    assert.ok(b.includes('Laundry (Moved from folio A · approved by Sagar)'),'B: '+JSON.stringify(b));
     assert.ok(!b.some(d=>/Moved to folio/.test(d)));
+  });
+
+  test(T+'an approver who is not a known user prints the words alone, never a raw user id (as the server does)',()=>{
+    const {s,id,lau}=moved(),b=bk(s,id),rev=b.lines.find(l=>l.reversalOf===lau.id);
+    rev.moveApprover='u-unknown-99';
+    const n=M.sfMoveNote(s,b,lau);assert.equal(n.approver,'u-unknown-99');
+    const a=descs(s,id,'A');
+    assert.ok(a.includes('Laundry (Moved to folio B)'),'A: '+JSON.stringify(a));
+    assert.ok(!a.some(d=>d.includes('u-unknown-99')),'no raw id');
   });
 
   test(T+'a stay that never moved a charge prints exactly today\'s text (no suffix anywhere)',()=>{
@@ -71,10 +81,14 @@ export async function register({test,M,assert}){
     for(const f of ['A','B'])assert.ok(!descs(s,id,f).some(d=>/Moved (to|from) folio/.test(d)),'folio '+f);
   });
 
-  test(T+'a moved pair is still no correction or void: neither line is counted by the allowances / voids report',()=>{
+  test(T+'a moved pair is no correction or void: the allowances / voids report has 0 rows for it, and a real discount in the same stay does appear (positive control)',()=>{
     const {s,id}=moved(),b=bk(s,id);
     assert.ok(b.lines.filter(l=>M.sfIsMoveLine(l)).length===2,'the reversal and the new line');
     const rep=M.runReport(s,'owner','rpt.money.allowances-voids',{},{all:true});
-    assert.ok(!JSON.stringify(rep).includes('Moved to folio'),'the pair is not listed as a void');
+    assert.equal(rep.rows.length,0,'the pair is not listed: '+JSON.stringify(rep.rows));
+    const s2=execute(s,'owner',{type:'DISCOUNT',id,amount:10000,reason:'Positive control'});
+    const rep2=M.runReport(s2,'owner','rpt.money.allowances-voids',{},{all:true});
+    assert.ok(rep2.rows.length>=1,'a real discount appears');
+    assert.ok(!JSON.stringify(rep2.rows).includes('Moved to folio'),'and the moved pair still does not');
   });
 }

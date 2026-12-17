@@ -74,12 +74,16 @@ public sealed class Sf3MoveViewTests
         Assert.Equal(1_004_000L, await LongAsync(s, $"SELECT total_paise FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = {r.FolioB}"));
 
         Task<int> Lines(long folio, string like) => s.CountAsync($"SELECT COUNT(*) FROM ivc.invoice_line l JOIN ivc.invoice i ON i.invoice_id = l.invoice_id WHERE i.source_kind = 'folio' AND i.source_id = {folio} AND l.description LIKE N'{like}'", Ct);
-        Assert.Equal(1, await Lines(r.FolioA, "Laundry · Moved to folio B (approved by %"));       // the original on A
-        Assert.Equal(1, await Lines(r.FolioA, "Moved to folio B · Laundry"));                      // its reversal: the label already says it
+        // the same literal strings as the prototype's printed folio and the server's folio print (Sf3 prototype test stream-sf3-moveview.mjs); the approver is the Owner, Sagar (fictional demo user)
+        var by = await s.ScalarAsync("SELECT display_name FROM plat.app_user WHERE user_id = (SELECT approved_by FROM bill.charge_move WHERE original_charge_id = " + laundry + ")", Ct);
+        Assert.Equal("Sagar", ((string)by!).Split(" · ")[0]); // the name that prints is the display name
+        var who = (string)by;
+        Assert.Equal(1, await Lines(r.FolioA, $"Laundry (Moved to folio B · approved by {who})"));                                                   // the original on A
+        Assert.Equal(1, await Lines(r.FolioA, $"Moved to folio B · Laundry (Reversal of the move to folio B · approved by {who})"));               // its reversal
         Assert.Equal(0, await Lines(r.FolioA, "%Moved from folio%"));
-        Assert.Equal(1, await Lines(r.FolioB, "Laundry · Moved from folio A (approved by %"));    // the new line on B
+        Assert.Equal(1, await Lines(r.FolioB, $"Laundry (Moved from folio A · approved by {who})"));                                                // the new line on B
         Assert.Equal(0, await Lines(r.FolioB, "%Moved to folio%"));
-        Assert.Equal(1, await Lines(r.FolioA, "Room service food"));                               // an unmoved line prints as before
+        Assert.Equal(1, await Lines(r.FolioA, "Room service food"));                                                                                 // an unmoved line prints as before
     }
 
     /// <summary>In-house stay, one room night posted on folio A (5 %), a guest folio B (no routes).</summary>
@@ -124,7 +128,7 @@ public sealed class Sf3MoveViewTests
     }
 
     [Fact]
-    public async Task SF3_MOVEVIEW_DecideCreditNote_checks_the_request_again_at_the_approval_one_pending_per_invoice_and_an_expired_one_is_refused_and_posts_nothing()
+    public async Task SF3_MOVEVIEW_DecideCreditNote_refuses_an_expired_request_and_posts_nothing_one_pending_request_per_invoice()
     {
         await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);

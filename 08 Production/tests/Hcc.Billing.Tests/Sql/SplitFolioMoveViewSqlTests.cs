@@ -80,15 +80,17 @@ public class SplitFolioMoveViewSqlTests(BillingDb db) : IClassFixture<BillingDb>
     // ── (1) the words on the invoice ──
 
     [Fact]
-    public void SF3_MOVEVIEW_invoice_text_of_a_moved_pair_original_says_to_new_line_says_from_the_reversal_adds_nothing()
+    public void SF3_MOVEVIEW_invoice_text_of_a_moved_pair_is_the_folio_print_format_on_all_three_lines()
     {
-        IReadOnlyList<ChargeMoveLink> moves = [new ChargeMoveLink(10, 11, 12, "A", "B", 2, "Manager (fictional)")];
-        Assert.Equal(" · Moved to folio B (approved by Manager (fictional))", FolioInvoiceSource.MoveText(moves, 10)); // the original on A
-        Assert.Equal("", FolioInvoiceSource.MoveText(moves, 11));                                                          // its reversal: the label "Moved to folio B · …" says it
-        Assert.Equal(" · Moved from folio A (approved by Manager (fictional))", FolioInvoiceSource.MoveText(moves, 12)); // the new line on B
-        Assert.Equal("", FolioInvoiceSource.MoveText(moves, 99));                                                          // a line that never moved
+        // the same literal strings as DocumentBuilders.Folio (Label + " (" + MoveNote + ")") and the prototype's folio print (tests/stream-sf3-moveview.mjs)
+        IReadOnlyList<ChargeMoveLink> moves = [new ChargeMoveLink(10, 11, 12, "A", "B", 2, "Sagar")];
+        Assert.Equal(" (Moved to folio B · approved by Sagar)", FolioInvoiceSource.MoveText(moves, 10));                      // the original on A
+        Assert.Equal(" (Reversal of the move to folio B · approved by Sagar)", FolioInvoiceSource.MoveText(moves, 11));      // its reversal (label "Moved to folio B · Laundry" + this)
+        Assert.Equal(" (Moved from folio A · approved by Sagar)", FolioInvoiceSource.MoveText(moves, 12));                   // the new line on B
+        Assert.Equal("", FolioInvoiceSource.MoveText(moves, 99));                                                             // a line that never moved
         IReadOnlyList<ChargeMoveLink> noName = [new ChargeMoveLink(10, 11, 12, "A", "B", 2, null)];
-        Assert.Equal(" · Moved to folio B", FolioInvoiceSource.MoveText(noName, 10)); // no approver name known: the words alone
+        Assert.Equal(" (Moved to folio B)", FolioInvoiceSource.MoveText(noName, 10)); // no approver name known: the words alone
+        Assert.Equal(" (Reversal of the move to folio B)", FolioInvoiceSource.MoveText(noName, 11));
         Assert.Equal("", FolioInvoiceSource.MoveText([], 10));
     }
 
@@ -137,32 +139,44 @@ public class SplitFolioMoveViewSqlTests(BillingDb db) : IClassFixture<BillingDb>
 
     // ── (3) two companies, two moves in opposite directions ──
 
-    [Fact]
-    public async Task SF3_MOVEVIEW_two_company_folios_two_moves_in_opposite_directions_at_once_finish_without_a_deadlock_and_keep_the_totals()
+    private async Task<(Rig Rig, long Rid, long Fb, long Fc, long OnB, long OnC, int SeqB, int SeqC)> TwoCompaniesAsync()
     {
+        var rig = NewRig();
+        var (rid, fa) = await db.NewFolioAsync("InHouse", BillingDb.Day, BillingDb.Day.AddDays(3));
+        db.Stays[rid] = (fa, 300_000);
+        var fb = (await rig.Folios.OpenAsync(Ctx(SplitFolioService.OpOpen), new OpenFolioRequest(rid, "company", await CompanyAsync("Deccan Agro"), null, null, null, [], null), Ct)).Value.FolioId;
+        var fc = (await rig.Folios.OpenAsync(Ctx(SplitFolioService.OpOpen), new OpenFolioRequest(rid, "company", await CompanyAsync("Marathwada Steel"), null, null, null, [], null), Ct)).Value.FolioId;
+        var onB = await ChargeAsync(rig, fb, "Laundry B", 50_000, "laundry");
+        var onC = await ChargeAsync(rig, fc, "Laundry C", 70_000, "laundry");
+        var seqB = (int)await db.LongAsync("SELECT folio_seq FROM bill.folio WHERE folio_id = @f", ("@f", SqlDbType.BigInt, fb));
+        var seqC = (int)await db.LongAsync("SELECT folio_seq FROM bill.folio WHERE folio_id = @f", ("@f", SqlDbType.BigInt, fc));
+        return (rig, rid, fb, fc, onB, onC, seqB, seqC);
+    }
+
+    private Task<long> StayTotalAsync(long rid) => db.LongAsync("SELECT COALESCE(SUM(c.amount_paise + c.tax_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = @r", ("@r", SqlDbType.BigInt, rid));
+
+    /// <summary>Every charge_move row of the stay joins all three charges (original, reversal, new line) and the new line sits on the move's target folio.</summary>
+    private Task<long> WholeMovesAsync(long rid) => db.LongAsync("""
+        SELECT COUNT(*) FROM bill.charge_move m
+          JOIN bill.charge o ON o.charge_id = m.original_charge_id
+          JOIN bill.charge r ON r.charge_id = m.reversal_charge_id AND r.reverses_charge_id = o.charge_id
+          JOIN bill.charge n ON n.charge_id = m.new_charge_id AND n.folio_id = m.to_folio_id
+         WHERE m.reservation_id = @r;
+        """, ("@r", SqlDbType.BigInt, rid));
+
+    [Fact]
+    public async Task SF3_MOVEVIEW_two_company_moves_in_opposite_directions_at_once_are_serialised_by_the_stay_lock_both_finish_and_keep_the_totals()
+    {
+        // The stay lock (taken first by every move and approval: stay, then folio, then approval) is what serialises two moves of one stay; a folio-order deadlock cannot arise.
         for (var round = 0; round < 4; round++)
         {
-            var rig = NewRig();
-            var (rid, fa) = await db.NewFolioAsync("InHouse", BillingDb.Day, BillingDb.Day.AddDays(3));
-            db.Stays[rid] = (fa, 300_000);
-            var fb = (await rig.Folios.OpenAsync(Ctx(SplitFolioService.OpOpen), new OpenFolioRequest(rid, "company", await CompanyAsync("Deccan Agro"), null, null, null, [], null), Ct)).Value.FolioId;
-            var fc = (await rig.Folios.OpenAsync(Ctx(SplitFolioService.OpOpen), new OpenFolioRequest(rid, "company", await CompanyAsync("Marathwada Steel"), null, null, null, [], null), Ct)).Value.FolioId;
-            var onB = await ChargeAsync(rig, fb, "Laundry B", 50_000, "laundry");
-            var onC = await ChargeAsync(rig, fc, "Laundry C", 70_000, "laundry");
-            var total = await db.LongAsync("SELECT COALESCE(SUM(c.amount_paise + c.tax_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = @r", ("@r", SqlDbType.BigInt, rid));
-            var seqB = (int)await db.LongAsync("SELECT folio_seq FROM bill.folio WHERE folio_id = @f", ("@f", SqlDbType.BigInt, fb));
-            var seqC = (int)await db.LongAsync("SELECT folio_seq FROM bill.folio WHERE folio_id = @f", ("@f", SqlDbType.BigInt, fc));
-
+            var (rig, rid, _, _, onB, onC, seqB, seqC) = await TwoCompaniesAsync();
+            var total = await StayTotalAsync(rid);
             var gate = new TaskCompletionSource();
             async Task<string> MoveAsync(long charge, int toSeq)
             {
                 await gate.Task;
-                try
-                {
-                    var r = await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), new MoveFolioChargeRequest(rid, charge, toSeq, "Companies swap their laundry"), Ct);
-                    return r.Value.Status;
-                }
-                catch (HccException) { return "Refused"; } // a typed refusal is allowed; a deadlock victim (SqlException 1205) is not and fails the test
+                return (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), new MoveFolioChargeRequest(rid, charge, toSeq, "Companies swap their laundry"), Ct)).Value.Status; // a refusal or a deadlock victim throws and fails the test
             }
 
             var t1 = Task.Run(() => MoveAsync(onB, seqC), Ct);
@@ -170,14 +184,31 @@ public class SplitFolioMoveViewSqlTests(BillingDb db) : IClassFixture<BillingDb>
             gate.SetResult();
             var results = await Task.WhenAll(t1, t2);
 
-            Assert.All(results, r => Assert.True(r is "Moved" or "Refused", r));
-            Assert.Contains("Moved", results); // the stay lock serialises them: at least the first one completes
-            Assert.Equal(total, await db.LongAsync("SELECT COALESCE(SUM(c.amount_paise + c.tax_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = @r", ("@r", SqlDbType.BigInt, rid)) );
-            // every charge_move row is whole: original, reversal and new line exist and the new line sits on the target folio
-            Assert.Equal(0L, await db.LongAsync("""
-                SELECT COUNT(*) FROM bill.charge_move m JOIN bill.charge n ON n.charge_id = m.new_charge_id
-                 WHERE m.reservation_id = @r AND n.folio_id <> m.to_folio_id;
-                """, ("@r", SqlDbType.BigInt, rid)));
+            Assert.Equal(["Moved", "Moved"], results); // two independent, legal moves: after serialising, both complete
+            Assert.Equal(total, await StayTotalAsync(rid));
+            Assert.Equal(2L, await WholeMovesAsync(rid)); // both rows join original, reversal and new line, the new line on the target folio
         }
+    }
+
+    [Fact]
+    public async Task SF3_MOVEVIEW_a_move_waits_while_another_transaction_holds_the_stay_lock_and_then_completes()
+    {
+        var (rig, rid, _, _, onB, _, _, seqC) = await TwoCompaniesAsync();
+        await using var holder = new Microsoft.Data.SqlClient.SqlConnection(db.Options.ConnectionString);
+        await holder.OpenAsync(Ct);
+        await using var tx = (Microsoft.Data.SqlClient.SqlTransaction)await holder.BeginTransactionAsync(Ct);
+        await using (var hold = holder.CreateCommand())
+        {
+            hold.Transaction = tx;
+            hold.CommandText = "SELECT COUNT(*) FROM bill.folio WITH (UPDLOCK, HOLDLOCK) WHERE reservation_id = @r;"; // what LockStayAsync takes
+            hold.Parameters.Add("@r", SqlDbType.BigInt).Value = rid;
+            await hold.ExecuteScalarAsync(Ct);
+        }
+
+        var move = Task.Run(async () => (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), new MoveFolioChargeRequest(rid, onB, seqC, "Waits for the stay lock"), Ct)).Value.Status, Ct);
+        Assert.False(move.Wait(TimeSpan.FromSeconds(2), Ct), "the move must wait while the stay lock is held elsewhere"); // 2 s of waiting: the command timeout is 30 s
+        await tx.CommitAsync(Ct);
+        Assert.Equal("Moved", await move.WaitAsync(TimeSpan.FromSeconds(25), Ct));
+        Assert.Equal(1L, await WholeMovesAsync(rid));
     }
 }

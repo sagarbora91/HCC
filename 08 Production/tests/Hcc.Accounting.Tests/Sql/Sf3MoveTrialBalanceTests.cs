@@ -95,7 +95,6 @@ public sealed class Sf3MoveTrialBalanceTests
         Assert.Equal((170_000L, 15_000L), await FolioAsync(db, s.FolioA));
         Assert.Equal((900_000L, 45_000L), await FolioAsync(db, s.FolioB));
         var before = await ReadAsync(db, s, detail: false);
-        var beforeDetail = await ReadAsync(db, s, detail: true);
         Assert.True(before.Balanced && before.AllVouchersBalanced);
         Assert.Contains(before.Rows, r => r.Account == "1100" && r.Debit == 1_130_000L); // the receivable control: the unsplit control, 11,300.00
 
@@ -117,7 +116,6 @@ public sealed class Sf3MoveTrialBalanceTests
             await db.LongAsync("SELECT tax_paise FROM bill.charge WHERE charge_id = @c", ("@c", SqlDbType.BigInt, newLine)))); // the laundry keeps 18 % on B
 
         var after = await ReadAsync(db, s, detail: false);
-        var afterDetail = await ReadAsync(db, s, detail: true);
         Assert.True(after.Balanced && after.AllVouchersBalanced);
         // the move is a reversal (Dr) plus an identical line (Cr): the period movement of an account grows by the pair, its closing balance does not
         static List<(string Account, long Net)> Net(List<(string Account, long Debit, long Credit)> rows) => [.. rows.Select(r => (r.Account, r.Debit - r.Credit))];
@@ -126,9 +124,13 @@ public sealed class Sf3MoveTrialBalanceTests
         Assert.Contains(Net(after.Rows), r => r.Account == "4100" && r.Net == -170_000L ); // the laundry and the food stay in their revenue ledger, the nights in 4000
         Assert.Contains(Net(after.Rows), r => r.Account == "2110" && r.Net == -30_000L);
         Assert.Contains(Net(after.Rows), r => r.Account == "2120" && r.Net == -30_000L);
-        // the party level: the total owed by all parties is unchanged; a charge voucher posts to the guest ledger whatever the folio's payer, so the party
-        // split of the receivable is read from the detail rows (a move never changes their total)
-        long Total(List<(string Account, long Debit, long Credit)> rows) => rows.Where(r => r.Account.StartsWith("1100", StringComparison.Ordinal)).Sum(r => r.Debit - r.Credit);
-        Assert.Equal(Total(beforeDetail.Rows), Total(afterDetail.Rows));
+        // the move reached the books: the period movement of each account grew by exactly the pair (reversal one side, identical line the other), so net-equal + gross-grew = "posted, and nets to nil"
+        // (a charge voucher carries no party, so the receivable's party split is not visible here: see the DONE file, DEC-306 note)
+        long Gross(List<(string Account, long Debit, long Credit)> rows, string account, bool debit) => rows.Where(r => r.Account == account).Sum(r => debit ? r.Debit : r.Credit);
+        foreach (var (account, pair) in new[] { ("1100", 59_000L), ("4100", 50_000L), ("2110", 4_500L), ("2120", 4_500L) })
+        {
+            Assert.Equal(pair, Gross(after.Rows, account, debit: true) - Gross(before.Rows, account, debit: true));
+            Assert.Equal(pair, Gross(after.Rows, account, debit: false) - Gross(before.Rows, account, debit: false));
+        }
     }
 }

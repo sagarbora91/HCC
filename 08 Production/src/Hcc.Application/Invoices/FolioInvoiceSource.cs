@@ -61,14 +61,16 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
         return new InvoiceSourceDocument(FolioKind, f.FolioId, party.PublicNo, party.GuestName, party.Arrival, party.Departure, source);
     }
 
-    /// <summary>SF3-A1 (SFQ-5): the words a printed invoice adds to a moved charge, as the prototype's sfMoveDocSuffix: the original reads "Moved to folio B", the new line
-    /// "Moved from folio A", each with the approver's name when known; the move's reversal already starts "Moved to folio B ·" in its own label.</summary>
+    /// <summary>SF3-A1 (SFQ-5): the words a printed invoice adds to a moved charge, the same as the folio print (<c>DocumentBuilders.Folio</c>) and the prototype's sfMoveDocSuffix:
+    /// <c>Label (Moved to folio B · approved by X)</c>, <c>Label (Moved from folio A · approved by X)</c> and on the reversal <c>(Reversal of the move to folio B · approved by X)</c>;
+    /// the approver is left out when no name is known.</summary>
     public static string MoveText(IReadOnlyList<ChargeMoveLink> moves, long chargeId)
     {
-        string By(ChargeMoveLink m) => m.ApprovedByName is { Length: > 0 } n ? " (approved by " + n + ")" : "";
-        if (moves.FirstOrDefault(x => x.OriginalChargeId == chargeId) is { } o) return $" · Moved to folio {o.ToLetter}{By(o)}";
-        if (moves.Any(x => x.ReversalChargeId == chargeId)) return "";
-        return moves.FirstOrDefault(x => x.NewChargeId == chargeId) is { } n2 ? $" · Moved from folio {n2.FromLetter}{By(n2)}" : "";
+        ArgumentNullException.ThrowIfNull(moves);
+        static string Wrap(string words, ChargeMoveLink m) => " (" + words + (m.ApprovedByName is { Length: > 0 } n ? " · approved by " + n : "") + ")";
+        if (moves.FirstOrDefault(x => x.OriginalChargeId == chargeId) is { } o) return Wrap($"Moved to folio {o.ToLetter}", o);
+        if (moves.FirstOrDefault(x => x.ReversalChargeId == chargeId) is { } r) return Wrap($"Reversal of the move to folio {r.ToLetter}", r);
+        return moves.FirstOrDefault(x => x.NewChargeId == chargeId) is { } n2 ? Wrap($"Moved from folio {n2.FromLetter}", n2) : "";
     }
 
     /// <summary>SF2B-MEALS20 (SFQ-20): line-by-line facts of this folio's invoice (see <see cref="CreditAdjustContext"/>): the lines to name on a split stay's mixed-rate folio with no room night,
