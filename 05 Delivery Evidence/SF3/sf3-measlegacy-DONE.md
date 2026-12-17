@@ -130,3 +130,28 @@ Line endings: `git diff --stat` equals `git diff --stat --ignore-cr-at-eol` on e
 Hcc.Legacy, Hcc.Billing and Hcc.Invoices were not re-run (no loader touched in this round; they last passed in fix round 1: 38, 128, 63).
 
 **Not verified:** the stay-level tables through `SqlAnalyticsInputSource` on SQL (no `lgc` data on this PC; the real-extract run uses the harness loader, which follows the server loader's rules); `npm run build` (no UI file changed); the other `dotnet test` projects and the full `Hcc.slnx` (the gate); hall events (rough count).
+
+## Fix round 3 (18 Dec 2026, after AUDIT3 finding 17; notes 18 and 19)
+
+**17. Estimate B for note rows.** A row that comes from a "-> 0" note now carries a shortfall when its stay has a bill: expected charge minus the stay's billed room charge, never below 0 (same rule on `legacy-zero.ts` and `LegacyZero.cs`; the kept row's shortfall was already recomputed in fix round 2). Tests: prototype `[SF3-A2] 3e` and C# `SF3_A2_a_note_row_whose_stay_has_a_bill_has_a_shortfall_in_estimate_B` (expected Rs 4,000.00 x 2 stays, billed Rs 1,000.00 and Rs 9,000.00: A = Rs 8,000.00, B = Rs 3,000.00 with the floor at 0, C = 0). Stay S5 (rate Rs 2,000.00, 2 nights, billed room charge Rs 1,000.00, note "2000 -> 0") added to `sf3-a2-parity.json`, so both twins are compared cell by cell on it.
+
+**Real extract (prototype selectors, totals only, ten FYs):** estimate B = **Rs 1,36,933.81** (fix round 2: Rs 9,638.00; the auditor expected about Rs 1,36,934). Estimate A Rs 14,03,621.39, estimate C Rs 9,638.00, 454 zero-event rows and the `Zero rate` count (10 of 10 against the workbooks) did not move.
+
+**Mutation checks:** shortfall of note rows forced to 0: prototype `3e` FAILS (85 of 86 pass); server test FAILS (7 of 8 pass); both reverted.
+
+**Notes left as they are, as asked:** 18 the server builds its `kept` map with `ToDictionary` (throws on a duplicate stay id) while the prototype's `Map` keeps the last one; stay ids are unique by construction (26,981 of 26,981 on the extract), so it cannot happen today. 19 the parity case compares section keys, column keys, row kinds and cell values, not labels or titles (the goldens pin the prototype's texts; nothing pins the server's); this is how the parity test was designed.
+
+**Runs at the head (one at a time through `tools\Invoke-Serialized.ps1`):**
+
+| Job | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm test` (4 processes) | 3596/3596 (3595 + 1 new, 3e); no golden moved, none accepted |
+| `dotnet build Hcc.slnx -maxcpucount:1` | 0 warnings, 0 errors |
+| Hcc.Meas.Tests | 197/197 (196 + 1) |
+| Hcc.Reporting.Tests | 263/263 (parity case grown by S5) |
+| Legacy golden (extract mode) | 71 lines ok; zero-rate 10 of 10, billed and bad debt unchanged; only the nine hall-event lines mismatch |
+
+One slip on the way: the first commit of this round put a comment in front of `evs.push(ev);` in `legacy-zero.ts` and swallowed it (five prototype tests failed). It was caught by the quick stream run, my half-started check chain was stopped, the line was restored in the next commit, and every figure above is from the run after that.
+
+**Not verified:** the zero-rate tables through `SqlAnalyticsInputSource` on SQL (no `lgc` data on this PC); `npm run build` (no UI file changed); Hcc.Legacy / Billing / Invoices (no loader touched; last green in fix round 1); the other projects and the full `Hcc.slnx` (the gate).
