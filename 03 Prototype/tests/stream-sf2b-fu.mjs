@@ -131,6 +131,7 @@ export function renderBar(s:any,uid:string,id:string,folio:string){
   test(T+'sfCapInput: empty = none; 2000 and 2,000 = 200000 paise; zero, signs, decimals and words are bad with the SF_CAP_AMOUNT text',()=>{
     assert.deepEqual(L.sfCapInput(''),{kind:'none'});assert.deepEqual(L.sfCapInput('   '),{kind:'none'});assert.deepEqual(L.sfCapInput(undefined),{kind:'none'});
     assert.deepEqual(L.sfCapInput('2000'),{kind:'set',paise:200000});
+    assert.equal(L.sfCapInput('99999999999999999').kind,'bad','a value beyond the safe integer range is refused with the same text (audit note 9)');
     assert.deepEqual(L.sfCapInput('2,000'),{kind:'set',paise:200000});
     assert.deepEqual(L.sfCapInput(' 1,50,000 '),{kind:'set',paise:15000000},'Indian commas and spaces are ignored');
     for(const bad of ['0','00','-5','12.5','abc','2000rs','1e3','₹2000','0,0'])assert.deepEqual(L.sfCapInput(bad),{kind:'bad',text:X.SF_CAP_AMOUNT_TEXT},`"${bad}" is bad`);
