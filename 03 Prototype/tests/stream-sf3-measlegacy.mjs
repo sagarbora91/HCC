@@ -96,6 +96,13 @@ export function register({test,assert}){
     assert.equal(sec(r,'series.events-by-fy').rows.find(x=>x.cells.label==='2025-26').cells.value,1,'chart counts the stay once');
   });
 
+  test(T+'3d a stay whose own rate is 0 after the change: the kept row takes the first non-zero A of its "-> 0" notes (expected charge Rs 4,000.00, not Rs 0)',()=>{
+    const i=mini({stays:[stay('S1','2025-05-01','2025-05-03',{ratePaise:0})],bills:[bill('LB1','S1','2025-05-03',0,0,0)],rateChanges:[{stay:'S1',date:'2025-05-03',room:'101',fromPaise:200000,toPaise:0}]});
+    const r=M.zeroRateComplimentary(i,{fy:'2025-26'});
+    assert.equal(rows(r,'zero-events').length,1);assert.equal(rows(r,'zero-events')[0].cells.expected,400000);
+    const g=rows(r,'revenue-given-up').map(x=>x.cells.amount);assert.equal(g[0],400000,'A');assert.equal(g[1],400000,'B: shortfall against the zero bill');assert.equal(g[2],400000,'C');
+  });
+
   test(T+'3c one stay with two "-> 0" notes: Zero rate count 2, expected charge once',()=>{
     const i=mini({stays:[stay('S1','2025-05-01','2025-05-03')],bills:[bill('LB1','S1','2025-05-03',400000,420000,420000)],
       rateChanges:[{stay:'S1',date:'2025-05-03',room:'101',fromPaise:200000,toPaise:0},{stay:'S1',date:'2025-05-03',room:'101',fromPaise:150000,toPaise:0}]});

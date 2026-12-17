@@ -20,11 +20,13 @@ export const zeroRateComplimentary:AnalyticsSelector=(i,p)=>{
     const exp=s.ratePaise*nightsOf(s);
     evs.push({stay:s,bill:b,cat:s.complimentary?'Complimentary':zeroBill?'Zero room charge':'Zero rate',date:b?.date??s.to,expected:exp,short:b?Math.max(0,exp-b.roomChargePaise):0});
   }
-  const seen=new Set(evs.map(e=>e.stay.id)); // SF3-A2 fix round: one stay row and one expected charge per stay; a further "-> 0" note only adds to the Zero rate count
+  const kept=new Map<string,Ev>(evs.map(e=>[e.stay.id,e])),seen=new Set(kept.keys()); // SF3-A2 fix round: one stay row and one expected charge per stay; a further "-> 0" note only adds to the Zero rate count
   for(const c of rcs??[]){ // one 'Zero rate' event per "-> 0" edit, dated as the workbook (check-out date, arrival when none)
     if(c.toPaise!==0)continue;const s=st.get(c.stay)??{id:c.stay,guestKey:'',room:c.room,from:c.date,to:c.date,nights:1,ratePaise:c.fromPaise,source:'',status:'Departed',legacy:true}; // a stay the rooms study leaves out (hall stay) still counts, as in the workbook
     const dup=seen.has(s.id);seen.add(s.id);
-    evs.push({stay:s,bill:billOf.get(s.id),cat:'Zero rate',date:c.date,expected:c.fromPaise*nightsOf(s),short:0,dup});
+    const ev:Ev={stay:s,bill:billOf.get(s.id),cat:'Zero rate',date:c.date,expected:c.fromPaise*nightsOf(s),short:0,dup};evs.push(ev);
+    if(!dup)kept.set(s.id,ev);
+    else{const k=kept.get(s.id);if(k&&k.expected===0&&c.fromPaise>0){k.expected=c.fromPaise*nightsOf(k.stay);k.short=k.bill?Math.max(0,k.expected-k.bill.roomChargePaise):0;}} // SF3-A2 fix round 2: a legacy stay carries the rate after the change (0), so the kept row takes the first non-zero A of its "-> 0" notes
   }
   const cats=['Complimentary','Zero room charge','Zero rate'];
   const sv=evs.filter(e=>!e.dup); // stay level: one row / one expected charge per stay (byCat below counts every event)
@@ -40,17 +42,17 @@ export const zeroRateComplimentary:AnalyticsSelector=(i,p)=>{
     inFy.map(e=>row({stay:e.stay.id,date:e.date,room:e.stay.room,category:e.cat,nights:nightsOf(e.stay),expected:e.expected,billed:e.bill?.roomChargePaise??0,received:e.bill?.paidPaise??0})));
   const zb=tbl('zero-bills','Zero room-charge bills by FY',[T('fy','FY'),I('bills','Bills'),I('zero','Zero room-charge bills'),P('share','Share %')],
     fys.map(f=>{const bs=i.bills.filter(b=>fyOf(b.date)===f.fy);const z=bs.filter(b=>b.roomChargePaise===0).length;return row({fy:fyLabel(f.fy),bills:bs.length,zero:z,share:pct1(z,bs.length)});}));
-  const byCat=tbl('zero-by-fy-category','Zero by FY and category',[T('fy','FY'),...cats.map(c=>I('c_'+c,c)),I('total','Total')],
+  const byCat=tbl('zero-by-fy-category','Zero by FY and category',[T('fy','FY'),...cats.map(c=>I('c_'+c,c)),I('total','Total entries')],
     fys.map(f=>{const es=evs.filter(e=>fyOf(e.date)===f.fy);return row({fy:fyLabel(f.fy),...Object.fromEntries(cats.map(c=>['c_'+c,es.filter(e=>e.cat===c).length])),total:es.length});}));
   const months=sortedUnique(sv.map(e=>monthOf(e.date)));
-  const byMonth=tbl('zero-by-month','Zero by month',[T('month','Month'),I('events','Events'),M('expected','Expected room charge')],months.map(m=>{const es=sv.filter(e=>monthOf(e.date)===m);return row({month:monthLabel(m),events:es.length,expected:sum(es.map(e=>e.expected))});}));
-  const byRoom=tbl('zero-by-room',`Zero by room (${fyLabel(fy)})`,[T('room','Room'),T('type','Type'),I('events','Events')],
+  const byMonth=tbl('zero-by-month','Zero by month',[T('month','Month'),I('events','Stays'),M('expected','Expected room charge')],months.map(m=>{const es=sv.filter(e=>monthOf(e.date)===m);return row({month:monthLabel(m),events:es.length,expected:sum(es.map(e=>e.expected))});}));
+  const byRoom=tbl('zero-by-room',`Zero by room (${fyLabel(fy)})`,[T('room','Room'),T('type','Type'),I('events','Stays')],
     sortedUnique(inFy.map(e=>e.stay.room)).map(r=>row({room:r,type:roomType(i,r),events:inFy.filter(e=>e.stay.room===r).length})));
   const big=changed.filter(b=>fyOf(b.date)===fy).map(b=>{const s=st.get(b.stay)!;const nightly=rdiv(b.roomChargePaise,b.chargedNights),cut=s.ratePaise-nightly;return {b,s,cut,total:cut*b.chargedNights,nightly};})
     .filter(x=>x.nightly>0&&(x.cut*10>x.s.ratePaise*3||x.cut>100000)).sort((a,b)=>b.total-a.total||(a.b.id<b.b.id?-1:1)).slice(0,50);
   const down=tbl('large-down-adjustments','Large down-adjustments (cut over 30 % or over Rs 1,000 a night; top 50)',[T('bill','Bill'),T('room','Room'),M('from','Stay rate'),M('to','Billed rate'),M('cut','Cut per night'),M('total','Cut x nights')],
     big.map(x=>row({bill:x.b.id,room:x.s.room,from:x.s.ratePaise,to:x.nightly,cut:x.cut,total:x.total})));
-  const reasons=tbl('reasons-ranking','Reasons ranking (purpose of the stay)',[T('reason','Purpose'),I('events','Events')],
+  const reasons=tbl('reasons-ranking','Reasons ranking (purpose of the stay)',[T('reason','Purpose'),I('events','Stays')],
     sortedUnique(inFy.map(e=>e.stay.purpose||'not recorded')).map(r=>({r,c:inFy.filter(e=>(e.stay.purpose||'not recorded')===r).length})).sort((a,b)=>b.c-a.c||(a.r<b.r?-1:1)).map(x=>row({reason:x.r,events:x.c})));
   const vs=tbl('zero-vs-receipts','Zero vs receipts',[T('item','Item'),I('stays','Stays')],
     [row({item:'Zero-event stays',stays:inFy.length}),row({item:'With a zero room-charge bill',stays:inFy.filter(e=>e.cat==='Zero room charge'||e.bill?.roomChargePaise===0).length}),
@@ -58,8 +60,8 @@ export const zeroRateComplimentary:AnalyticsSelector=(i,p)=>{
   const A=sum(inFy.map(e=>e.expected)),B=sum(inFy.filter(e=>e.bill).map(e=>e.short)),C=sum(inFy.filter(e=>e.bill?.roomChargePaise===0).map(e=>e.expected));
   const given=tbl('revenue-given-up','Revenue given up (estimates, room tariff before GST)',[T('est','Estimate'),M('amount','Amount')],
     [row({est:'A: expected charge of every zero-event stay',amount:A}),row({est:'B: shortfall against the bill (stays with a bill)',amount:B}),row({est:'C: expected charge of stays whose bill is zero',amount:C})]);
-  const sr=series('events-by-fy','bar','Zero-rate events by FY',fys.map(f=>f.fy),fys.map(f=>sv.filter(e=>fyOf(e.date)===f.fy).length),false);
-  const note=NOTE('method','Evidence of a zero rate, not proof of a free stay. Legacy rows keep note-parsed events; live rows read the complimentary flag (DEC-266: the explicit complimentary stay type is pending). Revenue-given-up figures are estimates, not losses.');
+  const sr=series('events-by-fy','bar','Zero-rate stays by FY',fys.map(f=>f.fy),fys.map(f=>sv.filter(e=>fyOf(e.date)===f.fy).length),false);
+  const note=NOTE('method','Evidence of a zero rate, not proof of a free stay. Legacy rows keep note-parsed events; live rows read the complimentary flag (DEC-266: the explicit complimentary stay type is pending). Revenue-given-up figures are estimates, not losses. Entries vs stays: the category table counts entries (a stay with a zero bill and a "-> 0" note counts in two columns, a stay with two notes counts twice, as the workbook counts "Set to zero"); every other table counts each stay once, with one expected charge.');
   return result('rpt.study.zero-rate-complimentary','Zero-rate and complimentary stays',{fy},[rc,rcList,events,zb,byCat,byMonth,byRoom,down,reasons,vs,given,sr,note],i);
 };
 
@@ -75,7 +77,7 @@ export const receivablesBadDebt:AnalyticsSelector=(i,p)=>{
   // SF3-A2 (MEAS answers 1, 3): unpaid legacy hall bills are their own bad-debt line (DEC-265: bad debt, never an opening receivable), same FY rule
   const hallDues=(i.halls??[]).filter(h=>h.date<=asOf&&h.totalPaise>h.paidPaise).map(h=>{const due=hallDue(h);return {h,due,gst:rdiv(due*h.gstPaise,h.totalPaise),fy:dueFy({date:h.date,legacyFy:h.legacyFy,legacy:h.legacy})};});
   const fys=sortedUnique(dues.map(d=>d.fy));const hallTotal=sum(hallDues.map(d=>d.due));
-  const summary=tbl('summary','Summary by FY (legacy = bad debt, DEC-265)',[T('fy','FY'),T('kind','Kind'),I('bills','Bills'),M('due','Due'),P('share','Share of total due %')],
+  const summary=tbl('summary','Summary by FY (legacy = bad debt, DEC-265; halls rows: share of the halls subtotal)',[T('fy','FY'),T('kind','Kind'),I('bills','Bills'),M('due','Due'),P('share','Share of total due %')],
     [...fys.map(f=>{const ds=dues.filter(d=>d.fy===f);const lg=ds.some(d=>d.legacy);return row({fy:fyLabel(f),kind:lg?'Bad debt (legacy)':'Live receivable',bills:ds.length,due:sum(ds.map(d=>d.due)),share:pct1(sum(ds.map(d=>d.due)),sum(dues.map(d=>d.due)))});}),
      row({fy:'Total',kind:'',bills:dues.length,due:sum(dues.map(d=>d.due)),share:100},'total'),
      // SF3-A2 fix round: halls after the rooms Total, own subtotal and a Total incl. halls (as the Bad Debt Schedule); share = share of the halls subtotal / of the grand total

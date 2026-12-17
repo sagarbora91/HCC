@@ -102,6 +102,15 @@ public sealed class Sf3MeasLegacyTests(Sf3MeasLegacyFixture f) : IClassFixture<S
     }
 
     [Fact]
+    public void SF3_A2_a_stay_with_its_own_rate_0_takes_the_first_non_zero_A_of_its_to_zero_notes()
+    {
+        var bill = new AnBill("LB1", "S1", "2025-05-03", 0, 0, 0, 0, 0, 0, 2, 0, true);
+        var r = LegacyZero.ZeroRateComplimentary(Mini([bill], null, [new("S1", "2025-05-03", "101", 200000, 0, null)], [Stay("S1", "2025-05-01", "2025-05-03", 2, 0)]), new AnParams(Fy: "2025-26"));
+        Assert.Equal(400000L, L(r.Sections!.First(s => s.Key == "zero-events").Rows.Single(), "expected"));
+        var g = r.Sections!.First(s => s.Key == "revenue-given-up").Rows; Assert.Equal((400000L, 400000L, 400000L), (L(g[0], "amount"), L(g[1], "amount"), L(g[2], "amount")));
+    }
+
+    [Fact]
     public void SF3_A2_one_stay_with_two_to_zero_notes_counts_twice_and_its_expected_charge_enters_once()
     {
         var bill = new AnBill("LB1", "S1", "2025-05-03", 400000, 0, 0, 0, 20000, 420000, 2, 420000, true);
