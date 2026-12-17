@@ -1,0 +1,174 @@
+[
+ {
+  "vp": "phone",
+  "scale": 1,
+  "state": "who-pays-collapsed",
+  "capRows": 0,
+  "capFont": [],
+  "inputFonts": [
+   "16px"
+  ],
+  "modalScroll": "1504/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1,
+  "state": "who-pays-company-no-cap",
+  "capRows": 1,
+  "capFont": [
+   "16px"
+  ],
+  "inputFonts": [
+   "16px"
+  ],
+  "modalScroll": "1895/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1,
+  "state": "who-pays-cap-typed",
+  "capRows": 1,
+  "capFont": [
+   "16px"
+  ],
+  "inputFonts": [
+   "16px"
+  ],
+  "modalScroll": "1895/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1,
+  "state": "who-pays-cap-bad",
+  "capRows": 1,
+  "capFont": [
+   "16px"
+  ],
+  "inputFonts": [
+   "16px"
+  ],
+  "modalScroll": "1990/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1,
+  "state": "cap-ends-to-company",
+  "capRows": 1,
+  "capFont": [
+   "16px"
+  ],
+  "inputFonts": [
+   "16px"
+  ],
+  "modalScroll": "1942/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1,
+  "state": "cap-ends-to-guest",
+  "capRows": 1,
+  "capFont": [],
+  "inputFonts": [
+   "16px"
+  ],
+  "modalScroll": "1766/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1.3,
+  "state": "who-pays-collapsed",
+  "capRows": 0,
+  "capFont": [],
+  "inputFonts": [
+   "20.8px"
+  ],
+  "modalScroll": "1750/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1.3,
+  "state": "who-pays-company-no-cap",
+  "capRows": 1,
+  "capFont": [
+   "20.8px"
+  ],
+  "inputFonts": [
+   "20.8px"
+  ],
+  "modalScroll": "2333/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1.3,
+  "state": "who-pays-cap-typed",
+  "capRows": 1,
+  "capFont": [
+   "20.8px"
+  ],
+  "inputFonts": [
+   "20.8px"
+  ],
+  "modalScroll": "2333/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1.3,
+  "state": "who-pays-cap-bad",
+  "capRows": 1,
+  "capFont": [
+   "20.8px"
+  ],
+  "inputFonts": [
+   "20.8px"
+  ],
+  "modalScroll": "2471/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1.3,
+  "state": "cap-ends-to-company",
+  "capRows": 1,
+  "capFont": [
+   "20.8px"
+  ],
+  "inputFonts": [
+   "20.8px"
+  ],
+  "modalScroll": "2421/844",
+  "innerScroll": [],
+  "fails": []
+ },
+ {
+  "vp": "phone",
+  "scale": 1.3,
+  "state": "cap-ends-to-guest",
+  "capRows": 1,
+  "capFont": [],
+  "inputFonts": [
+   "20.8px"
+  ],
+  "modalScroll": "2212/844",
+  "innerScroll": [],
+  "fails": []
+ }
+]

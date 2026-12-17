@@ -43,15 +43,17 @@ export function mfRoutingProblem(b:Booking,want:MfRouting):string{
 /**
  * The commands that turn the current routing into `want`, in a safe order: give categories back (a category is held by one folio only), remove
  * folios left empty, then add. Posted lines never move (SFQ-5): the routing applies to later postings only. `key` prefixes the idempotency keys.
+ * SF2B-FU `cap` (the room company's per-night cap, paise): a number sets it, `null` clears it, undefined = untouched. It rides on the SF_FOLIO_OPEN / SF_ROUTE_SET the plan already emits for the
+ * room company; a cap-only change emits ONE SF_ROUTE_SET of that folio with its routes unchanged; giving the room back from a capped folio ALWAYS carries `capPerNight:null` on that give-back (the cap of the old folio ends with it, audit finding 1); `cap` is only ever the cap of the folio that holds the room afterwards.
  */
-export function mfRoutingPlan(b:Booking,want:MfRouting,key:string,reason='Set at phone check-in'):Command[]{
+export function mfRoutingPlan(b:Booking,want:MfRouting,key:string,reason='Set at phone check-in',cap?:number|null):Command[]{
   const have=mfCurrentRouting(b);const cmds:Command[]=[];
-  const folios=sfFolios(b).map(f=>({id:f.id as string,key:mfPayerKey(f),routes:[...f.routes] as SFRouteCategory[],empty:!b.lines.some(l=>l.folio===f.id)&&!b.receipts.some(r=>r.folio===f.id),existing:true}));
+  const folios=sfFolios(b).map(f=>({id:f.id as string,key:mfPayerKey(f),cap:f.capPerNight,routes:[...f.routes] as SFRouteCategory[],empty:!b.lines.some(l=>l.folio===f.id)&&!b.receipts.some(r=>r.folio===f.id),existing:true}));
   const take=(f:typeof folios[number],c:SFRouteCategory)=>{f.routes=f.routes.filter(x=>x!==c);};
   const changed=SF_ROUTE_CATEGORIES.filter(c=>have[c]!==want[c]);
   // 1. give back
   for(const c of changed){const f=folios.find(x=>x.id!==SF_PRIMARY&&x.routes.includes(c));
-    if(f){take(f,c);cmds.push({type:'SF_ROUTE_SET',id:b.id,folio:f.id,routes:[...f.routes],reason,key:`${key}:give:${f.id}:${c}`});}}
+    if(f){take(f,c);cmds.push({type:'SF_ROUTE_SET',id:b.id,folio:f.id,routes:[...f.routes],reason,...(c==='room'&&f.cap!==undefined?{capPerNight:null}:{}),key:`${key}:give:${f.id}:${c}`});}}
   // 2. remove folios that are now empty and unrouted (SF2B-TWOCO: not one that a wanted payer still names — a swap between two companies reuses the folios, a removed letter is never reused)
   const wanted=new Set(SF_ROUTE_CATEGORIES.map(c=>want[c]));
   for(const f of folios)if(f.id!==SF_PRIMARY&&f.existing&&!f.routes.length&&f.empty&&!wanted.has(f.key)&&changed.length&&cmds.some(x=>x.folio===f.id))
@@ -64,6 +66,16 @@ export function mfRoutingPlan(b:Booking,want:MfRouting,key:string,reason='Set at
     const f=folios.find(x=>x.id!==SF_PRIMARY&&!gone.has(x.id)&&x.key===p);
     if(f){f.routes=[...f.routes,...cats];cmds.push({type:'SF_ROUTE_SET',id:b.id,folio:f.id,routes:[...f.routes],reason,key:`${key}:add:${f.id}`});}
     else{cmds.push({type:'SF_FOLIO_OPEN',id:b.id,payer:payerOf(p),routes:cats,reason,key:`${key}:open:${p}`});}
+  }
+  // SF2B-FU: the cap of the room company (undefined = untouched)
+  if(cap!==undefined&&want.room.startsWith('company:')){
+    const rf=folios.find(x=>x.id!==SF_PRIMARY&&!gone.has(x.id)&&x.key===want.room);
+    const opening=cmds.find(x=>x.type==='SF_FOLIO_OPEN'&&x.key===`${key}:open:${want.room}`&&(x.routes as SFRouteCategory[]).includes('room'));
+    if(opening){if(typeof cap==='number')opening.capPerNight=cap;}
+    else if(rf&&rf.routes.includes('room')&&(cap===null?rf.cap!==undefined:cap!==rf.cap)){
+      const set=cmds.find(x=>x.type==='SF_ROUTE_SET'&&x.folio===rf.id);
+      if(set)set.capPerNight=cap;else cmds.push({type:'SF_ROUTE_SET',id:b.id,folio:rf.id,routes:[...rf.routes],reason,capPerNight:cap,key:`${key}:cap:${rf.id}`});
+    }
   }
   return cmds;
 }

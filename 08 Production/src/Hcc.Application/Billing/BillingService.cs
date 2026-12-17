@@ -446,7 +446,7 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
                     // SF2B-CAP audit 7: the other half of a capped night is reversed on ITS folio, so that folio gets the same guard (not invoiced) before anything is posted
                     var nightPartner = await store.FindNightPartnerAsync(tx, line.ChargeId, ct2).ConfigureAwait(false);
                     if (nightPartner is { } np && split is not null && (await split.FolioUseAsync(tx, np.FolioId, ct2).ConfigureAwait(false)).Invoiced)
-                        throw Invalid("The other half of this room night is on a folio that is already invoiced. Raise a credit note instead.");
+                        throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.FolioInvoiced, "The other half of this room night is on a folio that is already invoiced. Raise a credit note instead."); // SF2B-FU: carries details.reason like the prototype
                     var reversal = new NewCharge(f.FolioId, ChargeKind.Correction, on, Clip($"Reversal · {line.Label} · {a.Reason}", 200), -line.Amount,
                         line.TaxBps, -line.Tax, line.ChargeId, a.ApprovalId, caller.PrincipalId, now);
                     var chargeId = await store.InsertChargeAsync(tx, reversal, ct2).ConfigureAwait(false);
