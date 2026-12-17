@@ -4,7 +4,7 @@
 // occupancy = distinct (room, night) pairs slept / (rooms in service x days in the data window); ADR = room charge before GST / charged nights, in the
 // bill month; FY April-March; room 211 = Suite; COVID window excluded from "normal years"; halls / duplicates are already out of AnInput.
 import type {RptCell,RptColumn,RptRow} from '../reports/types';
-import type {AnInput,AnStay,AnBill,AnRoom} from './types';
+import type {AnInput,AnStay,AnBill,AnRoom,AnHall} from './types';
 
 export type Tbl={key:string;title:string;columns:RptColumn[];rows:RptRow[]};
 export const T=(key:string,label:string,mask?:RptColumn['mask']):RptColumn=>({key,label,type:'text',money:false,...(mask?{mask}:{})});
@@ -15,6 +15,8 @@ export const P=(key:string,label:string):RptColumn=>({key,label,type:'pct',money
 // ── dates (pure UTC arithmetic, no clock) ──
 export const addDays=(d:string,n:number)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
 export const fyOf=(d:string)=>{const y=+d.slice(0,4),m=+d.slice(5,7),s=m>=4?y:y-1;return `${s}-${String((s+1)%100).padStart(2,'0')}`;};
+/** SF3-A2 (MEAS answer 2): the FY a legacy bill's bad debt is filed under = the year on its bill number (`legacyFy`); live bills and rows without it keep the bill date. */
+export const dueFy=(b:{date:string;legacyFy?:string;legacy?:boolean})=>b.legacy&&b.legacyFy?b.legacyFy:fyOf(b.date);
 export const fyStartYear=(fy:string)=>+fy.slice(0,4);
 export const fyPrev=(fy:string)=>{const y=fyStartYear(fy)-1;return `${y}-${String(y%100+1).padStart(2,'0')}`;};
 export const monthOf=(d:string)=>d.slice(0,7);
@@ -82,6 +84,13 @@ export function revenueMonths(i:AnInput):RevMonth[]{
   for(const b of i.bills){const r=get(monthOf(b.date));r.bills++;r.room+=b.roomChargePaise;r.fnb+=b.fnbPaise;r.other+=b.otherPaise;r.discount+=b.discountPaise;r.gst+=b.gstPaise;r.total+=b.totalPaise;r.chargedNights+=b.chargedNights;r.paid+=b.paidPaise;}
   for(const x of i.receipts)get(monthOf(x.date)).received+=x.amountPaise;
   return [...m.values()].sort((a,b)=>a.month<b.month?-1:1);
+}
+/** SF3-A2 (MEAS answers 1, 3): legacy hall bills per FY (bill date), never part of the rooms rows. Halls billed = total incl. GST, as the workbook's total billed. */
+export type HallFy={fy:string;bills:number;net:number;gst:number;total:number};
+export const hallDue=(h:AnHall)=>Math.max(0,h.totalPaise-h.paidPaise);
+export function hallsByFy(i:AnInput):Map<string,HallFy>{
+  const m=new Map<string,HallFy>();for(const h of i.halls??[]){const k=fyOf(h.date);const r=m.get(k)??{fy:k,bills:0,net:0,gst:0,total:0};r.bills++;r.net+=h.netPaise;r.gst+=h.gstPaise;r.total+=h.totalPaise;m.set(k,r);}
+  return m;
 }
 export const net=(r:{room:number;fnb:number;other:number;discount:number})=>r.room+r.fnb+r.other-r.discount;
 export const adr=(r:{room:number;chargedNights:number})=>rdiv(r.room,r.chargedNights);

@@ -10,7 +10,7 @@ public static class LegacyRevenue
 
     public static ReportResult RevenueMonthly(AnInput i, AnParams p)
     {
-        var fy = FocusFy(i, p); var rev = RevenueMonths(i); var fys = FyRows(i);
+        var fy = FocusFy(i, p); var rev = RevenueMonths(i); var fys = FyRows(i); var halls = HallsByFy(i); // SF3-A2: halls are their own line (MEAS answers 1, 3)
         var monthly = Table("monthly", $"Monthly ({FyLabel(fy)})",
             [T("month", "Month"), T("data", "Data"), I("bills", "Bills"), M("room", "Room"), M("fnb", "F&B"), M("other", "Other"), M("discount", "Discount"), M("netBilled", "Net billed"), M("gst", "GST"),
              M("billed", "Total billed"), I("chargedNights", "Charged nights"), M("adr", "ADR"), M("received", "Cash received"), P("receivedPct", "Received % of billed")],
@@ -18,10 +18,10 @@ public static class LegacyRevenue
                 ("fnb", r.Fnb), ("other", r.Other), ("discount", r.Discount), ("netBilled", Net(r)), ("gst", r.Gst), ("billed", r.Total), ("chargedNights", r.ChargedNights), ("adr", Adr(r)),
                 ("received", r.Received), ("receivedPct", Pct1(r.Received, r.Total)))));
         var summary = Table("fy-summary", "FY summary",
-            [T("fy", "FY"), T("data", "Data"), I("bills", "Bills"), M("netBilled", "Net billed"), M("gst", "GST"), M("billed", "Total billed"), I("chargedNights", "Charged nights"), M("adr", "ADR"),
+            [T("fy", "FY"), T("data", "Data"), I("bills", "Bills"), M("netBilled", "Net billed"), M("gst", "GST"), M("billed", "Total billed"), I("hallBills", "Halls bills"), M("hallsBilled", "Halls billed"), M("billedAll", "Total billed incl. halls"), I("chargedNights", "Charged nights"), M("adr", "ADR"),
              M("received", "Cash received"), P("receivedPct", "Received % of billed"), T("note", "Note")],
             fys.Select(f => Row(("fy", FyLabel(f.Fy)), ("data", BillMarker(i.Bills.Where(b => FyOf(b.Date) == f.Fy))), ("bills", f.R.Bills), ("netBilled", Net(f.R)), ("gst", f.R.Gst),
-                ("billed", f.R.Total), ("chargedNights", f.R.ChargedNights), ("adr", Adr(f.R)), ("received", f.R.Received), ("receivedPct", Pct1(f.R.Received, f.R.Total)),
+                ("billed", f.R.Total), ("hallBills", halls.TryGetValue(f.Fy, out var hb) ? hb.Bills : 0), ("hallsBilled", hb?.Total ?? 0L), ("billedAll", f.R.Total + (hb?.Total ?? 0L)), ("chargedNights", f.R.ChargedNights), ("adr", Adr(f.R)), ("received", f.R.Received), ("receivedPct", Pct1(f.R.Received, f.R.Total)),
                 ("note", f.Partial ? "Partial year" : f.Normal ? "" : "COVID window"))));
         var gridCols = new List<ReportColumn> { T("fy", "FY") }; gridCols.AddRange(FyMonths.Select(m => M("m" + m, MonLabel[m]))); gridCols.Add(M("total", "Total"));
         var grid = Table("fy-month-grid", "FY x Month grid (total billed)", gridCols, fys.Select(f =>
@@ -37,10 +37,10 @@ public static class LegacyRevenue
 
     public static ReportResult YearComparison(AnInput i, AnParams p)
     {
-        var fys = FyRows(i); var rev = RevenueMonths(i);
+        var fys = FyRows(i); var rev = RevenueMonths(i); var halls = HallsByFy(i);
         var from = p.From ?? $"{FyStartYear(FyOf(i.AsOf))}-04-01"; var to = p.To ?? i.AsOf; var mdFrom = from[5..]; var mdTo = to[5..];
-        var summary = Table("summary", "Summary", [T("fy", "FY"), M("billed", "Total billed"), I("nights", "Room-nights sold"), P("occ", "Occupancy %"), M("adr", "ADR"), P("yoy", "YoY % (as reported)"), T("note", "Note")],
-            fys.Select((f, k) => Row(("fy", FyLabel(f.Fy)), ("billed", f.R.Total), ("nights", f.Sold), ("occ", Pct1(f.Sold, f.Capacity)), ("adr", Adr(f.R)),
+        var summary = Table("summary", "Summary", [T("fy", "FY"), M("billed", "Total billed"), M("hallsBilled", "Halls billed"), M("billedAll", "Total billed incl. halls"), I("nights", "Room-nights sold"), P("occ", "Occupancy %"), M("adr", "ADR"), P("yoy", "YoY % (as reported)"), T("note", "Note")],
+            fys.Select((f, k) => Row(("fy", FyLabel(f.Fy)), ("billed", f.R.Total), ("hallsBilled", halls.TryGetValue(f.Fy, out var hh) ? hh.Total : 0L), ("billedAll", f.R.Total + (hh?.Total ?? 0L)), ("nights", f.Sold), ("occ", Pct1(f.Sold, f.Capacity)), ("adr", Adr(f.R)),
                 ("yoy", k > 0 && fys[k - 1].R.Total > 0 ? Pct1(f.R.Total - fys[k - 1].R.Total, fys[k - 1].R.Total) : null),
                 ("note", f.Partial ? "Partial year, use like-for-like" : f.Normal ? "" : "COVID window"))));
         var gcols = new List<ReportColumn> { T("month", "Month") }; gcols.AddRange(fys.Select(f => M("y" + f.Fy, f.Fy)));

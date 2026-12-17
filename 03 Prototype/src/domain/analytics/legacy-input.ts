@@ -3,9 +3,9 @@
 // duplicate stays never enter. Money = integer paise.
 import type {State} from '../types';
 import {lineTax} from '../gst';
-import type {AnInput,AnStay,AnBill,AnReceipt,AnRoom} from './types';
+import type {AnInput,AnStay,AnBill,AnReceipt,AnRoom,AnHall,AnRateChange} from './types';
 
-export type LegacyAnRows={rooms?:AnRoom[];stays:AnStay[];bills:AnBill[];receipts:AnReceipt[]};
+export type LegacyAnRows={rooms?:AnRoom[];stays:AnStay[];bills:AnBill[];receipts:AnReceipt[];halls?:AnHall[];rateChanges?:AnRateChange[]};
 let source:(()=>LegacyAnRows)|undefined;
 /** Production wiring / tests: where the lgc history comes from. */
 export const setLegacyAnSource=(f:(()=>LegacyAnRows)|undefined)=>{source=f;};
@@ -36,5 +36,5 @@ export function buildAnInput(s:State,legacy:LegacyAnRows|undefined=source?.()):A
       paidPaise:Math.min(paid+credit,netAmt+gst),legacy:false});
     for(const r of b.receipts)if(r.kind==='payment'||r.kind==='deposit-apply')receipts.push({id:r.id,bill:'B-'+b.id,date:r.date,method:r.method,amountPaise:r.amount,legacy:false});
   }
-  return {rooms,stays,bills,receipts,asOf:s.date,legacyUntil:LEGACY_UNTIL,covidWindow:COVID_WINDOW};
+  return {rooms,stays,bills,receipts,asOf:s.date,legacyUntil:LEGACY_UNTIL,covidWindow:COVID_WINDOW,...(legacy?.halls?{halls:legacy.halls}:{}),...(legacy?.rateChanges?{rateChanges:legacy.rateChanges}:{})};
 }

@@ -1,22 +1,22 @@
 // F12 MEAS · meas-study-a · revenue family: rpt.study.revenue-monthly, year-comparison, index-vs-base, fy-deep-dive (workbooks 1-4).
 // "Billed" = total billed incl. GST (the workbooks' headline); "net" = before GST. C# twin: Analytics/LegacyRevenue.cs.
 import type {AnalyticsSelector} from './types';
-import {billMarker,T,I,M,P,row,tbl,series,result,fyOf,fyPrev,monthStart,monthOf,net,adr,pct1,idx1,rdiv,sum,fyRows,revenueMonths,focusFy,marker,FY_MONTHS,MON_LABEL,
+import {billMarker,T,I,M,P,row,tbl,series,result,fyOf,fyPrev,monthStart,monthOf,net,adr,pct1,idx1,rdiv,sum,fyRows,revenueMonths,hallsByFy,focusFy,marker,FY_MONTHS,MON_LABEL,
   addDays,fyStartYear,billStay,roomType,type Tbl} from './legacy-core';
 
 const fyLabel=(fy:string)=>'FY '+fy;
 const monthLabel=(m:string)=>MON_LABEL[m.slice(5)]+' '+m.slice(0,4);
 
 export const revenueMonthly:AnalyticsSelector=(i,p)=>{
-  const fy=focusFy(i,p),rev=revenueMonths(i),fys=fyRows(i);
+  const fy=focusFy(i,p),rev=revenueMonths(i),fys=fyRows(i),halls=hallsByFy(i); // SF3-A2: halls are their own line (MEAS answers 1, 3); the rooms columns above do not move
   const monthly=tbl('monthly',`Monthly (${fyLabel(fy)})`,[T('month','Month'),T('data','Data'),I('bills','Bills'),M('room','Room'),M('fnb','F&B'),M('other','Other'),M('discount','Discount'),M('netBilled','Net billed'),
     M('gst','GST'),M('billed','Total billed'),I('chargedNights','Charged nights'),M('adr','ADR'),M('received','Cash received'),P('receivedPct','Received % of billed')],
     rev.filter(r=>fyOf(monthStart(r.month))===fy).map(r=>row({month:monthLabel(r.month),data:billMarker(i.bills.filter(b=>monthOf(b.date)===r.month)),bills:r.bills,room:r.room,fnb:r.fnb,other:r.other,discount:r.discount,
       netBilled:net(r),gst:r.gst,billed:r.total,chargedNights:r.chargedNights,adr:adr(r),received:r.received,receivedPct:pct1(r.received,r.total)})));
-  const summary=tbl('fy-summary','FY summary',[T('fy','FY'),T('data','Data'),I('bills','Bills'),M('netBilled','Net billed'),M('gst','GST'),M('billed','Total billed'),I('chargedNights','Charged nights'),M('adr','ADR'),
+  const summary=tbl('fy-summary','FY summary',[T('fy','FY'),T('data','Data'),I('bills','Bills'),M('netBilled','Net billed'),M('gst','GST'),M('billed','Total billed'),I('hallBills','Halls bills'),M('hallsBilled','Halls billed'),M('billedAll','Total billed incl. halls'),I('chargedNights','Charged nights'),M('adr','ADR'),
     M('received','Cash received'),P('receivedPct','Received % of billed'),T('note','Note')],
-    fys.map(f=>row({fy:fyLabel(f.fy),data:billMarker(i.bills.filter(b=>fyOf(b.date)===f.fy)),bills:f.bills,netBilled:net(f),gst:f.gst,billed:f.total,chargedNights:f.chargedNights,adr:adr(f),received:f.received,
-      receivedPct:pct1(f.received,f.total),note:f.partial?'Partial year':f.normal?'':'COVID window'})));
+    fys.map(f=>{const h=halls.get(f.fy);return row({fy:fyLabel(f.fy),data:billMarker(i.bills.filter(b=>fyOf(b.date)===f.fy)),bills:f.bills,netBilled:net(f),gst:f.gst,billed:f.total,hallBills:h?.bills??0,hallsBilled:h?.total??0,billedAll:f.total+(h?.total??0),chargedNights:f.chargedNights,adr:adr(f),received:f.received,
+      receivedPct:pct1(f.received,f.total),note:f.partial?'Partial year':f.normal?'':'COVID window'});}));
   const grid=tbl('fy-month-grid','FY x Month grid (total billed)',[T('fy','FY'),...FY_MONTHS.map(m=>M('m'+m,MON_LABEL[m])),M('total','Total')],
     fys.map(f=>{const c:Record<string,string|number>={fy:fyLabel(f.fy),total:f.total};for(const m of FY_MONTHS){const yr=m>='04'?fyStartYear(f.fy):fyStartYear(f.fy)+1;c['m'+m]=rev.find(r=>r.month===`${yr}-${m}`)?.total??0;}return row(c);}));
   const sr=series('billed-by-fy','bar','Total billed by FY',fys.map(f=>f.fy),fys.map(f=>f.total),true);
@@ -25,10 +25,10 @@ export const revenueMonthly:AnalyticsSelector=(i,p)=>{
 };
 
 export const yearComparison:AnalyticsSelector=(i,p)=>{
-  const fys=fyRows(i),rev=revenueMonths(i);const from=p.from??`${fyStartYear(fyOf(i.asOf))}-04-01`,to=p.to??i.asOf;
+  const fys=fyRows(i),rev=revenueMonths(i),halls=hallsByFy(i);const from=p.from??`${fyStartYear(fyOf(i.asOf))}-04-01`,to=p.to??i.asOf;
   const mdFrom=from.slice(5),mdTo=to.slice(5);
-  const summary=tbl('summary','Summary',[T('fy','FY'),M('billed','Total billed'),I('nights','Room-nights sold'),P('occ','Occupancy %'),M('adr','ADR'),P('yoy','YoY % (as reported)'),T('note','Note')],
-    fys.map((f,k)=>row({fy:fyLabel(f.fy),billed:f.total,nights:f.sold,occ:pct1(f.sold,f.capacity),adr:adr(f),yoy:k>0&&fys[k-1].total>0?pct1(f.total-fys[k-1].total,fys[k-1].total):null,note:f.partial?'Partial year, use like-for-like':f.normal?'':'COVID window'})));
+  const summary=tbl('summary','Summary',[T('fy','FY'),M('billed','Total billed'),M('hallsBilled','Halls billed'),M('billedAll','Total billed incl. halls'),I('nights','Room-nights sold'),P('occ','Occupancy %'),M('adr','ADR'),P('yoy','YoY % (as reported)'),T('note','Note')],
+    fys.map((f,k)=>row({fy:fyLabel(f.fy),billed:f.total,hallsBilled:halls.get(f.fy)?.total??0,billedAll:f.total+(halls.get(f.fy)?.total??0),nights:f.sold,occ:pct1(f.sold,f.capacity),adr:adr(f),yoy:k>0&&fys[k-1].total>0?pct1(f.total-fys[k-1].total,fys[k-1].total):null,note:f.partial?'Partial year, use like-for-like':f.normal?'':'COVID window'})));
   const grid=tbl('month-year-grid','Month x Year (total billed)',[T('month','Month'),...fys.map(f=>M('y'+f.fy,f.fy))],
     FY_MONTHS.map(m=>row({month:MON_LABEL[m],...Object.fromEntries(fys.map(f=>['y'+f.fy,rev.find(r=>r.month===`${m>='04'?fyStartYear(f.fy):fyStartYear(f.fy)+1}-${m}`)?.total??0]))})));
   const yoy=tbl('yoy','YoY growth (billed, room-nights, ADR)',[T('fy','FY'),P('billed','Billed %'),P('nights','Room-nights %'),P('adr','ADR %')],

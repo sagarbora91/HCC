@@ -88,7 +88,7 @@ export function packSections(s:State,uid:string,p:{fy?:string;from?:string;to?:s
   const included=contents.filter(r=>r.cells.status==='included').length;
   const notes:RptRow[]=[row({note:`Footer: ${PACK_FOOTER}. Legacy rows carry the legacy marker; HCC live data starts 31 Oct 2026.`}),
     row({note:`${included} of ${PACK_STUDY_IDS.length} study reports included; the others are listed in the contents with the reason.`}),
-    row({note:'Definitions (contract §9.2): occupancy = distinct room-nights slept ÷ (rooms in service × days); ADR = room charge before GST ÷ charged nights; FY April–March; halls excluded.'})];
+    row({note:'Definitions (contract §9.2): occupancy = distinct room-nights slept ÷ (rooms in service × days); ADR = room charge before GST ÷ charged nights; FY April–March; halls excluded from these room figures and shown as their own halls line in billed and bad debt (SF3 A2, MEAS answers 1 and 3).'})];
   return [
     {key:'contents',title:'Contents',columns:PACK_CONTENTS_COLS,rows:contents},
     {key:'summary',title:'Executive summary',columns:PACK_SUMMARY_COLS,rows:summary},

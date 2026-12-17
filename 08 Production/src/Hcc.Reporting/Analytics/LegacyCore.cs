@@ -23,7 +23,15 @@ public sealed record AnBill(string Id, string Stay, string Date, long RoomCharge
     long PaidPaise, bool Legacy)
 {
     public AnBill() : this("", "", "", 0, 0, 0, 0, 0, 0, 0, 0, false) { }
+    /// <summary>SF3-A2 (MEAS answer 2): the year on the legacy bill number (lgc.bill.legacy_fy, "2024-25"); bad debt is filed under it. Null = the bill date decides.</summary>
+    public string? LegacyFy { get; init; }
 }
+
+/// <summary>SF3-A2 (MEAS answers 1, 3): a legacy hall bill, never part of Bills; shown as its own halls line in billed and in bad debt.</summary>
+public sealed record AnHall(string Id, string Date, long NetPaise, long GstPaise, long TotalPaise, long PaidPaise, string? LegacyFy, bool Legacy);
+
+/// <summary>SF3-A2 (MEAS answer 6): one legacy "rate changed from A to B" entry of a stay note (A, B in paise per room per night); Date = check-out date, arrival when none.</summary>
+public sealed record AnRateChange(string Stay, string Date, string Room, long FromPaise, long ToPaise, string? Reason);
 
 public sealed record AnReceipt(string Id, string Bill, string Date, string Method, long AmountPaise, bool Legacy)
 {
@@ -36,6 +44,10 @@ public sealed record AnInput(IReadOnlyList<AnRoom> Rooms, IReadOnlyList<AnStay> 
     string CovidFrom, string CovidTo)
 {
     public AnInput() : this([], [], [], [], "", "2026-10-30", "2020-03-01", "2021-03-31") { }
+    /// <summary>SF3-A2: legacy hall bills (empty = none loaded).</summary>
+    public IReadOnlyList<AnHall> Halls { get; init; } = [];
+    /// <summary>SF3-A2: legacy rate-change events; null = the loader did not supply them (the billed-rate proxy then also judges legacy stays), empty = supplied, none found.</summary>
+    public IReadOnlyList<AnRateChange>? RateChanges { get; init; }
     /// <summary>study-b view of the Covid window (JSON key covidWindow); the same two dates as CovidFrom / CovidTo.</summary>
     public AnWindow CovidWindow { get => new() { From = CovidFrom, To = CovidTo }; init { CovidFrom = value.From; CovidTo = value.To; } }
 }
@@ -199,6 +211,14 @@ public static class LegacyCore
         foreach (var x in i.Receipts) Get(MonthOf(x.Date)).Received += x.AmountPaise;
         return [.. m.Values.OrderBy(r => r.Month, StringComparer.Ordinal)];
     }
+
+    /// <summary>SF3-A2 (MEAS answer 2): the FY a legacy bill's bad debt is filed under = the year on its bill number; live bills and rows without it keep the bill date.</summary>
+    public static string DueFy(bool legacy, string date, string? legacyFy) => legacy && !string.IsNullOrEmpty(legacyFy) ? legacyFy! : FyOf(date);
+    public sealed record HallFy(string Fy, int Bills, long Net, long Gst, long Total);
+    public static long HallDue(AnHall h) => Math.Max(0, h.TotalPaise - h.PaidPaise);
+    /// <summary>SF3-A2: legacy hall bills per FY (bill date), never part of the rooms rows.</summary>
+    public static Dictionary<string, HallFy> HallsByFy(AnInput i) =>
+        i.Halls.GroupBy(h => FyOf(h.Date)).ToDictionary(g => g.Key, g => new HallFy(g.Key, g.Count(), g.Sum(h => h.NetPaise), g.Sum(h => h.GstPaise), g.Sum(h => h.TotalPaise)));
 
     public static long Net(RevMonth r) => r.Room + r.Fnb + r.Other - r.Discount;
     public static long Adr(RevMonth r) => RDiv(r.Room, r.ChargedNights);

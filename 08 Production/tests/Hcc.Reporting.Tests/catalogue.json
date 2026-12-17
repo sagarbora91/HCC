@@ -10258,6 +10258,20 @@
     "computed": null
    },
    {
+    "key": "hallsBilled",
+    "type": "money",
+    "money": true,
+    "mask": null,
+    "computed": null
+   },
+   {
+    "key": "billedAll",
+    "type": "money",
+    "money": true,
+    "mask": null,
+    "computed": null
+   },
+   {
     "key": "nights",
     "type": "int",
     "money": false,
@@ -10344,6 +10358,34 @@
    {
     "key": "share",
     "type": "pct",
+    "money": false,
+    "mask": null,
+    "computed": null
+   },
+   {
+    "key": "events",
+    "type": "int",
+    "money": false,
+    "mask": null,
+    "computed": null
+   },
+   {
+    "key": "toZero",
+    "type": "int",
+    "money": false,
+    "mask": null,
+    "computed": null
+   },
+   {
+    "key": "up",
+    "type": "int",
+    "money": false,
+    "mask": null,
+    "computed": null
+   },
+   {
+    "key": "down",
+    "type": "int",
     "money": false,
     "mask": null,
     "computed": null

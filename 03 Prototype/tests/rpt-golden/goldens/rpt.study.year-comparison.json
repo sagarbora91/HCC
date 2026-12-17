@@ -9,9 +9,9 @@
     {
      "key": "summary",
      "title": "Summary",
-     "columns": ["fy","billed","nights","occ","adr","yoy","note"],
+     "columns": ["fy","billed","hallsBilled","billedAll","nights","occ","adr","yoy","note"],
      "rows": [
-      ["row","FY 2026-27",2047500,16,33.3,243750,null,"Partial year, use like-for-like"]
+      ["row","FY 2026-27",2047500,0,2047500,16,33.3,243750,null,"Partial year, use like-for-like"]
      ]
     },
     {
