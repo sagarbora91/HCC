@@ -130,6 +130,7 @@ import './p2-c/leave-balances';
 import './p2-c/grn-register';
 import './p2-c/sales-by-item';
 import './p2-c/voids';
+import './p2-c/payment-corrections'; // SF3-B1 rpt.money.payment-corrections
 import './p2-c/scheduled-runs';
 import './p2-c/cancelled-lines';
 import './p2-c/rate-sheet';

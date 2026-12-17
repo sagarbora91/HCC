@@ -93,6 +93,7 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
 };
 export type Receipt={id:string;amount:number;method:string;date:string;kind:'payment'|'deposit'|'deposit-return'|'refund'|'company-credit'|'deposit-apply'|'ota-credit'|'guest-credit';reference:string;actor:string; // ACC-2 flows (contract §4): deposit applied at check-out (A6a), folio balance to the OTA (A13)
   // ── Receipt · stream A fields (add below this line) ──
+  /** SF3-B1: set only on the derived rows of a payment-type correction (never stored on a real receipt). */methodChangeOf?:string;
 
   // ── Receipt · stream B fields (add below this line) ──
 
@@ -128,6 +129,9 @@ export type Booking={id:string;guest:string;email:string;people:number;room:stri
   /** F6 hall booking (SCHEMA 14): the hall event whose guests this room block / booking serves. */
   hallEventId?:string;
   // F6-H1 end
+  // SF3-B1 (owner 2 Dec 2026, RPQ-3): corrections of a receipt's payment type. The receipt row is never edited; each correction is one record here (append-only).
+  methodChanges?:MethodChange[];
+  // /SF3-B1
   /** Hold expiry (simulated clock value). A Held booking blocks inventory only while s.clock < holdUntil (DEC-038). */
   holdUntil?:string;
   /** Contact phone (fictional). Required in the booking form; optional in BOOK for backward compatibility. */
@@ -261,6 +265,10 @@ export type Expense={id:string;vendor:string;category:string;amount:number;metho
   /** Simulated clock when the record was made (SCC createdAt; the month feed's stale rule). */
   createdAt?:string;
 };
+// SF3-B1: one approved correction of a receipt's payment type (old method -> new method). `date` = the business date of the approval (the books date).
+export type MethodChange={id:string;receiptId:string;from:string;to:string;amount:number;kind:'payment'|'deposit';receiptDate:string;date:string;reason:string;reference?:string;folio?:string;
+  requestedBy:string;approvedBy:string;requestedAt:string;approvedAt:string;approvalId:string};
+// /SF3-B1
 export type Approval={id:string;booking:string;amount:number;reason:string;status:'Pending'|'Approved'|'Rejected'|'Expired'|'Invalidated'|'Executed';actor:string;version:number;
   /** Request kind; undefined = discount (M1). Streams add e.g. 'refund','company-credit','cash-difference','expense','policy'. */
   kind?:string;

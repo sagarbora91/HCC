@@ -6,6 +6,7 @@ import {rolEffectiveGrants} from './streams/roles'; // ADM-2: a custom role's ow
 import {lineTax} from './gst';
 import {rmsOffline} from './streams/roomoffline';
 import {mnyIsDrawer} from './streams/money-master';
+import {pcReceiptsOf} from './streams/payment-correction'; // SF3-B1
 import {cxDeskNet} from './streams/cashout';
 import {expUdDeskCash} from './streams/udhaar-desk';
 import {expVendorPayCash} from './streams/expenses-vendor'; // ACC-2 acc2-purchase
@@ -64,7 +65,7 @@ export function occupant(s:State,room:string){return s.bookings.find(b=>b.room==
  *  Expected drawer cash = opening float + cash receipts/deposits − cash refunds/returns + restaurant / room-service cash (net of same-day voids)
  *  − posted cash expenses (Financial Rulebook §4; shared till, DEC-052) ± bank deposits, till transfers and Owner drawings (DEC-073). */
 export function drawer(s:State){
-  const receipts=s.bookings.flatMap(b=>b.receipts).filter(r=>r.date===s.date&&mnyIsDrawer(s,r.method)).reduce((a,r)=>a+(['payment','deposit'].includes(r.kind)?r.amount:-r.amount),0);
+  const receipts=s.bookings.flatMap(b=>pcReceiptsOf(b)).filter(r=>r.date===s.date&&mnyIsDrawer(s,r.method)).reduce((a,r)=>a+(['payment','deposit'].includes(r.kind)?r.amount:-r.amount),0);
   const outlet=drawerOutletCash(s);
   const expenses=s.expenses.filter(e=>e.date===s.date&&(e.status==='Posted'||e.status==='Reversed')&&mnyIsDrawer(s,e.method)).reduce((a,e)=>a+e.amount,0);
   // DEC-130: Udhaar (customer credit) payments taken in cash are desk receipts into the drawer.

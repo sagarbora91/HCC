@@ -286,6 +286,15 @@ export function accLiveVouchers(s:State,date:string,mapping=accMapping(s)):ACCVo
         inflow?[dr(tender,r.amount),cr(counter,r.amount)]:[dr(counter,r.amount),cr(tender,r.amount)]);
     }
   }
+  // SF3-B1 · a corrected payment type (owner 2 Dec 2026, RPQ-3): one Journal on the APPROVAL date: Dr the new method's ledger · Cr the old method's ledger, for the receipt's amount
+  // (the original voucher is not touched: its tender leg is reversed and the new one posted here). Guest ledger 1100, revenue and GST do not move. No new ledger.
+  for(const b of s.bookings)for(const c of (b.methodChanges??[]).filter(c=>c.date===date)){
+    const miss:string[]=[],ctxIn:ACCPartyCtx={method:c.to},ctxOut:ACCPartyCtx={method:c.from};
+    const g=b.guest;
+    push({date,type:'Journal',narration:`Payment type corrected · ${c.from} to ${c.to} · receipt ${c.receiptId} · ${c.reason} · ${g}`,source:{kind:'receipt' as const,id:`${b.id}/${c.id}`,sub:'method-change',booking:b.id}},miss,
+      [dr(pt(map('method:'+c.to,miss),ctxIn),c.amount),cr(pt(map('method:'+c.from,miss),ctxOut),c.amount)]);
+  }
+  // /SF3-B1
   // One Sales voucher per outlet receipt: Dr tender, Cr outlet revenue + CGST + SGST. A void receipt (negative) reverses its sale.
   for(const r of posSlice(s).receipts.filter(r=>r.date===date&&r.amount!==0)){
     const miss:string[]=[],g=gstSplit(r.tax);
@@ -458,7 +467,7 @@ export function accPartyRetireBlocker(s:State,control:string,partyId:string):str
 export function accDates(s:State):string[]{
   const sv=accSlice(s).server;if(sv)return [...new Set([s.date,...Object.keys(sv.days)])].filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)&&x<=s.date).sort().reverse();
   const d=new Set<string>([s.date,...s.closedDates,...Object.keys(accSlice(s).locks??{}),...Object.keys(s.closings??{})]);
-  s.bookings.forEach(b=>{b.lines.forEach(l=>d.add(l.date));b.receipts.forEach(r=>d.add(r.date));});
+  s.bookings.forEach(b=>{b.lines.forEach(l=>d.add(l.date));b.receipts.forEach(r=>d.add(r.date));(b.methodChanges??[]).forEach(c=>d.add(c.date));}); // SF3-B1: the approval day of a payment-type correction
   posSlice(s).receipts.forEach(r=>d.add(r.date));
   s.expenses.filter(expenseCounts).forEach(e=>d.add(e.date));
   expUdDeskDates(s).forEach(x=>d.add(x)); // DEC-130

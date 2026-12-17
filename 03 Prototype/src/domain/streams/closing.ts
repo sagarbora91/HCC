@@ -2,6 +2,7 @@
 // Every figure is derived from source records (REQ-RPT-003): lines by service date, receipts by receipt date,
 // expenses by business date, occupancy from stay intervals. Money is integer paise.
 import {csvQuoted} from '../csv';
+import {pcReceiptsOf} from './payment-correction'; // SF3-B1
 import {bookingRef} from '../bookingRef';
 import type {State,Booking,Expense,Receipt,Line} from '../types';
 import {money,addDays} from '../money';
@@ -87,7 +88,7 @@ const otherDrawerMovements=(s:State,d:string):CashMovement[]=>{
 /** Today's cash movements, signed (+ into the drawer, − out). Sum + opening float = drawer(s).
  *  Shared till (DEC-052): POS cash sales and same-day voids count once here; UPI/card bills and room charges to a folio do not. */
 export function shiftMovements(s:State):CashMovement[]{
-  const rec=s.bookings.flatMap(b=>b.receipts.filter(r=>r.date===s.date&&mnyIsDrawer(s,r.method)).map(r=>recMovement(b,r)));
+  const rec=s.bookings.flatMap(b=>pcReceiptsOf(b).filter(r=>r.date===s.date&&mnyIsDrawer(s,r.method)).map(r=>recMovement(b,r)));
   const exp=s.expenses.filter(e=>e.date===s.date&&mnyIsDrawer(s,e.method)&&expenseCounts(e)).map(expMovement);
   const p=posSlice(s);
   const pos=p.receipts.filter(r=>r.date===s.date&&mnyIsDrawer(s,r.method)).map(r=>posMovement(p,r,p.orders.find(x=>x.id===r.order)));
@@ -108,7 +109,7 @@ export function shiftMovementsByDate(s:State,from:string,to:string):(d:string)=>
   const rec=new Map<string,CashMovement[]>(),exp=new Map<string,CashMovement[]>(),pos=new Map<string,CashMovement[]>();
   const add=(m:Map<string,CashMovement[]>,d:string,x:CashMovement)=>{const l=m.get(d);if(l)l.push(x);else m.set(d,[x]);};
   const inR=(d:string)=>d>=from&&d<=to;
-  for(const b of s.bookings)for(const r of b.receipts)if(mnyIsDrawer(s,r.method)&&inR(r.date))add(rec,r.date,recMovement(b,r));
+  for(const b of s.bookings)for(const r of pcReceiptsOf(b))if(mnyIsDrawer(s,r.method)&&inR(r.date))add(rec,r.date,recMovement(b,r)); // SF3-B1: corrections read as signed rows on the approval day
   for(const e of s.expenses)if(mnyIsDrawer(s,e.method)&&inR(e.date)&&expenseCounts(e))add(exp,e.date,expMovement(e));
   const p=posSlice(s),orders=new Map<string,(typeof p.orders)[number]>();
   for(const o of p.orders)if(!orders.has(o.id))orders.set(o.id,o);
@@ -320,7 +321,7 @@ export function reportLines(s:State,from:string,to:string){
   return s.bookings.flatMap(b=>b.lines.filter(l=>inRange(l.date,from,to)).map(l=>({b,l})));
 }
 export function reportReceipts(s:State,from:string,to:string){
-  return s.bookings.flatMap(b=>b.receipts.filter(r=>inRange(r.date,from,to)).map(r=>({b,r})));
+  return s.bookings.flatMap(b=>pcReceiptsOf(b).filter(r=>inRange(r.date,from,to)).map(r=>({b,r}))); // SF3-B1
 }
 /** ACC-2 integration (contract §3.4, purchase DONE item 7): a capital purchase (fixed asset) is never an expense in the reports — it sits on the
  *  asset register; the drawer movement of a cash capital bill still counts (cash summaries above). A reversal record of one follows it. */

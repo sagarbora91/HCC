@@ -31,6 +31,8 @@ function companyCreditCheck(k:Kit,x:Booking,amount:number){
 import {sfPairPartner} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {sfBlockCompanyOf,sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines,sfLineFolio} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
 import {sfFail,sfMoveRun} from './folio-split'; // SF2B-MOVE: sfMoveRun
+import {pcDecide} from './payment-correction'; // SF3-B1
+import {PC_KIND} from '../../../domain/streams/payment-correction'; // SF3-B1
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
 /** The folio a command names (`cmd.folio`), else `fallback`; refused SF_FOLIO_UNKNOWN when it is not an open folio of the stay. */
@@ -464,6 +466,9 @@ const APPROVAL:Handler=k=>{
     if(kind===CTR_VOID_KIND)extra=ctrVoidExecute(k,a!);
     if(kind==='guest-credit'){assert(x&&x.status==='In house','This stay is not in house.','INVALID_TRANSITION');financial(x!);stale();extra=gcrApprove(k,x!,a!);}
     // LF-COUNTER end
+    // SF3-B1 · APPROVAL branch: a correction of a receipt's payment type (Manager / Owner; every rule again; the receipt is never edited)
+    if(kind===PC_KIND){assert(x,'Booking not found.','NOT_FOUND');extra=pcDecide(k,x!,a!);}
+    // /SF3-B1
     // Other kinds (owned elsewhere, defaulting to meta.command 'APPROVAL') are simply decided here; their owner executes.
   }
   if(a!.status==='Pending')a!.status=cmd.approve?'Approved':'Rejected';
