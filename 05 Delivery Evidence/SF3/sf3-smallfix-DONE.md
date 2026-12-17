@@ -34,7 +34,7 @@ Branch `claude/sf3-smallfix` (cut from `claude/sf3` = `ae11e740`), worktree `E:\
 ## Tests (counts measured on this branch)
 | Suite | Before (base `claude/sf3`) | After | New |
 |---|---|---|---|
-| `Hcc.Customers.Tests` | 132 | 136 pass, 0 fail | 4 (`Sf3NotSamePersonTests`) |
+| `Hcc.Customers.Tests` | 132 | 136/136 pass at the final head | 4 (`Sf3NotSamePersonTests`) |
 | `Hcc.Closing.Tests` | 109 | 116 pass, 0 fail | 7 (`Sf3MeasBlockCloseTests` 5, `Sf3SystemHealthBackupTests` 2) |
 | `Hcc.Platform.Tests` | 80 | 84/84 | 4 (`Sf3BackupPerDatabaseTests`) |
 | `Hcc.Invoices.Tests` | 63 | 63/63 | 0 |
@@ -92,3 +92,17 @@ SF3-CONTRACT section 0/9 call "Not the same person" demo-only context; nothing w
 ## Decisions proposed (DEC-310–311)
 - **DEC-310:** "Not the same person" is a stored, reversible decision on the server: a dismissed pair is never proposed again, Owner or Manager dismisses (PERM-CRM-003), only the Owner reverses; a deliberate merge of the pair stays possible (D-6 default).
 - **DEC-311:** The Owner's switch `meas.daily.blockClose` makes open exceptions of the eight daily-control reports block Close day; it is not overridable; System health judges backups per database. Owner confirms.
+
+## Review round (orchestrator points 1-3, after afd954f7)
+
+**1. Real reports, real SQL (`Sf3MeasRealReportsTests`).** With the real registered selectors (`Hotel` uses `AddHcc`): none of the eight daily-control selectors throws for `new Caller(property, 0)` and the close's params, on clean data and on data with a red row (so the swallowed `catch` hides nothing; no call had to be fixed). An empty test hotel has the Manager's flash red by itself (occupancy under the M-9 target) — that is the rule, not a fault; every other report is quiet on clean data. A real red row (in-house stay, Rs 6,500 charge unpaid, over the Rs 5,000 high-balance threshold): switch OFF (default) lists nothing; switch ON (set through `ConfigurationService.SetSettingAsync` as the Owner) the source lists "High balance: stays over the limit or threshold (1 exception)", the preflight has the `meas` check, and `RunBusinessDayClose` is refused with `CLOSE_MEAS_EXCEPTIONS` (`overridable:false`) for the Manager, for the Manager with an override reason and for the Owner with an override reason; switched OFF again: not listed. All pass.
+
+**2. Bypass check.** Finding: the preflight step cannot be skipped. `RunBusinessDayCloseAsync` runs `PreflightStepAsync` (which now asks the measurements) at the start of EVERY call before the nights, cash and barrier steps (`ClosingService.cs` ~lines 93-98); the only way past it is a run whose barrier is already in, i.e. a day already closed. The re-close of a day the Owner reopened (`RecloseAsync`, DEC-077) is a separate path that never used the preflight checks; unchanged. But one real gap existed: the room nights are posted AFTER the preflight and can create a red row (flash, high balance), and the final step deliberately does not look (it runs inside the barrier transaction). Fixed: new `MeasurementsBeforeBarrierAsync` looks again after the cash step and before the barrier transaction opens, outside it, and refuses with the same `CLOSE_MEAS_EXCEPTIONS` (not overridable). Test `An_exception_that_appears_after_the_preflight_still_stops_the_close_before_the_barrier`: a source clean at the first look and red at the second: refused for the Owner with an override reason, source called twice, `cls.business_day` stays empty (nothing closed). Shared text of the check moved to `CloseRules.MeasCheck`.
+
+**3. Server mutation checks** (mutate, run the lane's tests, see them fail, restore with `git checkout`; none committed; tree clean afterwards):
+| Mutation | Result |
+|---|---|
+| remove `Meas` from `CloseRules.PreflightBlocking` | `Sf3MeasBlockCloseTests` 1 of 8 fails (the rule test; the close itself is still refused because of the new last look before the barrier) |
+| dismissal filter off in `CustomerQueries.DuplicatesAsync` | `Sf3NotSamePersonTests` 2 of 4 fail |
+| System health per-database rule ignores a failed latest run (`BackupHealthRules.Judge`) | `Sf3SystemHealthBackupTests` 2 of 2 fail, `Sf3BackupPerDatabaseTests` 2 of 4 fail |
+Full re-runs at the final head (after restoring): `Hcc.Customers.Tests` 136/136, `Hcc.Closing.Tests` 119/119. Build 0 warnings 0 errors.
