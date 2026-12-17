@@ -146,7 +146,8 @@ public sealed class Sf3MoveViewTests
 
         // 24 hours pass: the Owner cannot approve it any more, and nothing is posted
         await s.ScalarAsync($"UPDATE ivc.credit_note_request SET expires_utc = '2000-01-01' WHERE request_id = {asked.RequestId}; SELECT 1;", Ct);
-        var late = await Wire.CommandFailsAsync(staff.Owner, "DecideCreditNote", new DecideCreditNoteRequest(asked.RequestId, true, "Approved (test)", asked.RequestVersion),
+        var rowVer = (byte[])(await s.ScalarAsync($"SELECT row_ver FROM ivc.credit_note_request WHERE request_id = {asked.RequestId}", Ct))!; // the edit bumped the row version: read the token as the Owner's screen would
+        var late = await Wire.CommandFailsAsync(staff.Owner, "DecideCreditNote", new DecideCreditNoteRequest(asked.RequestId, true, "Approved (test)", Convert.ToBase64String(rowVer)),
             HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
         Assert.StartsWith("This request expired (24 hours)", late.Message, StringComparison.Ordinal);
         Assert.Equal(notes, await s.CountAsync("SELECT COUNT(*) FROM ivc.credit_note", Ct));
