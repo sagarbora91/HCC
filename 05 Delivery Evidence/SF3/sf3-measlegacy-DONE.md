@@ -100,4 +100,33 @@ Line endings: `git diff --stat` equals `git diff --stat --ignore-cr-at-eol` on e
 
 `npm run build` was not re-run in the fix round (no UI file changed; last OK on bf157d21).
 
-**Not verified:** the zero-rate stay-level tables on the real extract (the golden reads only the `Zero rate` count; on the audit's reading 6 stays have both a zero bill and a note, so those tables lose 6 rows in 4 years); `dotnet test` of the other projects and the full `Hcc.slnx` (the gate's job); `npm run build` in this round; hall events (rough count, owner answer 6).
+**Not verified:** the zero-rate stay-level tables on the real extract (superseded by Fix round 2: measured on the real extract, see below); `dotnet test` of the other projects and the full `Hcc.slnx` (the gate's job); `npm run build` in this round; hall events (rough count, owner answer 6).
+
+## Fix round 2 (18 Dec 2026, after AUDIT2 findings 12 to 16)
+
+| # | Finding | What was done |
+|---|---|---|
+| 12 | Kept row had expected Rs 0 | When a stay's own expected charge is 0 (the legacy stay carries the rate after the change), the kept row takes the first non-zero "from" rate of its "-> 0" notes x nights, in note order, and `short` (estimate B) is recomputed from it. Same rule in `legacy-zero.ts` and `LegacyZero.cs`. Tests with a stay rate of 0: prototype `[SF3-A2] 3d` and C# `SF3_A2_a_stay_with_its_own_rate_0_takes_the_first_non_zero_A_of_its_to_zero_notes` (A = B = C = Rs 4,000.00); the same case (stay S4, rate 0, zero bill, "2000 -> 0") is in `sf3-a2-parity.json`. |
+| 13 | Entries vs stays labels | Category table column `Total` is now `Total entries`; the chart is "Zero-rate stays by FY"; the `Events` columns of Zero by month, Zero by room and Reasons ranking are now `Stays`; the method note has one added sentence (the category table counts entries, a zero bill plus a note counts in two columns, two notes count twice; every other table counts each stay once with one expected charge). Same texts on both sides. No number moved. Goldens accepted (three files, only these texts): `rpt.study.zero-rate-complimentary` (chart title in two places, method note), `rpt.study.management-pack` (chart title, method note), `rpt.study.receivables-bad-debt` (summary title, see 16). Catalogue files regenerated: no change. |
+| 14 | Hall-only placeholder stay | `sf3-a2-parity.json` now carries a rate-change event for a stay id that is not in `stays` (`HS1`, room CONAC, "9000 -> 0"); it becomes a zero-events row with expected 1 night x Rs 9,000.00 on both sides, checked cell by cell by `StudyParityTests`. |
+| 15 | DONE figures | See the real-extract table below. |
+| 16 | Halls share label | The halls rows' share stays "share of the halls subtotal"; the Summary table title now says so ("...; halls rows: share of the halls subtotal"), both sides. The golden-diff line about the map now mentions `billedRooms`. |
+
+**Real extract, stay-level tables (prototype selectors on `LG-EXTRACT\20261101-0531`, totals only, nothing from the extract committed), zero-rate report summed over the ten FYs:** 454 zero-event rows (614 before the fix round 1, so 160 duplicate rows in 74 stays are gone, as the auditor measured). Estimate A (expected charge of every zero-event stay) = Rs 14,03,621.39; the auditor measured Rs 16,67,442.99 before fix round 1 and Rs 13,93,983.39 after it (the Rs 0 rows). Estimate B = Rs 9,638.00 and estimate C = **Rs 9,638.00** (2017-18 Rs 2,400.00; 2019-20 Rs 4,185.00; 2025-26 Rs 1,339.00; 2026-27 Rs 1,714.00; zero in the other six FYs), which is the figure the auditor expected. Estimate A is Rs 2,63,821.60 lower than before fix round 1 (the duplicate stays' charge is counted once; the first non-zero A of a stay is used, so 11 stays keep a lower A than a later note, a gap of Rs 6,453.00, by design) and Rs 9,638.00 higher than after fix round 1 (the Rs 0 rows now carry their charge).
+
+**Runs at the head of fix round 2 (one at a time through `tools\Invoke-Serialized.ps1`):**
+
+| Job | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm test` (4 processes) | 3595/3595 (3594 + 1 new, 3d). A first run before the three golden texts were accepted failed only the `[F7-R1 RPT]` golden drift check (3594/3595), as expected |
+| `dotnet build Hcc.slnx -maxcpucount:1` | 0 warnings, 0 errors |
+| Hcc.Meas.Tests | 196/196 (195 + 1) |
+| Hcc.Reporting.Tests | 263/263 (parity case grown to six events) |
+| Legacy golden (extract mode) | 71 lines ok; billed, bad debt and zero-rate ok on all ten FYs (zero-rate 10 of 10); only the nine hall-event lines mismatch, unchanged; before / after table unchanged |
+| Mutation, prototype | rule 12 off: `[SF3-A2] 3d` and the parity writer (S4 expected) FAIL, reverted |
+| Mutation, server | rule 12 off: the new C# test FAILS (6 of 7 pass), reverted |
+
+Hcc.Legacy, Hcc.Billing and Hcc.Invoices were not re-run (no loader touched in this round; they last passed in fix round 1: 38, 128, 63).
+
+**Not verified:** the stay-level tables through `SqlAnalyticsInputSource` on SQL (no `lgc` data on this PC; the real-extract run uses the harness loader, which follows the server loader's rules); `npm run build` (no UI file changed); the other `dotnet test` projects and the full `Hcc.slnx` (the gate); hall events (rough count).

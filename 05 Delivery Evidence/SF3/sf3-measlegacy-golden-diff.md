@@ -66,7 +66,7 @@ Each difference and its owner answer:
 ## Golden harness changes (so the comparison reads the new lines)
 
 - `tools/legacy/meas_golden_lgc.mjs`: hall bills go to `halls`, bills carry `legacyFy`, "Rate changed A -> B" stay notes become `rateChanges` (same regex as the workbook builder and as `legacy_rules.parse_rate_changes`).
-- `tools/legacy/meas_golden_map.json`: `billed` now compares the column `Total billed incl. halls`, `badDebt` the column `Total due incl. halls`. Nothing else in the map changed.
+- `tools/legacy/meas_golden_map.json`: `billed` now compares the column `Total billed incl. halls`, `badDebt` the column `Total due incl. halls`. The `dryMetrics` list gained `billedRooms` (rooms-only `Total billed`, so a later change to the rooms line shows in the dry output). Nothing else in the map changed.
 
 ## How the table was produced (this PC only; legacy data stays outside the repo)
 
