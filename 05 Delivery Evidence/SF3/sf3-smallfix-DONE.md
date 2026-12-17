@@ -37,7 +37,7 @@ Branch `claude/sf3-smallfix` (cut from `claude/sf3` = `ae11e740`), worktree `E:\
 | `Hcc.Customers.Tests` | 132 | 136 pass, 0 fail | 4 (`Sf3NotSamePersonTests`) |
 | `Hcc.Closing.Tests` | 109 | 116 pass, 0 fail | 7 (`Sf3MeasBlockCloseTests` 5, `Sf3SystemHealthBackupTests` 2) |
 | `Hcc.Platform.Tests` | not measured | only the new file run: 4 pass | 4 (`Sf3BackupPerDatabaseTests`) |
-| prototype `npm test` | 3585 (SF2B gate) | PROTO_AFTER | 7 (`stream-sf3-smallfix.mjs`) |
+| prototype `npm test` | 3585 (SF2B gate) | 3592/3592 pass (4 processes; the first full run had 11 failures, all the RBAC command table lacking `CUSTMERGE_UNDISMISS`, fixed in `tests/stream-rbac-matrix.mjs`, then re-run in full) | 7 (`stream-sf3-smallfix.mjs`) |
 `npx tsc --noEmit` clean. `dotnet build Hcc.slnx`: 0 warnings, 0 errors.
 Contract section 7 "A3" points: (1) D26-1, (2) D26-2, (3) D26-3, (4) Not the same person, (5) System health per database, (6) Close day switch both sides: all covered; (7) paper forms: checked by a scratch script (below).
 
@@ -74,7 +74,7 @@ Nothing.
 - Training media still say 12:00 (above).
 
 ## NOT verified
-- PROTO_NOTVERIF
+- `[FIT]` and the other prototype suites: verified by the full run above. Server: the full `Hcc.Customers.Tests` / `Hcc.Closing.Tests` ran; see below for what did not.
 - Not run: `Hcc.Billing.Tests`, `Hcc.Invoices.Tests` (this lane touches no billing file), `GstSpecifiedPremisesPerfTests` (no tariff lookup touched), the whole `Hcc.Platform.Tests` project (only the new file), the full `Hcc.Customers.Tests` was run before the last audit-text change (the new file and the two neighbouring suites were re-run after it: 26 pass).
 - The `meas` check was exercised on SQL with a fake exception source; the real eight reports were run only as fakes in the unit tests (no SQL data producing a red row was built).
 - No emulator, no phone screen check of the new "Marked as different people" list (stage D).
