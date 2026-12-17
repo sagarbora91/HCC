@@ -63,7 +63,7 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
 
     /// <summary>SF3-A1 (SFQ-5): the words a printed invoice adds to a moved charge, as the prototype's sfMoveDocSuffix: the original reads "Moved to folio B", the new line
     /// "Moved from folio A", each with the approver's name when known; the move's reversal already starts "Moved to folio B ·" in its own label.</summary>
-    internal static string MoveText(IReadOnlyList<ChargeMoveLink> moves, long chargeId)
+    public static string MoveText(IReadOnlyList<ChargeMoveLink> moves, long chargeId)
     {
         string By(ChargeMoveLink m) => m.ApprovedByName is { Length: > 0 } n ? " (approved by " + n + ")" : "";
         if (moves.FirstOrDefault(x => x.OriginalChargeId == chargeId) is { } o) return $" · Moved to folio {o.ToLetter}{By(o)}";
