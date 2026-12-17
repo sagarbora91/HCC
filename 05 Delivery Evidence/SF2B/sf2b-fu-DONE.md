@@ -7,3 +7,8 @@ Branch `claude/sf2b-fu`, contract section 4.7. Code head before this run: 1b82d6
 - Surviving fit-check reports (pre-crash, whole-app pages, not the cap screens): text 1.3 at 10:54 (128 checks, 0 failing) and text 1 at 11:01 (134 checks, 0 failing, owner + reception). Kept (md + json) under `fit-tool/s1`, `fit-tool/s1.3`.
 - The four `probe-*err*` screenshots (laptop-1366 and tablet-landscape, text 1 and 1.3) show a departed-folio dialog of an unrelated guest, no cap field and no visible error: junk, deleted. Per-run `screens-*` folders (git-ignored by the report's own note) and the duplicate `probe.png` deleted.
 - No fit error is recorded in either surviving report; the cap screens themselves are re-checked in stage 4.
+
+## Stage 2 - prototype (done, all green)
+- `npx tsc --noEmit`: exit 0, no errors.
+- `HCC_TEST_ONLY=sf2b-fu npm test`: 67/67 passed (the filter keeps the shared preamble tests); all 11 `[SF2B-FU]` tests PASS.
+- Full `npm test` (4 processes, through the lock): **3582/3582 passed** (876 + 909 + 879 + 918), 0 FAIL = 3571 + 11 new. 59 `[FIT]` checks, all PASS.
