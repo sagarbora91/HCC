@@ -31,6 +31,12 @@ public static class CustomersEndpoints
             http.HccReply(await c.ProposeMergeAsync(http.HccCommand(CustomerCommands.OpPropose), body, ct)));
         cmd.MapPost("/commands/" + CustomerCommands.OpDecide, async (HttpContext http, DecideCustomerMergeRequest body, CustomerCommands c, CancellationToken ct) =>
             http.HccReply(await c.DecideMergeAsync(http.HccCommand(CustomerCommands.OpDecide), body, ct)));
+        // SF3-SMALLFIX (D-6): "Not the same person" and its reversal (Owner)
+        cmd.MapPost("/commands/" + CustomerCommands.OpDismiss, async (HttpContext http, DismissCustomerMergePairRequest body, CustomerCommands c, CancellationToken ct) =>
+            http.HccReply(await c.DismissPairAsync(http.HccCommand(CustomerCommands.OpDismiss), body, ct)));
+        cmd.MapPost("/commands/" + CustomerCommands.OpReverseDismissal, async (HttpContext http, ReverseCustomerMergeDismissalRequest body, CustomerCommands c, CancellationToken ct) =>
+            http.HccReply(await c.ReverseDismissalAsync(http.HccCommand(CustomerCommands.OpReverseDismissal), body, ct)));
+        // /SF3-SMALLFIX
         cmd.MapPost("/commands/" + CustomerCommands.OpAddTag, async (HttpContext http, AddCustomerTagRequest body, CustomerCommands c, CancellationToken ct) =>
             http.HccReply(await c.AddTagAsync(http.HccCommand(CustomerCommands.OpAddTag), body, ct)));
         cmd.MapPost("/commands/" + CustomerCommands.OpRemoveTag, async (HttpContext http, RemoveCustomerTagRequest body, CustomerCommands c, CancellationToken ct) =>
@@ -56,6 +62,11 @@ public static class CustomersEndpoints
         {
             var (property, principal) = http.HccActor();
             return Results.Ok(await q.DuplicatesAsync(property, principal, ct));
+        });
+        g.MapGet("/customers/merge-dismissals", async (HttpContext http, CustomerQueries q, CancellationToken ct) => // SF3-SMALLFIX
+        {
+            var (property, principal) = http.HccActor();
+            return Results.Ok(await q.DismissalsAsync(property, principal, ct));
         });
         g.MapGet("/customers/merges", async (HttpContext http, CustomerQueries q, CancellationToken ct, string? status = null) =>
         {

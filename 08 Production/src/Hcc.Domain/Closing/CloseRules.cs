@@ -69,7 +69,9 @@ public sealed record PreflightData(DateOnly BusinessDate, IReadOnlyList<PendingA
     IReadOnlyList<PreflightItem>? PosChecks = null, IReadOnlyList<PreflightItem>? PosVoids = null, IReadOnlyList<DateOnly>? Reopened = null,
     IReadOnlyList<PendingExpense>? Expenses = null, IReadOnlyList<PendingCreditNote>? CreditNotes = null,
     // SF2A-CLOSEBLOCK (QWQ-1): rooms of departed guests that still hold a live key card, and what is wrong with the backup (empty = fine / not checked).
-    IReadOnlyList<PreflightItem>? KeyCards = null, IReadOnlyList<PreflightItem>? BackupIssues = null);
+    IReadOnlyList<PreflightItem>? KeyCards = null, IReadOnlyList<PreflightItem>? BackupIssues = null,
+    // SF3-SMALLFIX: open measurement exceptions, only while the Owner's switch meas.daily.blockClose is ON (empty = switch off / nothing open / not checked).
+    IReadOnlyList<PreflightItem>? MeasIssues = null);
 
 /// <summary>
 /// Closing checks ported from the prototype (<c>closingPreflight</c>, <c>DAY_CLOSE</c> in <c>03 Prototype/src/domain/streams/closing.ts</c>
@@ -95,6 +97,9 @@ public static class CloseRules
     public const string Keys = "keys";
     public const string Backup = "backup";
 
+    /// <summary>SF3-SMALLFIX: measurement exceptions block the close while the Owner's switch <c>meas.daily.blockClose</c> is on. NOT overridable (the override passes only POS, keys and backup).</summary>
+    public const string Meas = "meas";
+
     /// <summary>
     /// SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): the only three blockers an Owner or Manager may pass with a written reason (open POS checks,
     /// key cards, backup). Pending POS void requests, arrivals, nights, approvals, expenses, shifts and the reopened day are never overridable.
@@ -105,7 +110,7 @@ public static class CloseRules
     public const string Reopened = "reopened";
 
     /// <summary>Checks the preflight step blocks on (before the night posting).</summary>
-    public static readonly IReadOnlySet<string> PreflightBlocking = new HashSet<string>(StringComparer.Ordinal) { Reopened, Arrivals, Departures, Holds, Approvals, Expenses, Pos, PosVoidRequests, Keys, Backup };
+    public static readonly IReadOnlySet<string> PreflightBlocking = new HashSet<string>(StringComparer.Ordinal) { Reopened, Arrivals, Departures, Holds, Approvals, Expenses, Pos, PosVoidRequests, Keys, Backup, Meas };
 
     /// <summary>Checks the cash step blocks on.</summary>
     public static readonly IReadOnlySet<string> CashBlocking = new HashSet<string>(StringComparer.Ordinal) { Shift };
@@ -146,6 +151,7 @@ public static class CloseRules
             Check(PosVoidRequests, "POS void requests decided", "Approve or reject each pending void request.", data.PosVoids ?? []),
             Check(Keys, "Key cards cancelled for departed rooms", "Cancel the key cards of the rooms listed (Room keys), then close again." + OverrideHint, data.KeyCards ?? []),
             Check(Backup, "Backup OK today", "Check the backup (System health): run it again or fix its destination, then close again." + OverrideHint, data.BackupIssues ?? []),
+            Check(Meas, "Measurement exceptions open", "Resolve the exceptions listed (Measurement reports), or ask the Owner to switch \"Day close waits for open measurement exceptions\" off in Master configuration.", data.MeasIssues ?? []),
             Check(Shift, "Cash shifts reconciled", "Count every drawer and submit the shift; a difference must be decided.",
                 data.Shifts.Select(s => new PreflightItem(s.Status == "Submitted"
                     ? $"Till {s.TillCode} · count submitted · difference awaiting approval"

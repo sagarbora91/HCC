@@ -19,12 +19,16 @@ public static class CloseOverrideRules
     public const string KeysOpen = "CLOSE_KEYS_OPEN";
     public const string BackupNotOk = "CLOSE_BACKUP_NOT_OK";
 
+    /// <summary>SF3-SMALLFIX: the switch <c>meas.daily.blockClose</c> is on and a daily-control measurement has open exceptions. Never overridable.</summary>
+    public const string MeasExceptions = "CLOSE_MEAS_EXCEPTIONS";
+
     /// <summary>The typed code of an overridable check id; null for any other check.</summary>
     public static string? ReasonCode(string checkId) => checkId switch
     {
         CloseRules.Pos => PosOpen,
         CloseRules.Keys => KeysOpen,
         CloseRules.Backup => BackupNotOk,
+        CloseRules.Meas => MeasExceptions, // typed code of a refusal, but NOT in CloseRules.Overridable
         _ => null,
     };
 

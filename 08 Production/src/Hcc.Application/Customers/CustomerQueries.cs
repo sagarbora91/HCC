@@ -33,6 +33,10 @@ internal static class CustomerViews
         new(m.MergeId, keys.TokenOf(m.SourceKey), keys.TokenOf(m.TargetKey), m.SourceName, m.TargetName, m.Reason, m.Status, m.ProposedBy, Iso(m.ProposedUtc), m.DecidedBy,
             m.DecidedUtc is { } u ? Iso(u) : null, m.DecisionNote, VersionToken.ToWire(m.RowVer));
 
+    /// <summary>SF3-SMALLFIX: a "Not the same person" decision with wire tokens for the two keys.</summary>
+    public static MergeDismissalView Dismissal(CrmDismissal d, CustomerKeySpace keys) =>
+        new(d.DismissalId, keys.TokenOf(d.KeyA), keys.TokenOf(d.KeyB), d.NameA, d.NameB, d.DismissedBy, Iso(d.DismissedUtc), d.ReversedBy, d.ReversedUtc is { } u ? Iso(u) : null);
+
     public static CustomerNoteView Note(CrmNote n) => new(n.NoteId, n.Body, n.AuthorId, Iso(n.CreatedUtc));
 }
 
@@ -204,16 +208,39 @@ public sealed class CustomerQueries(IAccessPolicy policy, ICustomerReadStore rea
         var keys = await CustomerKeySpace.ForAsync(reads, propertyId, [], ct).ConfigureAwait(false);
         var legacy = await LegacyRoll.ForAsync(reads, propertyId, byKey.Keys.ToList(), src.Aliases, ct).ConfigureAwait(false);
         var groups = new List<DuplicateCandidate>();
+        // SF3-SMALLFIX (D-6): pairs marked "Not the same person" are never proposed again (live dismissals only; the Owner can reverse one).
+        var dismissed = (await reads.DismissalsAsync(propertyId, true, ct).ConfigureAwait(false)).Select(d => d.KeyA + "\u0001" + d.KeyB).ToHashSet(StringComparer.Ordinal);
         foreach (var g in found)
         {
             // CU-PER fix: a member whose key moved between the reads gives NOT_FOUND, not a 500.
             if (g.Keys.Any(k => !byKey.ContainsKey(k))) throw new HccException(HccErrorCode.NOT_FOUND, "Customer not found.");
             var members = g.Keys.Select(k => byKey[k]).ToList();
+            if (dismissed.Count > 0)
+            {
+                // the screens cut a group into pairs (suggested survivor against each other member): drop a member whose pair with the survivor is dismissed, until stable
+                for (var changed = true; changed && members.Count > 1;)
+                {
+                    var best = members.Skip(1).Aggregate(members[0].Key, (b, c) => CustomerRules.SuggestSurvivor(byKey[b], c));
+                    var drop = members.Where(m => m.Key != best && dismissed.Contains(string.CompareOrdinal(best, m.Key) < 0 ? best + "\u0001" + m.Key : m.Key + "\u0001" + best)).ToList();
+                    changed = drop.Count > 0;
+                    members = members.Except(drop).ToList();
+                }
+
+                if (members.Count < 2) continue;
+            }
             groups.Add(new DuplicateCandidate(g.Reason, members.Select(c => CustomerViews.Summary(c, contact, money, [], keys, legacy.GetValueOrDefault(c.Key))).ToList(),
                 keys.TokenOf(members.Skip(1).Aggregate(members[0].Key, (best, c) => CustomerRules.SuggestSurvivor(byKey[best], c)))));
         }
 
         return new DuplicateList(groups.Where(g => g.Customers.Count > 0).ToList());
+    }
+
+    /// <summary>SF3-SMALLFIX: every "Not the same person" decision (live and reversed, newest first), for the Owner / Manager who may merge.</summary>
+    public async Task<MergeDismissalList> DismissalsAsync(int propertyId, int principalId, CancellationToken ct = default)
+    {
+        await MergeAccessAsync(propertyId, principalId, ct).ConfigureAwait(false);
+        var keys = await CustomerKeySpace.ForAsync(reads, propertyId, [], ct).ConfigureAwait(false);
+        return new MergeDismissalList((await reads.DismissalsAsync(propertyId, false, ct).ConfigureAwait(false)).Select(d => CustomerViews.Dismissal(d, keys)).ToList());
     }
 
     public async Task<MergeList> MergesAsync(int propertyId, int principalId, string? status, CancellationToken ct = default)

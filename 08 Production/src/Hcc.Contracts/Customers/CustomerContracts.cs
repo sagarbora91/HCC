@@ -62,3 +62,15 @@ public sealed record SetCustomerPreferencesRequest(string CustomerKey, string Pr
 public sealed record SetCustomerConsentRequest(string CustomerKey, bool? WhatsApp = null, bool? Sms = null, bool? Email = null, bool? OptOut = null);
 
 public sealed record CustomerChangeResult(string CustomerKey, string Summary);
+
+// SF3-SMALLFIX (D-6): "Not the same person". A dismissed pair is never proposed as a duplicate again; the Owner can reverse it.
+/// <summary>DismissCustomerMergePair K: the two customers are different people (Owner or Manager, PERM-CRM-003; repeating it changes nothing).</summary>
+public sealed record DismissCustomerMergePairRequest(string KeyA, string KeyB);
+
+/// <summary>ReverseCustomerMergeDismissal K: the Owner makes the pair proposable again (repeating it changes nothing).</summary>
+public sealed record ReverseCustomerMergeDismissalRequest(long DismissalId);
+
+public sealed record MergeDismissalView(long DismissalId, string KeyA, string KeyB, string NameA, string NameB, int DismissedBy, string DismissedUtc, int? ReversedBy, string? ReversedUtc);
+
+public sealed record MergeDismissalList(IReadOnlyList<MergeDismissalView> Dismissals);
+// /SF3-SMALLFIX

@@ -20,7 +20,15 @@ public sealed record BackupRunView(string Kind, bool Succeeded, string StartedUt
 /// the server PC), "off" (not registered: run Install-HccService.ps1) or "unavailable" (not Windows).
 /// </summary>
 public sealed record SystemHealthView(string CheckedUtc, IReadOnlyList<ParkedEventView> Parked, BackupRunView? LastBackup, string? LastSuccessfulBackupUtc,
-    BackupRunView? LastRestoreDrill, string EventLog, IReadOnlyList<DatabaseHealthView>? Databases = null);
+    BackupRunView? LastRestoreDrill, string EventLog, IReadOnlyList<DatabaseHealthView>? Databases = null,
+    bool? BackupOk = null, IReadOnlyList<DatabaseBackupView>? BackupDatabases = null);
+
+/// <summary>
+/// SF3-SMALLFIX: the backup check of ONE database (optional tail of <see cref="SystemHealthView"/>; older clients ignore it). <c>Ok</c> = it has a successful backup and
+/// its latest run did not fail; <c>Detail</c> = the close blocker's words ("Backup at 02:00", "The last backup run failed · last good backup ...", "No backup recorded").
+/// <c>BackupOk</c> on the view is false as soon as one database is not OK.
+/// </summary>
+public sealed record DatabaseBackupView(string Database, bool Ok, string Detail, BackupRunView? LastBackup, string? LastSuccessfulUtc);
 
 /// <summary>
 /// LF-docdb (LF-CONTRACT §1.9): one row of the System health "Databases" panel. <c>Kind</c> = main | documents; <c>SchemaVersion</c> is the highest applied

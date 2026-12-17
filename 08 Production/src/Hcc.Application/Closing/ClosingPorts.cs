@@ -201,6 +201,17 @@ public interface IClosingStore
     Task<IReadOnlyList<PendingApproval>> PendingCorrectionsAsync(ICommandTransaction tx, int propertyId, DateOnly date, DateTime nowUtc, CancellationToken ct);
 }
 
+/// <summary>
+/// SF3-SMALLFIX: the open measurement exceptions of a business date, but only while the Owner's switch <c>meas.daily.blockClose</c> (Master configuration ›
+/// Measurement reports, default off) is ON; an empty list when it is off. Twin of the prototype's <c>measBlockClose</c>. A measurement that cannot be read never
+/// blocks (a measurement is "the ONLY way ... can block a close" only when it can be read: off never breaks the day close, MEAS-CONTRACT §1.4).
+/// Implemented next to the daily-control reports (<c>Hcc.Reporting</c>).
+/// </summary>
+public interface ICloseMeasurementSource
+{
+    Task<IReadOnlyList<PreflightItem>> OpenExceptionsAsync(int propertyId, DateOnly businessDate, CancellationToken ct = default);
+}
+
 /// <summary>Reads the source records of the daily pack for a range (inside the close transaction, or on an own connection for reports).</summary>
 public interface IReportSource
 {

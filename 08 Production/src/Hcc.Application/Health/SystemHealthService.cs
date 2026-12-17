@@ -21,8 +21,48 @@ public sealed record ParkedEventRec(string Consumer, long OutboxId, string Event
 /// <summary>A recorded backup or restore drill (<c>plat.backup_run</c>).</summary>
 public sealed record BackupRunRec(string Kind, bool Succeeded, DateTime StartedUtc, DateTime FinishedUtc, string? FileName, long? SizeBytes, string? Reason);
 
-/// <summary>The backup part of the panel.</summary>
-public sealed record BackupSummary(BackupRunRec? LastBackup, DateTime? LastSuccessUtc, BackupRunRec? LastRestoreDrill);
+/// <summary>SF3-SMALLFIX: the last backup run (restore drills left out) and the last successful one of ONE database (<c>plat.backup_run.database_name</c>).</summary>
+public sealed record DatabaseBackupRec(string Database, BackupRunRec? LastBackup, DateTime? LastSuccessUtc);
+
+/// <summary>The backup part of the panel. <see cref="PerDatabase"/> (SF3-SMALLFIX): every database that has backup runs, each on its own; null from a store that does not read it.</summary>
+public sealed record BackupSummary(BackupRunRec? LastBackup, DateTime? LastSuccessUtc, BackupRunRec? LastRestoreDrill, IReadOnlyList<DatabaseBackupRec>? PerDatabase = null);
+
+/// <summary>
+/// SF3-SMALLFIX: the backup check of System health, per database (the close check, <c>SqlNightAuditSignals</c>, has judged each database on its own since
+/// migration 4671; the panel showed one record for the whole server and so hid a database without a good backup). A database is OK when it has a
+/// successful backup and its latest backup run did not fail; one database that is not OK makes the whole check not OK, even when the others are fine.
+/// A database the panel lists but that has no backup run at all is "No backup recorded" (not OK). The words are the close blocker's (<c>CloseOverrideRules.BackupState</c>).
+/// </summary>
+public static class BackupHealthRules
+{
+    private static readonly TimeZoneInfo Hotel = Zone();
+
+    private static TimeZoneInfo Zone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+    }
+
+    /// <summary>One database: not OK when it has no successful backup or its latest run failed. Freshness (today's date) is the close check's job, not the panel's.</summary>
+    public static (bool Ok, string Detail) Judge(DatabaseBackupRec d)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+        var failed = d.LastBackup is { Succeeded: false };
+        DateTime? goodLocal = d.LastSuccessUtc is { } g ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(g, DateTimeKind.Utc), Hotel) : null;
+        return Hcc.Domain.Closing.CloseOverrideRules.BackupState(goodLocal, failed, DateOnly.MinValue);
+    }
+
+    /// <summary>The per-database records plus an empty record for every <paramref name="expected"/> database (those the panel lists) that has no run; ordered by name.</summary>
+    public static IReadOnlyList<DatabaseBackupRec> WithExpected(IReadOnlyList<DatabaseBackupRec>? recorded, IEnumerable<string> expected)
+    {
+        var list = (recorded ?? []).ToList();
+        foreach (var name in expected)
+            if (!list.Any(r => string.Equals(r.Database, name, StringComparison.OrdinalIgnoreCase))) list.Add(new DatabaseBackupRec(name, null, null));
+        return list.OrderBy(r => r.Database, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static bool AllOk(IEnumerable<DatabaseBackupRec> all) => all.All(d => Judge(d).Ok);
+}
 
 /// <summary>Reads and the release write of System health (SQL adapter: <c>SqlSystemHealthStore</c>).</summary>
 public interface ISystemHealthStore
@@ -106,8 +146,12 @@ public sealed partial class SystemHealthService(ICommandRunner runner, IAccessPo
         var parked = await store.ParkedAsync(propertyId, ct).ConfigureAwait(false);
         var backups = await store.BackupsAsync(ct).ConfigureAwait(false);
         var dbs = databases is null ? null : await databases.ReadAsync(ct).ConfigureAwait(false);
+        // SF3-SMALLFIX: the backup check per database (one database without a good backup is not OK even when the other is).
+        var perDb = backups.PerDatabase is null && dbs is null ? null : BackupHealthRules.WithExpected(backups.PerDatabase, dbs?.Select(d => d.Name) ?? []);
+        var byDb = perDb?.Select(d => { var (dbOk, detail) = BackupHealthRules.Judge(d); return new DatabaseBackupView(d.Database, dbOk, detail, View(d.LastBackup), d.LastSuccessUtc is { } t ? Utc(t) : null); }).ToList();
         return new SystemHealthView(Utc(clock.GetUtcNow().UtcDateTime), parked.Select(View).ToList(), View(backups.LastBackup),
-            backups.LastSuccessUtc is { } ok ? Utc(ok) : null, View(backups.LastRestoreDrill), alerts.EventLog(), dbs);
+            backups.LastSuccessUtc is { } ok ? Utc(ok) : null, View(backups.LastRestoreDrill), alerts.EventLog(), dbs,
+            byDb is null ? null : byDb.All(x => x.Ok), byDb);
     }
 
     public async Task<CommandResult<RetryParkedEventResult>> RetryParkedAsync(CommandContext ctx, RetryParkedEventRequest req, CancellationToken ct = default)
