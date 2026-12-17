@@ -1,9 +1,11 @@
 // FX merge-ui · Customers 360 merge — command handlers. Command types MUST start with 'CUSTMERGE_'. Return value = audit text.
 //   CUSTMERGE_PROPOSE {source, target, reason}   source = the duplicate (folded into target); Owner / Manager ('approve'), like PERM-CRM-003 on the server
 //   CUSTMERGE_DECIDE  {id, approve, note?, version?}   a DIFFERENT Owner / Manager decides (maker-checker); approval makes source an alias of target
-//   CUSTMERGE_DISMISS {a, b}   "Not the same person": the pair is not suggested again (demo only; the server has no such command)
+//   CUSTMERGE_DISMISS {a, b}   "Not the same person": the pair is not suggested again (server: DismissCustomerMergePair; repeating it changes nothing)
+//   CUSTMERGE_UNDISMISS {id}   the Owner makes a dismissed pair proposable again (id = the pair id a|b; server: ReverseCustomerMergeDismissal)
 import type {Handler,Kit} from '../commands';
 import {customerIndex} from '../../../domain/streams/customers';
+import {can} from '../../../domain/selectors';
 import {cmxSlice,cmxPairId,cmxSafeName,CMX_REASON_MIN,CMX_REASON_MAX,CMX_SAME_TEXT,CMX_BUSY_TEXT,CMX_MAKER_CHECKER_TEXT,CMX_LATE_TEXT,type CMXMerge} from '../../../domain/streams/customer-merge';
 
 const txt=(v:unknown)=>typeof v==='string'?v.trim():'';
@@ -57,8 +59,17 @@ export const handlers:Record<string,Handler>={
     const x=own(k),a=txt(k.cmd.a),b=txt(k.cmd.b);
     k.assert(a&&b&&a!==b,CMX_SAME_TEXT,'VALIDATION');
     const id=cmxPairId(a,b);
-    k.assert(!x.dismissed.includes(id),'This pair is already dismissed.','INVALID_TRANSITION');
+    if(x.dismissed.includes(id))return `pair ${id.replace(/\d{8,}/g,'***')} was already dismissed`; // idempotent, like the server: nothing changes
     k.s.customerMergeX={...x,dismissed:[...x.dismissed,id]};
     return `pair ${id.replace(/\d{8,}/g,'***')} dismissed: not the same person`;
+  },
+  // SF3-SMALLFIX (D-6): the Owner reverses a "Not the same person" (Owner only, like the server's PERM-MST-002).
+  CUSTMERGE_UNDISMISS:k=>{
+    const x=own(k);
+    k.assert(can(k.s,k.uid,'admin'),'Only the Owner can make a dismissed pair proposable again.','FORBIDDEN');
+    const id=txt(k.cmd.id);
+    if(!x.dismissed.includes(id))return `pair ${id.replace(/\d{8,}/g,'***')} was not dismissed`;
+    k.s.customerMergeX={...x,dismissed:x.dismissed.filter(d=>d!==id)};
+    return `pair ${id.replace(/\d{8,}/g,'***')} may be proposed as a duplicate again`;
   },
 };

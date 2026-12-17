@@ -15,6 +15,8 @@ public static class CustomerPermissions
     public const string Money = "PERM-CRM-004";
     public const string MergePropose = "PERM-CRM-003";
     public const string MergeDecide = "PERM-CRM-003";
+    /// <summary>SF3-SMALLFIX (D-6): reversing a "Not the same person" is the Owner's (the existing Owner-only permission of the masters; no new permission).</summary>
+    public const string Owner = "PERM-MST-002";
 }
 
 /// <summary>Everything the pure customer index needs, read from the other modules' tables (read side only).</summary>
@@ -59,8 +61,14 @@ public sealed record CrmOverlay(IReadOnlyList<string> Tags, IReadOnlyList<CrmNot
 /// <summary>One row of lgc.v_customer_stay (W1a LG, contract §9): an old-program stay, never a Duplicate copy.</summary>
 public sealed record CrmLegacyStay(long StayId, string LegacyFy, long LegacyBookingId, int? LegacyBillNo, DateOnly Arrival, DateOnly? Departure, int Nights, string Room, int RoomCount, string Status, long? NetPaise);
 
+/// <summary>SF3-SMALLFIX: one "Not the same person" decision (the pair is stored ordered: <see cref="KeyA"/> before <see cref="KeyB"/>, ordinal). Live while <see cref="ReversedUtc"/> is null.</summary>
+public sealed record CrmDismissal(long DismissalId, string KeyA, string KeyB, string NameA, string NameB, int DismissedBy, DateTime DismissedUtc, int? ReversedBy, DateTime? ReversedUtc);
+
 public interface ICustomerReadStore
 {
+    /// <summary>SF3-SMALLFIX: the "Not the same person" decisions of the property, newest first; <paramref name="liveOnly"/> leaves out the reversed ones. (A default so older test doubles still compile.)</summary>
+    Task<IReadOnlyList<CrmDismissal>> DismissalsAsync(int propertyId, bool liveOnly, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<CrmDismissal>>([]);
+
     /// <summary>Everything (every guest, booking, folio charge and alias of the property). Used by the duplicate finder and the merge / edit commands.</summary>
     Task<CrmSource> LoadAsync(int propertyId, CancellationToken ct = default);
 
@@ -97,6 +105,14 @@ public interface ICustomerStore
     Task<long?> InsertMergeAsync(ICommandTransaction tx, int propertyId, string source, string target, string sourceName, string targetName, string reason, int principalId, DateTime utc, CancellationToken ct = default);
 
     Task<CrmMerge?> LockMergeAsync(ICommandTransaction tx, int propertyId, long mergeId, CancellationToken ct = default);
+
+    /// <summary>SF3-SMALLFIX: stores the pair (keys already ordered) as dismissed; returns the id and whether it was created (false = a live dismissal of the pair existed: nothing changes).</summary>
+    Task<(long Id, bool Created)> InsertDismissalAsync(ICommandTransaction tx, int propertyId, string keyA, string keyB, string nameA, string nameB, int principalId, DateTime utc, CancellationToken ct = default);
+
+    Task<CrmDismissal?> LockDismissalAsync(ICommandTransaction tx, int propertyId, long dismissalId, CancellationToken ct = default);
+
+    /// <summary>Marks the dismissal reversed; false when it was reversed already (nothing changes).</summary>
+    Task<bool> ReverseDismissalAsync(ICommandTransaction tx, long dismissalId, int principalId, DateTime utc, CancellationToken ct = default);
 
     Task RejectMergeAsync(ICommandTransaction tx, long mergeId, int principalId, DateTime utc, string? note, CancellationToken ct = default);
 

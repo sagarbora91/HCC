@@ -25,6 +25,8 @@ public sealed class CustomerCommands(ICommandRunner runner, IAccessPolicy policy
     public const string OpAddNote = "AddCustomerNote";
     public const string OpPreferences = "SetCustomerPreferences";
     public const string OpConsent = "SetCustomerConsent";
+    public const string OpDismiss = "DismissCustomerMergePair";       // SF3-SMALLFIX (D-6)
+    public const string OpReverseDismissal = "ReverseCustomerMergeDismissal";
 
     private DateTime UtcNow => clock.GetUtcNow().UtcDateTime;
 
@@ -118,6 +120,46 @@ public sealed class CustomerCommands(ICommandRunner runner, IAccessPolicy policy
         }, ct).ConfigureAwait(false);
         if (req.Approve) CustomerKeyTokenCache.Invalidate(ctx.PropertyId); // CU-PER: a merge drops the cached key map of the property
         return result;
+    }
+
+    /// <summary>SF3-SMALLFIX (D-6) "Not the same person": the pair is stored as dismissed and is never proposed as a duplicate again. Same permission as the merge
+    /// (PERM-CRM-003, Owner and Manager). Repeating it changes nothing (the existing decision is returned and nothing is audited twice).</summary>
+    public async Task<CommandResult<MergeDismissalView>> DismissPairAsync(CommandContext ctx, DismissCustomerMergePairRequest req, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(req);
+        await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, CustomerPermissions.MergePropose, null, null, ct).ConfigureAwait(false);
+        var (src, index, keys) = await KeyPassAsync(ctx.PropertyId, ct).ConfigureAwait(false);
+        var contact = await policy.HasAsync(ctx.PropertyId, ctx.PrincipalId, CustomerPermissions.Edit, null, ct).ConfigureAwait(false);
+        var a = Find(src, index, keys, contact, req.KeyA);
+        var b = Find(src, index, keys, contact, req.KeyB);
+        if (a.Key == b.Key) throw HccException.Validation("Choose two different customers.");
+        var (first, second) = string.CompareOrdinal(a.Key, b.Key) < 0 ? (a, b) : (b, a); // stored ordered, so the same two people are one pair
+        return await runner.RunAsync(ctx with { Operation = OpDismiss }, req, async (tx, c) =>
+        {
+            var (id, created) = await store.InsertDismissalAsync(tx, ctx.PropertyId, first.Key, second.Key, first.Name, second.Name, ctx.PrincipalId, UtcNow, c).ConfigureAwait(false);
+            // every command audits (the runner insists); a repeat says so and changes nothing
+            await tx.AuditAsync("CRM_MERGE_DISMISS", Target(keys, first.Key),
+                $"{SafeName(first.Name)} and {SafeName(second.Name)} are not the same person · " + (created ? "not proposed again" : "already dismissed, no change"), c).ConfigureAwait(false);
+            return CustomerViews.Dismissal((await store.LockDismissalAsync(tx, ctx.PropertyId, id, c).ConfigureAwait(false))!, keys);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>SF3-SMALLFIX (D-6): the Owner reverses a "Not the same person": the pair can be proposed as a duplicate again. Repeating it changes nothing.</summary>
+    public async Task<CommandResult<MergeDismissalView>> ReverseDismissalAsync(CommandContext ctx, ReverseCustomerMergeDismissalRequest req, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(req);
+        await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, CustomerPermissions.Owner, null, null, ct).ConfigureAwait(false);
+        var keys = await CustomerKeySpace.ForAsync(reads, ctx.PropertyId, [], ct).ConfigureAwait(false);
+        return await runner.RunAsync(ctx with { Operation = OpReverseDismissal }, req, async (tx, c) =>
+        {
+            var d = await store.LockDismissalAsync(tx, ctx.PropertyId, req.DismissalId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Dismissal not found.");
+            var reversed = await store.ReverseDismissalAsync(tx, d.DismissalId, ctx.PrincipalId, UtcNow, c).ConfigureAwait(false);
+            await tx.AuditAsync("CRM_MERGE_DISMISS_REVERSE", Target(keys, d.KeyA),
+                $"{SafeName(d.NameA)} and {SafeName(d.NameB)}: \"not the same person\" " + (reversed ? "reversed · may be proposed again" : "was reversed already, no change"), c).ConfigureAwait(false);
+            return CustomerViews.Dismissal((await store.LockDismissalAsync(tx, ctx.PropertyId, d.DismissalId, c).ConfigureAwait(false))!, keys);
+        }, ct).ConfigureAwait(false);
     }
 
     // CU-PER: tag / note / preference commands need only the key and the display name, both on the head; consent loads the one full customer.

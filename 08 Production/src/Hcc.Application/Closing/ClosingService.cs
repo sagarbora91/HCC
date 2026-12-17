@@ -26,7 +26,7 @@ namespace Hcc.Application.Closing;
 /// <param name="accounting">DEC-077 hooks into Accounting (period lock check, Tally re-export flag); null when Accounting is not composed.</param>
 public sealed class ClosingService(ICommandRunner runner, IClosingStore store, IReportSource reports, IAccessPolicy policy, BillingService billing,
     ICloseStepObserver observer, TimeProvider clock, Hcc.Application.Pos.IPosCloseGate? pos = null, Hcc.Application.Accounting.IAccountingDayHooks? accounting = null,
-    IMealPlanNightPoster? mealPlans = null, ICloseSignalSource? signalSource = null)
+    IMealPlanNightPoster? mealPlans = null, ICloseSignalSource? signalSource = null, ICloseMeasurementSource? measurements = null)
 {
     public const string OpRun = "RunBusinessDayClose";
     public const string OpPostNights = "PostRoomNights";
@@ -94,6 +94,7 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
             await PreflightStepAsync(caller, date, attempt, overrideReason is not null, ct).ConfigureAwait(false);
             await NightsStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
             await CashStepAsync(caller, date, attempt, ct).ConfigureAwait(false);
+            await MeasurementsBeforeBarrierAsync(caller, date, ct).ConfigureAwait(false); // SF3-SMALLFIX
             await CloseAndSnapshotAsync(caller, date, attempt, overrideReason, ct).ConfigureAwait(false);
         }
 
@@ -195,7 +196,7 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
     }
 
     /// <summary>Preflight data from the closing store plus what POS holds open (<see cref="Hcc.Application.Pos.IPosCloseGate"/>; absent POS adds nothing).</summary>
-    private async Task<PreflightData> PreflightAsync(ICommandTransaction? tx, int propertyId, DateOnly date, CancellationToken ct)
+    private async Task<PreflightData> PreflightAsync(ICommandTransaction? tx, int propertyId, DateOnly date, CancellationToken ct, bool withMeasurements = true)
     {
         var data = await store.PreflightDataAsync(tx, propertyId, date, Now, ct).ConfigureAwait(false);
         if (pos is not null)
@@ -208,6 +209,10 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
             };
         }
 
+        // SF3-SMALLFIX: open measurement exceptions while meas.daily.blockClose is on. Read on their own connections, so never inside the close barrier transaction
+        // (withMeasurements = false there): the preflight step, which runs first, is where this blocks.
+        if (withMeasurements && measurements is not null)
+            data = data with { MeasIssues = await measurements.OpenExceptionsAsync(propertyId, date, ct).ConfigureAwait(false) };
         // SF2A-CLOSEBLOCK (QWQ-1): key cards of departed rooms and the backup, when this composition has a signal source.
         if (signalSource is null) return data;
         var sig = await signalSource.ReadAsync(propertyId, date, ct).ConfigureAwait(false);
@@ -219,6 +224,19 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
         };
     }
 
+    /// <summary>
+    /// SF3-SMALLFIX: the last look at the measurement exceptions, OUTSIDE the barrier transaction (the reports read on their own connections). The preflight step
+    /// of the same call has already checked them, but the room nights are posted after it and can create a red row (the flash, a high balance); nothing may close with
+    /// an open exception while <c>meas.daily.blockClose</c> is on. Not overridable. (Every call of RunBusinessDayClose runs the preflight step first; there is no way to
+    /// start at a later step: a run whose barrier is already in is a closed day and skips this.)
+    /// </summary>
+    private async Task MeasurementsBeforeBarrierAsync(Caller caller, DateOnly date, CancellationToken ct)
+    {
+        if (measurements is null) return;
+        var issues = await measurements.OpenExceptionsAsync(caller.PropertyId, date, ct).ConfigureAwait(false);
+        if (issues.Count > 0) throw CloseRules.Blocked(date, [CloseRules.MeasCheck(issues)]);
+    }
+
     private string StepKey(AttemptResult a, CloseStep step) => $"cls:{a.RunId}:{CloseSteps.Code(step)}:{a.Attempt}";
 
     private async Task<StepResult> CheckStepAsync(Caller caller, DateOnly date, AttemptResult a, CloseStep step, IReadOnlySet<string> blocking, CloseStep next,
@@ -227,7 +245,7 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
         var r = await runner.RunAsync(Ctx(caller, "Close" + char.ToUpperInvariant(CloseSteps.Code(step)[0]) + CloseSteps.Code(step)[1..], StepKey(a, step)),
             new { a.RunId, a.Attempt, step = CloseSteps.Code(step) }, async (tx, ct2) =>
         {
-            var checks = CloseRules.Evaluate(await PreflightAsync(tx, caller.PropertyId, date, ct2).ConfigureAwait(false));
+            var checks = CloseRules.Evaluate(await PreflightAsync(tx, caller.PropertyId, date, ct2, step == CloseStep.Preflight).ConfigureAwait(false));
             var blockers = CloseRules.Blockers(checks, blocking, overridden);
             var detail = CanonicalJson.Serialize(new
             {
@@ -303,7 +321,7 @@ public sealed class ClosingService(ICommandRunner runner, IClosingStore store, I
                 await store.InsertClosedDayAsync(tx, caller.PropertyId, date, a.RunId, caller.PrincipalId, now, ct2).ConfigureAwait(false);
                 await observer.OnStepAsync(caller.PropertyId, date, "barrier", null, ct2).ConfigureAwait(false);
 
-                var pre = await PreflightAsync(tx, caller.PropertyId, date, ct2).ConfigureAwait(false);
+                var pre = await PreflightAsync(tx, caller.PropertyId, date, ct2, withMeasurements: false).ConfigureAwait(false); // SF3-SMALLFIX: measurements were checked in the preflight step
                 var checks = CloseRules.Evaluate(pre);
                 var blockers = CloseRules.Blockers(checks, null, overrideReason is not null);
                 if (blockers.Count > 0) throw CloseRules.Blocked(date, blockers);

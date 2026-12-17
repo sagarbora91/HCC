@@ -171,7 +171,7 @@ export {pairProfileFromServer} from '../../src/clients/sync/customer-merge';`);
     t=run(t,'owner',{type:'CUSTMERGE_PROPOSE',source:K.r1,target:K.r2,reason:'Same e-mail, same man'});
     t=run(t,'manager',{type:'CUSTMERGE_DECIDE',id:t.customerMergeX.merges[0].id,approve:true});
     assert.equal(pairOf(t,K.asha,K.ashaN),undefined);assert.deepEqual(t.customerMergeX.dismissed,[M.cmxPairId(K.asha,K.ashaN)]);
-    assert.equal(code(()=>run(t,'owner',{type:'CUSTMERGE_DISMISS',a:K.asha,b:K.ashaN})),'INVALID_TRANSITION');
+    assert.equal(code(()=>run(t,'owner',{type:'CUSTMERGE_DISMISS',a:K.asha,b:K.ashaN})),'ok'); // SF3-SMALLFIX (D-6): dismissing again is idempotent, like the server (was INVALID_TRANSITION)
   });
   test('[FX-MERGE-UI] numbers stay masked: a reader without contact rights sees •••• numbers in the pairs and no number in the audit text',()=>{
     const s=fixture();s.grants.Cashier=[...s.grants.Cashier.filter(p=>p!=='checkin'),'approve'];
@@ -238,7 +238,8 @@ export {pairProfileFromServer} from '../../src/clients/sync/customer-merge';`);
   const routes=()=>({'GET /customers/duplicates':()=>({groups:[grp('email',[sum('ck_aaa','Asha Rao'),sum('ck_bbb','Asha R',{completedStays:3,tags:['VIP']}),sum('ck_ccc','A Rao')],'ck_bbb')]}),
     'GET /customers/merges':()=>({merges:[mergeRow(),mergeRow({mergeId:40,status:'Approved',decidedBy:2,decidedUtc:'2026-10-23T05:00:00.000Z',version:'AAAAAAAAB9D='})]}),
     'GET /customers/profile':({query})=>({preferences:query.key==='ck_aaa'?'High floor':null,notes:[{body:'Likes tea'}],tags:['Repeat']}),
-    'POST /commands/ProposeCustomerMerge':()=>mergeRow({mergeId:42}),'POST /commands/DecideCustomerMerge':()=>mergeRow({status:'Approved'})});
+    'POST /commands/ProposeCustomerMerge':()=>mergeRow({mergeId:42}),'POST /commands/DecideCustomerMerge':()=>mergeRow({status:'Approved'}),
+    'POST /commands/DismissCustomerMergePair':()=>({dismissalId:5,keyA:'ck_aaa',keyB:'ck_bbb',nameA:'Asha Rao',nameB:'Asha R',dismissedBy:3,dismissedUtc:'2026-10-24T05:00:00.000Z',reversedBy:null,reversedUtc:null})}); // SF3-SMALLFIX: Dismiss is a server command
   const srv=fakeServer(routes());
   const rt=await startRuntime(S,srv);
   const x=rt.get().state.customerMergeX;
@@ -286,12 +287,12 @@ export {pairProfileFromServer} from '../../src/clients/sync/customer-merge';`);
     assert.equal(rej.ok,false);assert.equal(srv.commands('DecideCustomerMerge').length,1,'an unknown request id is refused before any call');
     assert.equal(same.ok,false);assert.equal(srv.commands('ProposeCustomerMerge').length,1);
   });
-  test('[FX-MERGE-UI] production: "Not the same person" is unmapped (no server command) and the screen hides it; a role without PERM-CRM-003 sends no GET and sees no action',()=>{
-    assert.equal(dis.ok,false);assert.equal(dis.reason,'unmapped');
+  test('[FX-MERGE-UI] production: "Not the same person" is a server command (SF3-SMALLFIX, was unmapped); a role without PERM-CRM-003 sends no GET and sees no action',()=>{
+    assert.equal(dis.ok,true);assert.deepEqual(srv.commands('DismissCustomerMergePair')[0].body,{keyA:'ck_aaa',keyB:'ck_bbb'});
     assert.deepEqual(['/customers/duplicates','/customers/merges','/customers/profile'].map(p=>lowSrv.gets(p).length),[0,0,0]);
     const lx=low.get().state.customerMergeX;assert.equal(lx.server.canMerge,false);assert.equal(lx.server.pairs.length,0);
     const st=low.get().state,uid=st.users[0]?.id;
     const v=M.cmxView(st,uid);assert.deepEqual([v.canMerge,v.pairs.length,v.pending.length],[false,0,0]);
-    assert.equal(M.cmxView(rt.get().state,rt.get().state.users[0].id).server,true,'the panel hides the dismiss button when the lists come from the server');
+    assert.equal(M.cmxView(rt.get().state,rt.get().state.users[0].id).server,true,'the lists come from the server');
   });
 }

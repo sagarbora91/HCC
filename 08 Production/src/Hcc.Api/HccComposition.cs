@@ -163,6 +163,7 @@ public static class HccComposition
         // F12-FORECAST end
         // F12-RPT-DAILY
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.MeasDaily.ManagerFlashReport>(services); // F12-RPT-DAILY
+        services.AddSingleton<Hcc.Application.Closing.ICloseMeasurementSource, Hcc.Reporting.Reports.MeasDaily.CloseMeasurementSource>(); // SF3-SMALLFIX: meas.daily.blockClose blocks the day close
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.MeasDaily.RegretsDenialsReport>(services); // F12-RPT-DAILY
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.MeasDaily.RateVarianceReport>(services); // F12-RPT-DAILY
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.MeasDaily.RoomDiscrepancyReport>(services); // F12-RPT-DAILY

@@ -51,6 +51,14 @@ public sealed class SqlSystemHealthStore(SqlConnectionFactory connections) : ISy
             SELECT MAX(finished_utc) FROM plat.backup_run WHERE kind <> 'RestoreDrill' AND succeeded = 1;
             SELECT TOP (1) kind, succeeded, started_utc, finished_utc, file_name, size_bytes, reason FROM plat.backup_run
              WHERE kind = 'RestoreDrill' ORDER BY finished_utc DESC, run_id DESC;
+            -- SF3-SMALLFIX: one row per database with backup runs: its latest run (restore drills left out) and its last successful run.
+            SELECT d.database_name,
+                   l.kind, l.succeeded, l.started_utc, l.finished_utc, l.file_name, l.size_bytes, l.reason,
+                   (SELECT MAX(g.finished_utc) FROM plat.backup_run g WHERE g.database_name = d.database_name AND g.kind <> 'RestoreDrill' AND g.succeeded = 1)
+              FROM (SELECT DISTINCT database_name FROM plat.backup_run WHERE kind <> 'RestoreDrill') d
+              OUTER APPLY (SELECT TOP (1) kind, succeeded, started_utc, finished_utc, file_name, size_bytes, reason FROM plat.backup_run x
+                            WHERE x.database_name = d.database_name AND x.kind <> 'RestoreDrill' ORDER BY x.finished_utc DESC, x.run_id DESC) l
+             ORDER BY d.database_name;
             """, conn);
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         static BackupRunRec Run(SqlDataReader r) => new(r.GetString(0), r.GetBoolean(1), Utc(r, 2), Utc(r, 3), r.IsDBNull(4) ? null : r.GetString(4),
@@ -60,7 +68,16 @@ public sealed class SqlSystemHealthStore(SqlConnectionFactory connections) : ISy
         DateTime? ok = await rd.ReadAsync(ct).ConfigureAwait(false) && !rd.IsDBNull(0) ? Utc(rd, 0) : null;
         await rd.NextResultAsync(ct).ConfigureAwait(false);
         var drill = await rd.ReadAsync(ct).ConfigureAwait(false) ? Run(rd) : null;
-        return new BackupSummary(last, ok, drill);
+        await rd.NextResultAsync(ct).ConfigureAwait(false);
+        var perDb = new List<DatabaseBackupRec>();
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var latest = rd.IsDBNull(1) ? null : new BackupRunRec(rd.GetString(1), rd.GetBoolean(2), Utc(rd, 3), Utc(rd, 4), rd.IsDBNull(5) ? null : rd.GetString(5),
+                rd.IsDBNull(6) ? null : rd.GetInt64(6), rd.IsDBNull(7) ? null : rd.GetString(7));
+            perDb.Add(new DatabaseBackupRec(rd.GetString(0), latest, rd.IsDBNull(8) ? null : Utc(rd, 8)));
+        }
+
+        return new BackupSummary(last, ok, drill, perDb);
     }
 
     public async Task<ParkedEventRec?> LockParkedAsync(ICommandTransaction tx, string consumer, long outboxId, CancellationToken ct = default)

@@ -28,6 +28,11 @@ internal static class CrmSql
         new(rd.GetInt64(0), rd.GetString(1), rd.GetString(2), rd.GetString(3), rd.GetString(4), rd.GetString(5), rd.GetString(6), rd.GetInt32(7), Utc(rd, 8),
             rd.IsDBNull(9) ? null : rd.GetInt32(9), rd.IsDBNull(10) ? null : Utc(rd, 10), rd.IsDBNull(11) ? null : rd.GetString(11), (byte[])rd[12]);
 
+    public const string DismissalColumns = "dismissal_id, key_a, key_b, name_a, name_b, dismissed_by, dismissed_utc, reversed_by, reversed_utc";
+
+    public static CrmDismissal ReadDismissal(SqlDataReader rd) =>
+        new(rd.GetInt64(0), rd.GetString(1), rd.GetString(2), rd.GetString(3), rd.GetString(4), rd.GetInt32(5), Utc(rd, 6), rd.IsDBNull(7) ? null : rd.GetInt32(7), rd.IsDBNull(8) ? null : Utc(rd, 8));
+
     public const string MergeColumns = "merge_id, source_key, target_key, source_name, target_name, reason, status, proposed_by, proposed_utc, decided_by, decided_utc, decision_note, row_ver";
 
     public static async Task<CrmOverlay> OverlayAsync(Func<string, SqlCommand> mk, int propertyId, string key, CancellationToken ct)
@@ -271,6 +276,19 @@ public sealed partial class SqlCustomerReadStore(SqlConnectionFactory connection
         return list;
     }
 
+    /// <summary>SF3-SMALLFIX: "Not the same person" decisions, newest first.</summary>
+    public async Task<IReadOnlyList<CrmDismissal>> DismissalsAsync(int propertyId, bool liveOnly, CancellationToken ct = default)
+    {
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = connections.Command($"SELECT {CrmSql.DismissalColumns} FROM crm.merge_dismissal WHERE property_id = @p AND (@live = 0 OR reversed_utc IS NULL) ORDER BY dismissal_id DESC;", conn);
+        cmd.P("@p", SqlDbType.Int, propertyId);
+        cmd.P("@live", SqlDbType.Bit, liveOnly);
+        var list = new List<CrmDismissal>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(CrmSql.ReadDismissal(rd));
+        return list;
+    }
+
     /// <summary>AF-CRM (PR-01): the per-property secret of the ck_ wire key; created on first use. A lost insert race reads the winner's row.</summary>
     public async Task<byte[]> KeySecretAsync(int propertyId, CancellationToken ct = default)
     {
@@ -341,6 +359,49 @@ public sealed class SqlCustomerStore : ICustomerStore
         cmd.P("@m", SqlDbType.BigInt, mergeId);
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await rd.ReadAsync(ct).ConfigureAwait(false) ? CrmSql.ReadMerge(rd) : null;
+    }
+
+    public async Task<(long Id, bool Created)> InsertDismissalAsync(ICommandTransaction tx, int propertyId, string keyA, string keyB, string nameA, string nameB, int principalId, DateTime utc, CancellationToken ct = default)
+    {
+        var t = CrmSql.Sql(tx);
+        await using (var live = t.Command("SELECT dismissal_id FROM crm.merge_dismissal WITH (UPDLOCK, HOLDLOCK) WHERE property_id = @p AND key_a = @a AND key_b = @b AND reversed_utc IS NULL;"))
+        {
+            live.P("@p", SqlDbType.Int, propertyId);
+            live.P("@a", SqlDbType.NVarChar, keyA, 80);
+            live.P("@b", SqlDbType.NVarChar, keyB, 80);
+            if (await live.ExecuteScalarAsync(ct).ConfigureAwait(false) is long existing) return (existing, false);
+        }
+
+        await using var ins = t.Command("""
+            INSERT crm.merge_dismissal(property_id, key_a, key_b, name_a, name_b, dismissed_by, dismissed_utc)
+            OUTPUT INSERTED.dismissal_id VALUES (@p, @a, @b, @an, @bn, @by, @u);
+            """);
+        ins.P("@p", SqlDbType.Int, propertyId);
+        ins.P("@a", SqlDbType.NVarChar, keyA, 80);
+        ins.P("@b", SqlDbType.NVarChar, keyB, 80);
+        ins.P("@an", SqlDbType.NVarChar, nameA, 200);
+        ins.P("@bn", SqlDbType.NVarChar, nameB, 200);
+        ins.P("@by", SqlDbType.Int, principalId);
+        ins.P("@u", SqlDbType.DateTime2, utc);
+        return ((long)(await ins.ExecuteScalarAsync(ct).ConfigureAwait(false))!, true);
+    }
+
+    public async Task<CrmDismissal?> LockDismissalAsync(ICommandTransaction tx, int propertyId, long dismissalId, CancellationToken ct = default)
+    {
+        await using var cmd = CrmSql.Sql(tx).Command($"SELECT {CrmSql.DismissalColumns} FROM crm.merge_dismissal WITH (UPDLOCK, HOLDLOCK) WHERE property_id = @p AND dismissal_id = @d;");
+        cmd.P("@p", SqlDbType.Int, propertyId);
+        cmd.P("@d", SqlDbType.BigInt, dismissalId);
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? CrmSql.ReadDismissal(rd) : null;
+    }
+
+    public async Task<bool> ReverseDismissalAsync(ICommandTransaction tx, long dismissalId, int principalId, DateTime utc, CancellationToken ct = default)
+    {
+        await using var cmd = CrmSql.Sql(tx).Command("UPDATE crm.merge_dismissal SET reversed_by = @by, reversed_utc = @u WHERE dismissal_id = @d AND reversed_utc IS NULL;");
+        cmd.P("@by", SqlDbType.Int, principalId);
+        cmd.P("@u", SqlDbType.DateTime2, utc);
+        cmd.P("@d", SqlDbType.BigInt, dismissalId);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
     }
 
     public async Task RejectMergeAsync(ICommandTransaction tx, long mergeId, int principalId, DateTime utc, string? note, CancellationToken ct = default)

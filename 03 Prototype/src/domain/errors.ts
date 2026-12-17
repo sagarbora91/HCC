@@ -9,6 +9,7 @@ export type ErrorCode='FORBIDDEN'|'NOT_FOUND'|'NOT_AVAILABLE'|'INVALID_TRANSITIO
   // F12 end
   // SF2A-CLOSEBLOCK (QWQ-1): the three day-close blockers an Owner or Manager may override (server: INVALID_TRANSITION + details.reason with the same names)
   |'CLOSE_POS_OPEN'|'CLOSE_KEYS_OPEN'|'CLOSE_BACKUP_NOT_OK'
+  |'CLOSE_MEAS_EXCEPTIONS' // SF3-SMALLFIX: the Owner's switch meas.daily.blockClose is on and a daily-control measurement has open exceptions (never overridable)
   ;
 export class HccError extends Error{
   constructor(public readonly code:ErrorCode,message:string){super(message);this.name='HccError';}
@@ -24,5 +25,6 @@ export const errorTitle:Record<ErrorCode,string>={
   // F6-H1 end
   MEAS_OFF:'Measurement switched off',MEAS_PACK_OFF:'Pack switched off',MEAS_READING_NOT_MONOTONIC:'Reading below the last one', // F12
   CLOSE_POS_OPEN:'Open POS checks',CLOSE_KEYS_OPEN:'Key cards still active',CLOSE_BACKUP_NOT_OK:'Backup not OK', // SF2A-CLOSEBLOCK
+  CLOSE_MEAS_EXCEPTIONS:'Measurement exceptions open', // SF3-SMALLFIX
 };
 export function codeOf(e:unknown):ErrorCode{return e instanceof HccError?e.code:'VALIDATION';}
