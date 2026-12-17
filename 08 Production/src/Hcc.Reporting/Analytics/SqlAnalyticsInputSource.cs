@@ -186,7 +186,7 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
 
     private const string LegacyStaySql = """
         SELECT ls.stay_id, ls.legacy_fy, ls.legacy_booking_id, ls.customer_key, gm.guest_id, ls.arrival_date, ls.departure_date, ls.expected_departure_date, ls.nights, ls.room_no,
-               ls.purpose, ls.source_tag, ls.status, ls.meal_plan, ls.adults + ls.children
+               ls.purpose, ls.source_tag, ls.status, ls.meal_plan, ls.adults + ls.children, ls.notes
           FROM lgc.stay ls
           OUTER APPLY (SELECT TOP (1) m.guest_id FROM lgc.guest_map m WHERE m.property_id = ls.property_id AND m.legacy_guest_id = ls.legacy_guest_id AND m.guest_id IS NOT NULL ORDER BY m.guest_id) gm
          WHERE ls.property_id = @p AND ls.status <> 'Duplicate'
@@ -202,7 +202,7 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
 
     private const string LegacyBillSql = """
         SELECT b.bill_id, b.stay_id, b.bill_date, b.room_no, b.nights, b.room_charge_paise, b.extra_paise, b.fb_paise, b.laundry_paise, b.other_paise, b.discount_paise,
-               b.room_gst_paise + b.fb_gst_paise + b.laundry_gst_paise + b.other_gst_paise, b.net_paise, b.balance_paise, b.paid_flag, b.advance_paise
+               b.room_gst_paise + b.fb_gst_paise + b.laundry_gst_paise + b.other_gst_paise, b.net_paise, b.balance_paise, b.paid_flag, b.advance_paise, b.legacy_fy
           FROM lgc.bill b
          WHERE b.property_id = @p AND b.cancelled = 0
          ORDER BY b.bill_date, b.bill_id;
@@ -227,7 +227,11 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
     private const string AuditSql = "SELECT LEFT(action, 40), COUNT(*) FROM plat.audit_event WHERE property_id = @p GROUP BY LEFT(action, 40);";
 
     private sealed record LegacyStay(long Id, string Fy, long Booking, string GuestKey, string Arrival, string To, int Nights, string RoomNo, string? Purpose, string? Source,
-        string Status, string? MealPlan, int People);
+        string Status, string? MealPlan, int People, string? Notes, string? Departure);
+
+    // SF3-A2 (MEAS answer 6): the same pattern as the zero-rate workbook builder, the golden harness and tools/legacy/legacy_rules.py parse_rate_changes
+    private static readonly System.Text.RegularExpressions.Regex RateChangedRx = new(@"Rate changed\s+([\d.]+)\s*->\s*([\d.]+)(?:,\s*reason\s*([^;]*))?", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static long PaiseOf(string rupees) => (long)Math.Round(decimal.Parse(rupees, CultureInfo.InvariantCulture) * 100m, MidpointRounding.AwayFromZero);
 
     private async Task<(AnInput Input, BeyondExtras Extras)> BuildAsync(int propertyId, DateOnly asOf, CancellationToken ct)
     {
@@ -259,7 +263,7 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
                 nights = Math.Max(1, Nights(arrival, to));
             }
             var guestKey = !r.IsDBNull(4) ? "G" + L(r, 4).ToString(CultureInfo.InvariantCulture) : S(r, 3);
-            lstays.Add(new LegacyStay(L(r, 0), S(r, 1), L(r, 2), guestKey, arrival, to, nights, S(r, 9), Sn(r, 10), Sn(r, 11), status, Sn(r, 13), (int)L(r, 14)));
+            lstays.Add(new LegacyStay(L(r, 0), S(r, 1), L(r, 2), guestKey, arrival, to, nights, S(r, 9), Sn(r, 10), Sn(r, 11), status, Sn(r, 13), (int)L(r, 14), Sn(r, 15), !r.IsDBNull(6) ? Iso(r.GetDateTime(6)) : null));
         }).ConfigureAwait(false);
         var segs = new Dictionary<long, List<(string Room, string? Type, long? Rate)>>();
         await Read(LegacySegmentSql, r =>
@@ -277,6 +281,8 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
         string? TypeOf(string room) => liveType.TryGetValue(room, out var t) ? t : segType.GetValueOrDefault(room);
 
         var stays = new List<AnStay>();
+        var rateChanges = new List<AnRateChange>();
+        var halls = new List<AnHall>();
         var stayIdByRoom = new Dictionary<(long, string), string>();
         var firstStayId = new Dictionary<long, string>();
         var firstSale = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -287,6 +293,11 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
             if (rooms.Count == 0) rooms = ls.RoomNo.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             var baseId = "L" + ls.Fy + "-" + ls.Booking.ToString(CultureInfo.InvariantCulture);
             var (src, ch) = SourceOf(ls.Source);
+            // SF3-A2 (MEAS answer 6): every "Rate changed A -> B" entry of the stay note, dated at check-out (arrival when none), as the zero-rate workbook
+            var stayRooms = rooms.Where(x => !IsHall(x, TypeOf(x))).ToList();
+            if (stayRooms.Count > 0)
+                foreach (System.Text.RegularExpressions.Match m in RateChangedRx.Matches(ls.Notes ?? ""))
+                    rateChanges.Add(new AnRateChange(baseId, ls.Departure ?? ls.Arrival, stayRooms[0], PaiseOf(m.Groups[1].Value), PaiseOf(m.Groups[2].Value), m.Groups[3].Success && m.Groups[3].Value.Trim().Length > 0 ? m.Groups[3].Value.Trim() : null));
             foreach (var room in rooms)
             {
                 if (IsHall(room, TypeOf(room))) continue;
@@ -326,14 +337,23 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
         await Read(LegacyBillSql, r =>
         {
             var rooms = S(r, 3).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (rooms.Length == 0 || rooms.Any(x => Halls.Contains(x))) return;
+            if (rooms.Length > 0 && rooms.Any(x => Halls.Contains(x)))
+            {
+                // SF3-A2 (MEAS answers 1, 3): a hall bill is its own line, never a rooms bill
+                long hn = L(r, 12), hg = L(r, 11), hbal = L(r, 13);
+                var hDate = Iso(r.GetDateTime(2));
+                halls.Add(new AnHall("LH" + L(r, 0).ToString(CultureInfo.InvariantCulture), hDate, hn - hg, hg, hn,
+                    Math.Max(0, hn - Math.Min(Math.Max(0, hn), LegacyDue(L(r, 0), Ln(r, 1), hDate, S(r, 14), hn, L(r, 15), hbal))), Sn(r, 16), true));
+                return;
+            }
+            if (rooms.Length == 0) return;
             var id = "LB" + L(r, 0).ToString(CultureInfo.InvariantCulture);
             var stayKey = Ln(r, 1);
             var stay = stayKey is { } sk ? (stayIdByRoom.GetValueOrDefault((sk, rooms[0])) ?? firstStayId.GetValueOrDefault(sk) ?? "L-stay-" + sk.ToString(CultureInfo.InvariantCulture)) : "";
             if (stayKey is { } k2) billOfStay.TryAdd(k2, id);
             long net = L(r, 12), balance = L(r, 13);
             bills.Add(new AnBill(id, stay, Iso(r.GetDateTime(2)), L(r, 5), L(r, 7), L(r, 6) + L(r, 8) + L(r, 9), L(r, 10), L(r, 11), net, (int)(L(r, 4) * rooms.Length),
-                Math.Max(0, net - Math.Min(Math.Max(0, net), LegacyDue(L(r, 0), stayKey, Iso(r.GetDateTime(2)), S(r, 14), net, L(r, 15), balance))), true));
+                Math.Max(0, net - Math.Min(Math.Max(0, net), LegacyDue(L(r, 0), stayKey, Iso(r.GetDateTime(2)), S(r, 14), net, L(r, 15), balance))), true) { LegacyFy = Sn(r, 16) });
         }).ConfigureAwait(false);
         var receipts = new List<AnReceipt>();
         await Read(LegacyReceiptSql, r =>
@@ -403,7 +423,7 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
         await Read(AuditSql, r => audit.Add(new AuditFact(S(r, 0), (int)L(r, 1)))).ConfigureAwait(false);
         audit.Sort((a, b) => a.Count != b.Count ? b.Count.CompareTo(a.Count) : string.CompareOrdinal(a.Action, b.Action));
 
-        var input = new AnInput(anRooms, stays, bills, receipts, Iso(asOf), LegacyUntil, CovidFrom, CovidTo);
+        var input = new AnInput(anRooms, stays, bills, receipts, Iso(asOf), LegacyUntil, CovidFrom, CovidTo) { Halls = halls, RateChanges = rateChanges };
         return (input, new BeyondExtras { Expenses = expenses, Audit = audit });
     }
 }

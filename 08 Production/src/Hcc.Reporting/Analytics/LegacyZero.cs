@@ -15,19 +15,34 @@ public static class LegacyZero
         var fy = FocusFy(i, p); var st = BillStay(i); var fys = FyRows(i);
         var billOf = new Dictionary<string, AnBill>(); foreach (var b in i.Bills) billOf[b.Stay] = b;
         var evs = new List<Ev>();
+        var rcs = i.RateChanges; // SF3-A2 (MEAS answer 6): when the loader supplies rate-change events (even none) a legacy stay is no longer judged by the stay-rate proxy
         foreach (var s in i.Stays)
         {
             if (!Slept(s)) continue;
-            billOf.TryGetValue(s.Id, out var b); var zeroBill = b is not null && b.RoomChargePaise == 0; var zeroRate = s.RatePaise == 0;
+            billOf.TryGetValue(s.Id, out var b); var zeroBill = b is not null && b.RoomChargePaise == 0; var zeroRate = s.RatePaise == 0 && !(rcs is not null && s.Legacy);
             if (!(s.Complimentary || zeroBill || zeroRate)) continue;
             var exp = s.RatePaise * NightsOf(s);
             evs.Add(new Ev(s, b, s.Complimentary ? "Complimentary" : zeroBill ? "Zero room charge" : "Zero rate", b?.Date ?? s.To, exp, b is not null ? Math.Max(0, exp - b.RoomChargePaise) : 0));
         }
+        foreach (var c in rcs ?? [])
+        {
+            if (c.ToPaise != 0 || !st.TryGetValue(c.Stay, out var cs)) continue; // one 'Zero rate' event per "-> 0" edit, dated as the workbook
+            billOf.TryGetValue(cs.Id, out var cb);
+            evs.Add(new Ev(cs, cb, "Zero rate", c.Date, c.FromPaise * NightsOf(cs), 0));
+        }
         string[] cats = ["Complimentary", "Zero room charge", "Zero rate"];
         var inFy = evs.Where(e => FyOf(e.Date) == fy).ToList();
         var changed = i.Bills.Where(b => st.TryGetValue(b.Stay, out var s) && b.ChargedNights > 0 && s.RatePaise > 0 && RDiv(b.RoomChargePaise, b.ChargedNights) != s.RatePaise).ToList();
-        var rc = Table("rate-changes-by-fy", "Rate changes by FY (billed rate differs from the stay rate)", [T("fy", "FY"), I("stays", "Stays billed"), I("changed", "Stays with a rate change"), P("share", "Share %")],
-            fys.Select(f => { var n = i.Bills.Count(b => FyOf(b.Date) == f.Fy); var c = changed.Count(b => FyOf(b.Date) == f.Fy); return Row(("fy", FyLabel(f.Fy)), ("stays", n), ("changed", c), ("share", Pct1(c, n))); }));
+        List<AnRateChange> RcEv(string f) => (rcs ?? []).Where(c => FyOf(c.Date) == f).ToList();
+        var rc = Table("rate-changes-by-fy", "Rate changes by FY (billed rate differs from the stay rate; events = \"rate changed from A to B\" in the stay notes)",
+            [T("fy", "FY"), I("stays", "Stays billed"), I("changed", "Stays with a rate change"), P("share", "Share %"), I("events", "Rate-change events"), I("toZero", "Set to zero"), I("up", "Raised"), I("down", "Lowered to above 0")],
+            fys.Select(f =>
+            {
+                var n = i.Bills.Count(b => FyOf(b.Date) == f.Fy); var c = changed.Count(b => FyOf(b.Date) == f.Fy); var ev = RcEv(f.Fy);
+                return Row(("fy", FyLabel(f.Fy)), ("stays", n), ("changed", c), ("share", Pct1(c, n)), ("events", ev.Count), ("toZero", ev.Count(e => e.ToPaise == 0)), ("up", ev.Count(e => e.ToPaise > e.FromPaise)), ("down", ev.Count(e => e.ToPaise > 0 && e.ToPaise < e.FromPaise)));
+            }));
+        var rcList = Table("rate-change-events", $"Rate changed from A to B ({FyLabel(fy)})", [T("stay", "Stay"), T("date", "Date"), T("room", "Room"), M("from", "Rate changed from (A)"), M("to", "to (B)"), T("reason", "Reason")],
+            RcEv(fy).Select(c => Row(("stay", c.Stay), ("date", c.Date), ("room", c.Room), ("from", c.FromPaise), ("to", c.ToPaise), ("reason", c.Reason ?? ""))));
         var events = Table("zero-events", $"Zero-rate events ({FyLabel(fy)})",
             [T("stay", "Stay"), T("date", "Date"), T("room", "Room"), T("category", "Category"), I("nights", "Nights"), M("expected", "Expected room charge"), M("billed", "Room charge billed"), M("received", "Received")],
             inFy.Select(e => Row(("stay", e.Stay.Id), ("date", e.Date), ("room", e.Stay.Room), ("category", e.Cat), ("nights", NightsOf(e.Stay)), ("expected", e.Expected), ("billed", e.Bill?.RoomChargePaise ?? 0L), ("received", e.Bill?.PaidPaise ?? 0L))));
@@ -64,9 +79,10 @@ public static class LegacyZero
             [Row(("est", "A: expected charge of every zero-event stay"), ("amount", A)), Row(("est", "B: shortfall against the bill (stays with a bill)"), ("amount", B)), Row(("est", "C: expected charge of stays whose bill is zero"), ("amount", C))]);
         var sr = Series("events-by-fy", "bar", "Zero-rate events by FY", fys.Select(f => f.Fy).ToList(), fys.Select(f => (long)evs.Count(e => FyOf(e.Date) == f.Fy)).ToList(), false);
         var note = Note("method", "Evidence of a zero rate, not proof of a free stay. Legacy rows keep note-parsed events; live rows read the complimentary flag (DEC-266: the explicit complimentary stay type is pending). Revenue-given-up figures are estimates, not losses.");
-        return Result("rpt.study.zero-rate-complimentary", "Zero-rate and complimentary stays", p with { Fy = fy }, [rc, events, zb, byCat, byMonth, byRoom, down, reasons, vs, given, sr, note], i);
+        return Result("rpt.study.zero-rate-complimentary", "Zero-rate and complimentary stays", p with { Fy = fy }, [rc, rcList, events, zb, byCat, byMonth, byRoom, down, reasons, vs, given, sr, note], i);
     }
 
+    private sealed record HallDueRow(long Amount, long Gst, string Fy);
     private sealed record Due(AnBill B, long Amount, long Gst, string Party, bool Company, bool Legacy, long Age, string Fy);
 
     public static ReportResult ReceivablesBadDebt(AnInput i, AnParams p)
@@ -75,16 +91,25 @@ public static class LegacyZero
         var dues = i.Bills.Where(b => string.CompareOrdinal(b.Date, asOf) <= 0 && b.TotalPaise > b.PaidPaise).Select(b =>
         {
             st.TryGetValue(b.Stay, out var s); var due = b.TotalPaise - b.PaidPaise;
-            return new Due(b, due, RDiv(due * b.GstPaise, b.TotalPaise), !string.IsNullOrEmpty(s?.Company) ? s!.Company! : s?.GuestKey is { Length: > 0 } g ? g : "unknown", !string.IsNullOrEmpty(s?.Company), b.Legacy, AgeDays(asOf, b.Date), FyOf(b.Date));
+            return new Due(b, due, RDiv(due * b.GstPaise, b.TotalPaise), !string.IsNullOrEmpty(s?.Company) ? s!.Company! : s?.GuestKey is { Length: > 0 } g ? g : "unknown", !string.IsNullOrEmpty(s?.Company), b.Legacy, AgeDays(asOf, b.Date), DueFy(b.Legacy, b.Date, b.LegacyFy)); // SF3-A2: a legacy due is filed under the year on its bill number
         }).ToList();
+        // SF3-A2 (MEAS answers 1, 3): unpaid legacy hall bills are their own bad-debt line (DEC-265), same FY rule
+        var hallDues = i.Halls.Where(h => string.CompareOrdinal(h.Date, asOf) <= 0 && h.TotalPaise > h.PaidPaise)
+            .Select(h => new HallDueRow(HallDue(h), RDiv(HallDue(h) * h.GstPaise, h.TotalPaise), DueFy(h.Legacy, h.Date, h.LegacyFy))).ToList();
         var legacy = dues.Where(d => d.Legacy).ToList(); var live = dues.Where(d => !d.Legacy).ToList();
         var fys = SortedUnique(dues.Select(d => d.Fy)); var totalDue = dues.Sum(d => d.Amount);
         var sumRows = fys.Select(f => { var ds = dues.Where(d => d.Fy == f).ToList(); return Row(("fy", FyLabel(f)), ("kind", ds.Any(d => d.Legacy) ? "Bad debt (legacy)" : "Live receivable"), ("bills", ds.Count), ("due", ds.Sum(d => d.Amount)), ("share", Pct1(ds.Sum(d => d.Amount), totalDue))); }).ToList();
+        foreach (var f in SortedUnique(hallDues.Select(d => d.Fy))) { var ds = hallDues.Where(d => d.Fy == f).ToList(); sumRows.Add(Row(("fy", FyLabel(f)), ("kind", "Bad debt (legacy halls)"), ("bills", ds.Count), ("due", ds.Sum(d => d.Amount)), ("share", null))); }
         sumRows.Add(Row(ReportRowKind.Total, ("fy", "Total"), ("kind", ""), ("bills", dues.Count), ("due", totalDue), ("share", 100.0)));
         var summary = Table("summary", "Summary by FY (legacy = bad debt, DEC-265)", [T("fy", "FY"), T("kind", "Kind"), I("bills", "Bills"), M("due", "Due"), P("share", "Share of total due %")], sumRows);
-        var badRows = SortedUnique(legacy.Select(d => d.Fy)).Select(f => { var ds = legacy.Where(d => d.Fy == f).ToList(); return Row(("fy", FyLabel(f)), ("bills", ds.Count), ("due", ds.Sum(d => d.Amount)), ("gst", ds.Sum(d => d.Gst)), ("net", ds.Sum(d => d.Amount - d.Gst))); }).ToList();
-        badRows.Add(Row(ReportRowKind.Total, ("fy", "Total"), ("bills", legacy.Count), ("due", legacy.Sum(d => d.Amount)), ("gst", legacy.Sum(d => d.Gst)), ("net", legacy.Sum(d => d.Amount - d.Gst))));
-        var bad = Table("bad-debt-schedule", "Bad Debt Schedule (legacy, write-off provision 100 %; GST is an estimate, CA to confirm)", [T("fy", "FY"), I("bills", "Bills"), M("due", "Due"), M("gst", "GST included (estimate)"), M("net", "Net of GST")], badRows);
+        var badRows = SortedUnique(legacy.Select(d => d.Fy).Concat(hallDues.Select(d => d.Fy))).Select(f =>
+        {
+            var ds = legacy.Where(d => d.Fy == f).ToList(); var hs = hallDues.Where(d => d.Fy == f).ToList();
+            return Row(("fy", FyLabel(f)), ("bills", ds.Count), ("due", ds.Sum(d => d.Amount)), ("gst", ds.Sum(d => d.Gst)), ("net", ds.Sum(d => d.Amount - d.Gst)), ("hallBills", hs.Count), ("hallsDue", hs.Sum(d => d.Amount)), ("totalDue", ds.Sum(d => d.Amount) + hs.Sum(d => d.Amount)));
+        }).ToList();
+        badRows.Add(Row(ReportRowKind.Total, ("fy", "Total"), ("bills", legacy.Count), ("due", legacy.Sum(d => d.Amount)), ("gst", legacy.Sum(d => d.Gst)), ("net", legacy.Sum(d => d.Amount - d.Gst)), ("hallBills", hallDues.Count), ("hallsDue", hallDues.Sum(d => d.Amount)), ("totalDue", legacy.Sum(d => d.Amount) + hallDues.Sum(d => d.Amount))));
+        var bad = Table("bad-debt-schedule", "Bad Debt Schedule (legacy, filed under the year on the bill number; write-off provision 100 %; GST is an estimate, CA to confirm)",
+            [T("fy", "FY"), I("bills", "Bills"), M("due", "Due"), M("gst", "GST included (estimate)"), M("net", "Net of GST"), I("hallBills", "Halls bills"), M("hallsDue", "Halls due"), M("totalDue", "Total due incl. halls")], badRows);
         var acols = new List<ReportColumn> { T("fy", "FY") }; acols.AddRange(BucketNames.Select(b => M("b_" + b, b + " days"))); acols.Add(M("total", "Total"));
         var ageing = Table("ageing-by-fy", "Ageing by FY", acols, fys.Select(f =>
         {
@@ -107,6 +132,7 @@ public static class LegacyZero
             SortedUnique(dues.Select(d => MonthOf(d.B.Date))).Select(m => { var ds = dues.Where(d => MonthOf(d.B.Date) == m).ToList(); return Row(("month", MonthLabel(m)), ("bills", ds.Count), ("due", ds.Sum(d => d.Amount))); }));
         var cut = Table("cutover-comparison", $"Cutover comparison (legacy to {i.LegacyUntil} / HCC live)", [T("side", "Side"), I("bills", "Bills owing"), M("due", "Due"), T("treatment", "Treatment")],
             [Row(("side", "Legacy"), ("bills", legacy.Count), ("due", legacy.Sum(d => d.Amount)), ("treatment", "Bad debt, not carried as opening receivable (DEC-265)")),
+             Row(("side", "Legacy halls"), ("bills", hallDues.Count), ("due", hallDues.Sum(d => d.Amount)), ("treatment", "Own bad-debt line, not part of the rooms total (MEAS answers 1, 3)")),
              Row(("side", "HCC live"), ("bills", live.Count), ("due", live.Sum(d => d.Amount)), ("treatment", "Receivable; see rpt.acc.ageing"))]);
         var notes = Note("contacts", "Debtor Contacts (phone, GSTIN) are pending: the analytics input carries no contact data. Names stay under rule V.");
         var sr = Series("due-by-fy", "bar", "Due by FY", fys, fys.Select(f => dues.Where(d => d.Fy == f).Sum(d => d.Amount)).ToList(), true);
