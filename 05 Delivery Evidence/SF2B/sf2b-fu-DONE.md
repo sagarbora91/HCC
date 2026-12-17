@@ -49,3 +49,27 @@ Each mutation was applied by exact text replacement (one match each), the named 
 | 4 | prototype `domain/reports/p2-a/common.ts` `isLiveNight`: `&&!l.nightRestOf` removed | `HCC_TEST_ONLY=sf2b-fu`: `[SF2B-FU] room move ... a pair is one posted date` ("a pair is one live night") and `[SF2B-FU] early departure ...` ("two nights, not four lines") | FAIL (2 of 67) | PASS 67/67 |
 
 Lesson, no code change: my first attempt used a filter that matched nothing (`Name~` on the server, upper-case `HCC_TEST_ONLY` which matches the test FILE name in lower case) and so "passed" with the mutation in place; that was caught by reading the logs and the whole stage was re-run with the corrected filters. Only the second run is reported above.
+
+## Stage 6 - summary
+
+### What was built (head before this run 1b82d6bf, code unchanged by this run)
+Cap field "Company pays up to (Rs per night, before GST)" on the desktop Split-bill dialog (open form + company folio edit row + "cap Rs N a night" line) and on the phone Who-pays card; helpers `sfCanSetCap`, `sfCapRowShown`, `sfCapInput`, `sfCapPayload`, `sfCapText`, `sfCapLine`; `mfRoutingPlan(...cap)`; `/* SF2B-FU */` block in `v22-fixes.css`; server `BillingService.cs` refuses an invoiced partner folio with `INVALID_TRANSITION` + reason `SF_FOLIO_INVOICED`; tests: prototype `stream-sf2b-fu.mjs` (11), `StayChangeCapTests` +2, `Sf2bCapReadersTests` (3), `Sf2bCapTrialBalanceTests` (1), `BillCorrectionCapTests` +1 (= +7 server).
+
+### Every check, with numbers
+- tsc: clean. Prototype `npm test`: 3582/3582 (3571 + 11), 59 `[FIT]` checks PASS.
+- Server build 0 warnings 0 errors. Billing 128, Invoices 63, Stays 110, Counter 114, Accounting 324, Groups 59, Reporting 262, Meas 189, Architecture 3, Integration (Sf2b|Sf) 50: all pass, 0 failed.
+- Cap screens fit: 38/38 states pass at text 1.0 and 1.3 (4 viewports).
+- Mutation checks: 4/4 fail when broken, pass when restored.
+- Line endings: `git diff --stat 68f8b9e5..HEAD` (excluding the evidence folder) equals the `--ignore-cr-at-eol` stat; the largest edits are in the new test files and the three UI files; `BillingService.cs` is 1 line changed (CRLF kept).
+
+### Deviations from the contract
+1. Fit check: `tools/fit-screen-check.mjs` cannot reach the cap states (single-click openers only), so a throw-away Playwright script was used (kept in `fit-cap-20261217/`). The tool's own whole-app runs (pre-crash, 11:01 text 1, 10:54 text 1.3) were 0 failing but never covered the cap screens; I did not re-run the whole-app tool.
+2. Contract point 1 asks `$env:HCC_TEST_ONLY='\[FIT\]'; npm test` through the lock; the full `npm test` (which includes the 59 `[FIT]` tests) was run instead.
+3. The Integration project was run with the filter `Sf2b|Sf` as asked (50 tests); the full server suite was NOT run (that is the gate's job).
+4. Prototype acceptance said +8 tests; the file holds 11 (the contract list plus three splits). Server +7 as asked.
+5. `02 Planning/agents/SF-CONTRACT.md` shows a one-line change since 68f8b9e5 (from the earlier builder); not touched by this run.
+
+### Open notes
+- The `sf-split` dialog body scrolls on laptop / tablet-landscape; it already did without the cap field (773 vs 823 px in a 625 px panel). It is the sanctioned `[data-fit-scroll]` panel, so DEC-213 is met; the owner may want the form shorter, which is a redesign and was not done.
+- Evidence screenshots from 13 Dec (`desktop-*`, `phone-*` in `fu/`) predate today's CSS edits; the new set is in `fu/fit-cap-20261217/`.
+- Not on `main`; gate of the lane not run.
