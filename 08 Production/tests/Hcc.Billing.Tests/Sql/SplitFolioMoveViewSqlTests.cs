@@ -206,7 +206,7 @@ public class SplitFolioMoveViewSqlTests(BillingDb db) : IClassFixture<BillingDb>
         }
 
         var move = Task.Run(async () => (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove), new MoveFolioChargeRequest(rid, onB, seqC, "Waits for the stay lock"), Ct)).Value.Status, Ct);
-        Assert.False(move.Wait(TimeSpan.FromSeconds(2), Ct), "the move must wait while the stay lock is held elsewhere"); // 2 s of waiting: the command timeout is 30 s
+        Assert.NotSame(move, await Task.WhenAny(move, Task.Delay(TimeSpan.FromSeconds(2), Ct))); // the move must wait while the stay lock is held elsewhere // 2 s of waiting: the command timeout is 30 s
         await tx.CommitAsync(Ct);
         Assert.Equal("Moved", await move.WaitAsync(TimeSpan.FromSeconds(25), Ct));
         Assert.Equal(1L, await WholeMovesAsync(rid));
