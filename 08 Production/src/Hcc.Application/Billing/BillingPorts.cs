@@ -140,6 +140,9 @@ public interface IBillingStore
     /// <summary>SF2B-MOVE (SFQ-5): approval id -> letter of the target folio, for the 'line-move' approvals filed on this folio; empty for a store without moves.</summary>
     Task<IReadOnlyDictionary<long, string>> MoveRequestTargetsAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyDictionary<long, string>>(new Dictionary<long, string>());
 
+    /// <summary>SF3-B1 (RPQ-3): receipt id -> (the method it reads as now, the method it was entered with) for the receipts of this folio that were corrected; empty for a store without corrections.</summary>
+    Task<IReadOnlyDictionary<long, (string Current, string EnteredAs)>> ReceiptMethodChangesAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyDictionary<long, (string Current, string EnteredAs)>>(new Dictionary<long, (string, string)>());
+
     /// <summary>SF2B-INV (SFQ-8 with SFQ-5): the ids of this folio's charges that belong to a moved-away pair (original or reversal in bill.charge_move), read in the command transaction; empty for a store without moves.</summary>
     Task<IReadOnlySet<long>> MovedAwayChargeIdsAsync(ICommandTransaction tx, long folioId, CancellationToken ct) => Task.FromResult<IReadOnlySet<long>>(new HashSet<long>());
 

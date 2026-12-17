@@ -237,6 +237,21 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
     }
 
     // SF2B-MOVE (SFQ-5): the target folio letter of each 'line-move' approval filed on a folio
+    public async Task<IReadOnlyDictionary<long, (string Current, string EnteredAs)>> ReceiptMethodChangesAsync(long folioId, CancellationToken ct) // SF3-B1 (4972)
+    {
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("""
+            SELECT c.receipt_id, c.to_method, r.method
+              FROM bill.receipt_method_change c JOIN pay.receipt r ON r.receipt_id = c.receipt_id
+             WHERE c.folio_id = @f AND c.change_id = (SELECT MAX(z.change_id) FROM bill.receipt_method_change z WHERE z.receipt_id = c.receipt_id);
+            """, conn);
+        cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
+        var map = new Dictionary<long, (string, string)>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) map[rd.GetInt64(0)] = (rd.GetString(1), rd.GetString(2));
+        return map;
+    }
+
     public async Task<IReadOnlyDictionary<long, string>> MoveRequestTargetsAsync(long folioId, CancellationToken ct)
     {
         await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
