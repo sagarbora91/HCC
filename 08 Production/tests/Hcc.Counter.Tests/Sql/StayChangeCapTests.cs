@@ -98,7 +98,9 @@ public sealed class StayChangeCapTests
         Assert.Equal(1, r.Value.NightsChanged); // the 26th is released
         // the posted pairs are untouched and the released night is never posted, on either side of the pair
         Assert.Equal(4, await h.LongAsync(rows, Ct));
-        await Assert.ThrowsAsync<HccException>(() => h.Billing.PostRoomNightAsync(h.As(h.Owner), Hotel.Key(), new PostRoomNightRequest(stay, new DateOnly(2026, 10, 26)), Ct));
+        var refused = await Assert.ThrowsAsync<HccException>(() => h.Billing.PostRoomNightAsync(h.As(h.Owner), Hotel.Key(), new PostRoomNightRequest(stay, new DateOnly(2026, 10, 26)), Ct));
+        Assert.Equal(HccErrorCode.INVALID_TRANSITION, refused.Code); // not any error: the released night is outside the stay
+        Assert.Contains("outside the stay", refused.Message);
         Assert.Equal(4, await h.LongAsync(rows, Ct));
         // check-out works: each folio pays what it holds (B: 2 x (2,000 + 5 %), A: 2 x (1,000 + 5 %))
         await h.PayAsync(fb, 420000, "UPI", ct: Ct);

@@ -125,6 +125,8 @@ export function sfCapPayload(current:number|undefined,text:string|undefined):{se
   if(c.kind==='none')return {send:current===undefined?undefined:null,problem:''};
   return {send:c.paise===current?undefined:c.paise,problem:''};
 }
+/** The cap a Save sends: only what the user can see. A hidden row (Room unticked on an uncapped folio) sends nothing, whatever was typed before (audit finding 2). */
+export const sfCapToSend=(shown:boolean,send:number|null|undefined):number|null|undefined=>shown?send:undefined;
 /** One-line summary part of a folio with a cap: " · cap ₹2,000 a night" (empty without one). */
 export const sfCapLine=(f:SFFolio):string=>f.capPerNight?` · cap ${money(f.capPerNight)} a night`:'';
 // /SF2B-FU

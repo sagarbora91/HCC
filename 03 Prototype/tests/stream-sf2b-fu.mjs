@@ -75,6 +75,11 @@ export function renderBar(s:any,uid:string,id:string,folio:string){
     const to=moveTarget(s,id);
     s=execute(s,'owner',{type:'MOVE',id,room:to,departure:bk(s,id).departure});
     assert.equal(bk(s,id).room,to);
+    // readers on the MOVED stay, against a control moved the same way (audit finding 3): ADR of the day is 3,000 (not half), no night counted twice
+    const ctl0=stay(300000,undefined,3),ctlMoved=execute(ctl0.s,'owner',{type:'MOVE',id:ctl0.id,room:to,departure:bk(ctl0.s,ctl0.id).departure});
+    assert.equal(flashAdr(s),flashAdr(ctlMoved),'ADR of the moved capped stay equals the moved uncapped control');
+    assert.equal(flashAdr(s),300000);
+    assert.equal(bk(s,id).lines.filter(l=>X.isLiveNight(bk(s,id),l)).length,3,'moved: a pair is still one live night');
     assert.deepEqual(live(bk(s,id)).map(l=>l.id),before,'a move reposts nothing: the same 3 cap + 3 rest lines');
     const n=bk(s,id).lines.length;
     s=execute(s,'owner',{type:'POST_NIGHTS',id});
@@ -87,13 +92,7 @@ export function renderBar(s:any,uid:string,id:string,folio:string){
     const last=addDays(b.arrival,3);
     assert.deepEqual(live(b,l=>l.date===last).map(l=>[l.amount,l.folio,!!l.nightRestOf]).sort(),[[100000,'A',true],[200000,'B',false]]);
     // readers: no night counted twice; ADR of the day equals the uncapped control's
-    const ctrl=stay(300000,undefined,3);
-    const A=bk(stay(300000,200000,3).s,id);void A;
-    const c=stay(300000,200000,3),cb=bk(c.s,c.id);
-    assert.equal(cb.lines.filter(l=>X.isLiveNight(cb,l)).length,3,'a pair is one live night');
-    assert.equal(b.lines.filter(l=>X.isLiveNight(b,l)).length,4);
-    assert.equal(flashAdr(c.s),flashAdr(ctrl.s),'ADR equals the uncapped control (not half)');
-    assert.equal(flashAdr(c.s),300000);
+    assert.equal(b.lines.filter(l=>X.isLiveNight(b,l)).length,4,'after the extend: 4 live nights, not 8 lines');
   });
 
   // ── 2. early departure ──
@@ -259,12 +258,44 @@ export function renderBar(s:any,uid:string,id:string,folio:string){
     let {s,id,co}=phone();
     s=apply(s,id,R.mfRoutingPlan(bk(s,id),{room:co,extras:'guest'},'a',undefined,200000));
     const back={room:'guest',extras:'guest'};
-    const bad=R.mfRoutingPlan(bk(s,id),back,'b');
-    assert.equal(reason(()=>apply(s,id,bad)),'SF_CAP_NEEDS_ROOM');
-    const ok=R.mfRoutingPlan(bk(s,id),back,'c',undefined,null);
-    assert.equal(ok[0].capPerNight,null);
-    const t=apply(s,id,ok);
-    assert.equal(R.mfCurrentRouting(bk(t,id)).room,'guest');
+    // audit finding 1: the give-back of a capped room ALWAYS carries the clear (whatever the cap argument is), so one save never trips SF_CAP_NEEDS_ROOM
+    for(const arg of [undefined,null]){
+      const ok=R.mfRoutingPlan(bk(s,id),back,'c',undefined,arg);
+      assert.equal(ok[0].capPerNight,null,'the give-back carries capPerNight:null');
+      const t=apply(s,id,ok);
+      assert.equal(R.mfCurrentRouting(bk(t,id)).room,'guest');
+      assert.equal(bk(t,id).folios.every(f=>f.capPerNight===undefined),true,'no cap is left on any folio');
+    }
+    // the desk command still refuses a give-back without the clear (the rule itself is unchanged)
+    assert.equal(reason(()=>execute(s,'reception',{type:'SF_ROUTE_SET',id,folio:'B',routes:[],reason:'room back',key:'raw-b'})),'SF_CAP_NEEDS_ROOM');
+  });
+  test(T+'phone plan: a capped room moves to another payer in ONE save (X capped -> Y with a new cap; X capped -> guest), through the real handlers',()=>{
+    let {s,id,co}=phone();
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Konkan Foods Ltd (fictional)',gstin:'27AAACK1234F1Z5',city:'Latur',creditLimit:5000000});
+    const co2='company:'+s.groupsX.companies.at(-1).id;
+    s=apply(s,id,R.mfRoutingPlan(bk(s,id),{room:co,extras:'guest'},'a',undefined,200000));
+    const folioOf=(b,ref)=>b.folios.find(f=>f.payer.ref===ref.slice(8));
+    // X(capped) -> Y with a cap of Rs 1,500
+    const plan=R.mfRoutingPlan(bk(s,id),{room:co2,extras:'guest'},'m',undefined,150000);
+    const giveBack=plan.find(c=>c.type==='SF_ROUTE_SET'&&c.folio==='B');
+    assert.equal(giveBack.capPerNight,null,'X give-back clears the old cap');
+    assert.equal(plan.find(c=>c.type==='SF_FOLIO_OPEN').capPerNight,150000,'Y opens with its own cap');
+    const t=apply(s,id,plan),b=bk(t,id);
+    assert.equal(R.mfCurrentRouting(b).room,co2);
+    assert.equal(folioOf(b,co2).capPerNight,150000);
+    assert.equal(b.folios.filter(f=>f.capPerNight!==undefined).length,1,'only Y carries a cap');
+    // the same save, Y typed no cap: X ends, Y has none
+    const u=apply(s,id,R.mfRoutingPlan(bk(s,id),{room:co2,extras:'guest'},'m2'));
+    assert.equal(bk(u,id).folios.every(f=>f.capPerNight===undefined),true);
+    assert.equal(R.mfCurrentRouting(bk(u,id)).room,co2);
+  });
+  test(T+'sfCapToSend: a cap row that is not shown sends nothing, whatever was typed before (audit finding 2)',()=>{
+    assert.equal(L.sfCapToSend(false,150000),undefined);assert.equal(L.sfCapToSend(false,null),undefined);
+    assert.equal(L.sfCapToSend(true,150000),150000);assert.equal(L.sfCapToSend(true,null),null);assert.equal(L.sfCapToSend(true,undefined),undefined);
+    // the row is hidden for an uncapped folio once Room is unticked, but still shown on a capped one (so the clear can go in the same save)
+    const f={id:'B',payer:{kind:'company',ref:'x',name:'X'},routes:['room'],capPerNight:undefined};
+    assert.equal(L.sfCapRowShown(f,['extras']),false);
+    assert.equal(L.sfCapRowShown({...f,capPerNight:200000},['extras']),true);
   });
 
   // ── 7. the commands the screens send, through the real handlers ──

@@ -97,6 +97,8 @@ public sealed class Sf2bCapReadersTests
         var body = await ReportAsync(w, "/reports/rpt.guests.manager-flash?from=2026-10-25&compare=budget&all=true");
         var adr = Assert.Single(body["rows"]!.AsArray(), x => (string?)x!["cells"]!["kpi"] == "ADR")!["cells"]!;
         Assert.Equal(300_000L, adr["amtActual"]!.GetValue<long>());
+        // the report has no charged-night cell: the count is pinned by the two numbers ADR is made of. Room revenue of the day is Rs 6,000, so ADR 3,000 can only come from exactly TWO charged nights (not three lines)
+        Assert.Equal(600_000L, await w.Server.CountAsync("SELECT ISNULL(SUM(amount_paise), 0) FROM bill.charge WHERE kind = 'room' AND service_date = '2026-10-25' AND reverses_charge_id IS NULL", Ct));
     }
 
     [Fact]

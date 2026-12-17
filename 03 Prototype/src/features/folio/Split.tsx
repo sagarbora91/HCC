@@ -9,7 +9,7 @@ import {useHcc} from '../../app/context';
 import {Empty,Pill} from '../../components/ui';
 import {ApplyDepositPanel} from './deposit'; // SF2B-MOVE
 import {ChipFilter} from '../../app/mobile/components';
-import {sfCompanyLimitLine,sfSwitcher,sfFolioLabel,sfSettleSheet,sfInvoiceRows,sfFreeRoutes,sfOpenCommand,sfRouteCommand,sfRemoveCommand,sfOpen,SF_ROUTE_LABEL,SF_PAYER_LABEL,sfCanSetCap,sfCapRowShown,sfCapPayload,sfCapText,sfCapLine} from './SplitLogic'; // SF2B-FU: cap helpers
+import {sfCompanyLimitLine,sfSwitcher,sfFolioLabel,sfSettleSheet,sfInvoiceRows,sfFreeRoutes,sfOpenCommand,sfRouteCommand,sfRemoveCommand,sfOpen,SF_ROUTE_LABEL,SF_PAYER_LABEL,sfCanSetCap,sfCapRowShown,sfCapPayload,sfCapText,sfCapLine,sfCapToSend} from './SplitLogic'; // SF2B-FU: cap helpers
 
 /** Folio switcher. Renders nothing for a single-folio stay. Desktop: pressed-button strip; phone: chips. */
 export function SfSwitcher({b,value,onChange,mobile}:{b:Booking;value:string;onChange:(id:string)=>void;mobile?:boolean}){
@@ -60,7 +60,7 @@ export function SplitBillModal({id}:{id?:string}){
           <small className="capfld-hint">Applies to nights posted after you save; posted nights are not changed. The guest pays the rest on folio A.</small>
           {cp.problem&&<small className="capfld-bad" role="alert">{cp.problem}</small>}</div>}
         <label className="sf-reason">Reason for the change<input value={e.reason} maxLength={200} onChange={ev=>setEdit({...edit,[f.id]:{...e,reason:ev.target.value}})}/></label>
-        <div className="inline sf-actions"><button type="button" className="btn small-btn" aria-label={`Save routing of folio ${f.id}`} disabled={busy||!!f.invoiceNo||!!cp.problem} onClick={()=>void run(sfRouteCommand(b,f.id,e.routes,e.reason,key('route'+f.id),capShown||e.cap!==undefined?cp.send:undefined),`Folio ${f.id} routing saved`)}>Save routing</button>
+        <div className="inline sf-actions"><button type="button" className="btn small-btn" aria-label={`Save routing of folio ${f.id}`} disabled={busy||!!f.invoiceNo||!!cp.problem} onClick={()=>void run(sfRouteCommand(b,f.id,e.routes,e.reason,key('route'+f.id),sfCapToSend(capShown,cp.send)),`Folio ${f.id} routing saved`)}>Save routing</button>
           {empty&&<button type="button" className="text-btn" aria-label={`Remove empty folio ${f.id}`} disabled={busy} onClick={()=>void run(sfRemoveCommand(b,f.id,key('rm'+f.id)),`Folio ${f.id} removed`)}>Remove empty folio</button>}</div></div>;})}</div>}
     {folios.length<3?<form className="form" onSubmit={e=>{e.preventDefault();if(openCap.problem)return;void run(sfOpenCommand(b,{kind,ref,name,gstin,routes,reason,cap:openCapSend},key('open')),'Folio opened',{after:()=>booking(b.id)});}}>
       <h3 className="gs-sub">Open a folio</h3>

@@ -6,7 +6,7 @@ import {useHcc} from '../../app/context';
 import {money,grpActiveCompanies,grpCredit,sfFolios,sfIsSplit,SF_ROUTE_CATEGORIES} from '../../services/mock';
 import type {Booking} from '../../services/mock';
 import {mfCurrentRouting,mfIsGroupMember,mfPersonKey,mfPersonOf,mfRoutingPlan,mfRoutingProblem,MF_CATEGORY_LABEL,MF_GROUP_MESSAGE,type MfRouting} from './routing';
-import {sfCanSetCap,sfCapInput,sfCapPayload,sfCapText} from '../../features/folio/SplitLogic'; // SF2B-FU: the cap field (same helpers and texts as the desk dialog)
+import {sfCanSetCap,sfCapPayload,sfCapText} from '../../features/folio/SplitLogic'; // SF2B-FU: the cap field (same helpers and texts as the desk dialog)
 
 const NEW_PERSON='person:new';
 /**
@@ -52,9 +52,9 @@ export function MfBillRouting({b}:{b:Booking}){
   const header=<div className="mf-route-head"><SplitIcon size={18}/><strong>Who pays</strong></div>;
   // SF2B-FU: the cap of the company folio that holds the room now; the field is offered when the room payer is a company (or a capped folio is about to lose the room, so the cap can be cleared in the same save)
   const roomFolio=sfFolios(b).find(f=>f.id!=='A'&&f.routes.includes('room')),curCap=roomFolio?.capPerNight,samePayer=cur.room===have.room;
-  const showCap=sfCanSetCap(permission)&&(cur.room.startsWith('company:')||curCap!==undefined);
+  const showCap=sfCanSetCap(permission)&&cur.room.startsWith('company:'),capEnds=sfCanSetCap(permission)&&curCap!==undefined&&!samePayer; // the field belongs to the folio that holds the room afterwards; the cap of the folio that loses the room ends with the give-back (plan)
   const capP=sfCapPayload(samePayer?curCap:undefined,capText);
-  const capSend=!showCap?undefined:capP.send===undefined&&!samePayer&&capText!==undefined&&curCap!==undefined&&sfCapInput(capText).kind==='none'?null:capP.send;
+  const capSend=showCap?capP.send:undefined;
   const problem=mfRoutingProblem(b,cur)||capP.problem,cmds=mfRoutingPlan(b,cur,`${modal?.key??'mf-route'}:${b.version}`,undefined,capSend),dirty=cmds.length>0;
   async function save(){
     setSaving(true);setMsg(null);setCapText(undefined);
@@ -71,9 +71,9 @@ export function MfBillRouting({b}:{b:Booking}){
       {!sfIsSplit(b)&&<p className="mf-note">One folio: the guest pays everything. Send the room or the extras to a company or an Udhaar account if someone else pays.</p>}
       <button type="button" className="btn mf-wide" onClick={()=>{setEditing(true);setMsg(null);}}>{sfIsSplit(b)?'Change who pays':'Split the bill…'}</button></>}
     {editing&&<div className="form mf-form">
-      <MfPayerFields guest={b.guest} cur={cur} setCur={setWant} b={b} roomExtra={showCap?<div className="mf-cap"><label>Company pays up to (Rs a night, before GST)<input inputMode="numeric" autoComplete="off" aria-label="Company pays up to, per night" value={capText??(samePayer?sfCapText(curCap):'')} onChange={e=>setCapText(e.target.value)}/></label>
+      <MfPayerFields guest={b.guest} cur={cur} setCur={setWant} b={b} roomExtra={showCap||capEnds?<div className="mf-cap">{capEnds&&<small className="mf-route-hint" role="status">The cap of {money(curCap!)} a night on {label(have.room)} ends with this change.</small>}{showCap&&<><label>Company pays up to (Rs a night, before GST)<input inputMode="numeric" autoComplete="off" aria-label="Company pays up to, per night" value={capText??(samePayer?sfCapText(curCap):'')} onChange={e=>setCapText(e.target.value)}/></label>
         <button type="button" className="btn" aria-label="No cap" disabled={saving||((capText??(samePayer?sfCapText(curCap):''))==='')} onClick={()=>setCapText('')}>No cap</button>
-        <small className="mf-route-hint">Applies to nights posted after you save; the guest pays the rest on folio A.</small></div>:undefined}/>
+        <small className="mf-route-hint">Applies to nights posted after you save; the guest pays the rest on folio A.</small></>}</div>:undefined}/>
       <div className="info-note"><Info size={16}/>A company folio is bound by the company’s credit limit and is not paid in cash; an Udhaar folio goes on that guest’s credit account, within its limit. Folio A stays with the guest. Later postings follow the routing; what is already posted stays where it is.</div>
       {problem&&<div className="mf-deny" role="alert"><AlertCircle size={18}/><div>{problem}</div></div>}
       <div className="mf-inline"><button type="button" className="btn" disabled={saving} onClick={()=>{setEditing(false);setWant(null);setCapText(undefined);}}>Cancel</button>
