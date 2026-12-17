@@ -1,8 +1,8 @@
 # SF3 A2 `measlegacy`: legacy golden, expected differences per financial year
 
-Written 17 Dec 2026 by the Sonnet builder of lane A2. **STATUS: the legacy golden re-run was NOT executed (PC busy).** ETP's ConformanceRunner processes (6 to 13 of them) ran on this PC for the whole 30-minute wait that the task allows (17:50 to 18:21), so the re-run through `tools/meas-legacy-golden.ps1 -Extract` was not started (heavy-job rule of 17 Dec). This file therefore lists the differences the three owner answers are *expected* to produce, per FY, with the rule behind each. **It holds no measured before / after paise.** The auditor or the orchestrator fills the numbers from the command at the end of this file; every difference that does not fit a row below is a bug.
+Written 17 Dec 2026 by the Sonnet builder of lane A2. **STATUS: MEASURED 17 Dec 2026 (evening).** The legacy golden was run through 	ools/meas-legacy-golden.ps1 -Extract on LG-EXTRACT\20261101-0531, once on claude/sf3 (before, commit ae11e740) and once on this branch (after, head in the DONE file). Amounts are rupees (paise / 100), totals of the whole year, no personal data. The expected-difference rules below are kept as the reasoning; the measured table follows them.
 
-Reference for the "before" column: MEAS-DONE.md section 5 (7 Nov 2026 run on `LG-EXTRACT\20261101-0531`).
+Reference for the reference column: the legacy workbooks in Existing Software\Reports (the harness reads them, nothing is copied here).
 
 ## What must NOT change (all ten FYs)
 
@@ -29,6 +29,28 @@ Why they cannot move: hall bills never enter `bills`, `stays` or `rooms`; they g
 | 2025-26 | same | **loses** the same amount (bills numbered 2024-25, dated 3 Apr 2025 or later) and any bills numbered 2026-27 dated before April 2026 move the other way; + halls line | same |
 | 2026-27 | same | filed by the number year: bills numbered 2026-27 stay here; the two-year sum 2025-26 + 2026-27 differs from before only by hall bills | same |
 
+## Measured, before and after (17 Dec 2026)
+
+**Room-nights, occupancy, ADR and repeat % are identical before and after on all ten FYs** (compared value by value; 0 differences, and all 40 lines are ok against the workbooks). After the change, billed, bad debt and zero-rate equal the workbook reference on all ten FYs (30 of 30 ok). The only remaining mismatch is hall events (0 against 81, 55, 71, 24, 5, 7, 5, 5, 2 and 0): a rough count by owner answer 6, not one of A2's moves.
+
+| FY | billed before | billed after | reference | bad debt before | bad debt after | reference | zero-rate before | after | reference |
+|---|---|---|---|---|---|---|---|---|---|
+| 2017-18 | 4,596,129.00 | 5,214,023.00 | 5,214,023.00 | 105,131.00 | 159,140.00 | 159,140.00 | 57 | 95 | 95 |
+| 2018-19 | 7,539,274.00 | 7,912,133.00 | 7,912,133.00 | 142,903.00 | 148,453.00 | 148,453.00 | 75 | 104 | 104 |
+| 2019-20 | 7,042,580.00 | 7,529,984.00 | 7,529,984.00 | 104,772.00 | 104,772.00 | 104,772.00 | 37 | 67 | 67 |
+| 2020-21 | 3,260,607.00 | 3,434,430.00 | 3,434,430.00 | 11,830.00 | 11,830.00 | 11,830.00 | 19 | 35 | 35 |
+| 2021-22 | 7,961,221.00 | 7,985,928.00 | 7,985,928.00 | 68,782.00 | 68,782.00 | 68,782.00 | 38 | 51 | 51 |
+| 2022-23 | 10,871,297.00 | 10,941,677.00 | 10,941,677.00 | 21,022.00 | 21,022.00 | 21,022.00 | 42 | 66 | 66 |
+| 2023-24 | 7,625,473.00 | 7,696,445.00 | 7,696,445.00 | 77,937.00 | 77,937.00 | 77,937.00 | 26 | 28 | 28 |
+| 2024-25 | 7,833,182.00 | 7,907,436.00 | 7,907,436.00 | 359,550.00 | 359,550.00 | 359,550.00 | 17 | 73 | 73 |
+| 2025-26 | 8,675,368.00 | 8,693,667.00 | 8,693,667.00 | 474,030.00 | 585,132.00 | 585,132.00 | 30 | 58 | 58 |
+| 2026-27 | 5,185,292.00 | 5,185,292.00 | 5,185,292.00 | 293,315.00 | 187,713.00 | 187,713.00 | 14 | 31 | 31 |
+
+- billed: before the harness compared rooms only and missed the reference by exactly the hall bills in nine FYs (2026-27 had none); after, rooms + halls = reference.
+- bad debt: 2025-26 gains 111,102.00 and 2026-27 loses 105,602.00 (bills filed under the bill-number year, answer 2); 2017-18 and 2018-19 gain their unpaid hall bills (54,009.00 and 5,550.00).
+- zero-rate: before, the stay-rate proxy counted 14 to 75 a year; after, the count of Rate changed A -> 0 entries equals the workbook on all ten FYs. The first run of the new rule was 5 short on three FYs (3, 1, 1): rate-change notes on stays the rooms study leaves out (hall stays) were dropped. Fixed in commit 6246b362 (both loaders, prototype and server selector), then 10 of 10.
+- Mismatch lines before: 32 (9 billed, 4 bad debt, 10 zero-rate, 9 hall events); after: 9 (hall events only).
+
 Each difference and its owner answer:
 
 | Moves | Because | Owner answer |
@@ -44,10 +66,10 @@ Each difference and its owner answer:
 - `tools/legacy/meas_golden_lgc.mjs`: hall bills go to `halls`, bills carry `legacyFy`, "Rate changed A -> B" stay notes become `rateChanges` (same regex as the workbook builder and as `legacy_rules.parse_rate_changes`).
 - `tools/legacy/meas_golden_map.json`: `billed` now compares the column `Total billed incl. halls`, `badDebt` the column `Total due incl. halls`. Nothing else in the map changed.
 
-## How to produce the measured table (this PC only; legacy data stays outside the repo)
+## How the table was produced (this PC only; legacy data stays outside the repo)
 
 ```
 pwsh -NoProfile -File tools\Invoke-Serialized.ps1 -WorkingDirectory "<worktree>" -Label sf3-measlegacy -Command "pwsh tools\meas-legacy-golden.ps1 -Extract 'E:\Projects\HCC\Existing Software\LG-EXTRACT\20261101-0531'"
 ```
 
-Run it once on `claude/sf3` (before) and once on this branch (after); the per-FY lines (`ok` / `MISMATCH metric FY: hcc=… ref=…`) fill the two columns above.
+Run once on a scratch worktree of claude/sf3 (before) and once on this branch (after); the per-FY lines (ok / MISMATCH metric FY: hcc=… ref=…) give the two columns.
