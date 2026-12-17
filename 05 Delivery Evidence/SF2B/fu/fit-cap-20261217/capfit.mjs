@@ -20,7 +20,7 @@ const meas=(page,label)=>page.evaluate(()=>{
   const root=modal||document.querySelector('.content')||document.body;
   out.small=[...root.querySelectorAll('button, input:not([type=checkbox]):not([type=radio]), select')].filter(vis).map(e=>({t:(e.getAttribute('aria-label')||e.textContent||e.tagName).trim().slice(0,28),h:Math.round(e.getBoundingClientRect().height),fs:getComputedStyle(e).fontSize,need:e.matches('.btn.primary, .modal-actions .btn')?48:44})).filter(x=>x.h<x.need);
   const cap=[...root.querySelectorAll('.capfld, .mf-cap')].filter(vis);out.capRows=cap.length;out.inputFonts=[...new Set([...root.querySelectorAll('input:not([type=checkbox]):not([type=radio]), select')].filter(vis).map(e=>getComputedStyle(e).fontSize))];
-  out.capInputFont=cap.map(c=>getComputedStyle(c.querySelector('input')).fontSize);
+  out.capInputFont=cap.filter(c=>c.querySelector('input')).map(c=>getComputedStyle(c.querySelector('input')).fontSize);
   return out;});
 async function snap(page,name,label,vp,sc,touch){const m=await meas(page,label);const f=[];
   if(m.docH>m.vh+1&&!vp.phone)f.push(`page-scroll ${m.docH}/${m.vh}`); if(m.docW>m.vw+1)f.push(`page-sideways ${m.docW}/${m.vw}`);
@@ -94,4 +94,20 @@ async function phone(page,vp,sc){
   await cap.scrollIntoViewIfNeeded();await snap(page,'','who-pays-company-no-cap',vp,sc);
   await cap.fill('2000');await sleep(200);await cap.scrollIntoViewIfNeeded();await snap(page,'','who-pays-cap-typed',vp,sc);
   await cap.fill('12.5');await sleep(200);await snap(page,'','who-pays-cap-bad',vp,sc);
+  // audit-fix states: save a capped room on company X, then give it away
+  await cap.fill('2000');await sleep(150);
+  await page.getByRole('button',{name:/Save routing/}).click();await sleep(1200);
+  await page.getByRole('button',{name:/Change who pays/}).first().click();await sleep(500);
+  const room2=page.locator('.mf-route-pick select').first();
+  const vals=await room2.locator('option').evaluateAll(o=>o.map(x=>x.value));
+  const curv=await room2.inputValue();const other=vals.find(v=>v.startsWith('company:')&&v!==curv);
+  if(!other)throw new Error('no second company: '+vals.join(','));
+  await room2.selectOption(other);await sleep(300);
+  const endsLine=page.getByText(/ends with this change/);
+  if(!await endsLine.count())throw new Error('cap-ends line not shown (company)');
+  await endsLine.first().scrollIntoViewIfNeeded();await snap(page,'','cap-ends-to-company',vp,sc);
+  await page.locator('.mf-route-pick select').first().selectOption('guest');await sleep(300);
+  if(!await page.getByText(/ends with this change/).count())throw new Error('cap-ends line not shown (guest)');
+  if(await page.locator('input[aria-label="Company pays up to, per night"]').count())throw new Error('cap field shown for guest');
+  await page.getByText(/ends with this change/).first().scrollIntoViewIfNeeded();await snap(page,'','cap-ends-to-guest',vp,sc);
 }
