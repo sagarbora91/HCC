@@ -124,7 +124,7 @@ public sealed class Sf3MoveViewTests
     }
 
     [Fact]
-    public async Task SF3_MOVEVIEW_DecideCreditNote_plans_again_at_the_approval_a_credit_used_up_in_between_refuses_it_and_posts_nothing()
+    public async Task SF3_MOVEVIEW_DecideCreditNote_checks_the_request_again_at_the_approval_one_pending_per_invoice_and_an_expired_one_is_refused_and_posts_nothing()
     {
         await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
         using var staff = await EndToEndTests.SignInStaffAsync(s);
@@ -139,15 +139,17 @@ public sealed class Sf3MoveViewTests
         var notes = await s.CountAsync("SELECT COUNT(*) FROM ivc.credit_note", Ct);
         var corrections = await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {run.FolioA} AND kind = 'correction'", Ct);
 
-        // meanwhile the Owner credits Rs 400.00 of the same line directly: only Rs 100.00 is left
-        var direct = await Wire.CommandAsync<CreditNoteRequestResult>(staff.Owner, "RequestCreditNote", new RequestCreditNoteRequest(invA, "lines", "Owner credit (test)", Lines: [new CreditLineRequest(0, 40_000, laundry)]), Ct);
-        Assert.Equal("Issued", direct.Outcome);
+        // while it waits, no other credit can be filed on that invoice: the credits it was planned against cannot change under it
+        var second = await Wire.CommandFailsAsync(staff.Owner, "RequestCreditNote", new RequestCreditNoteRequest(invA, "lines", "Owner credit (test)", Lines: [new CreditLineRequest(0, 40_000, laundry)]),
+            HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("A credit-note request is already pending for this invoice.", second.Message);
 
-        // the approval is planned again against the credits as they are now: refused, the pending request is untouched, nothing more is posted
-        var refused = await Wire.CommandFailsAsync(staff.Owner, "DecideCreditNote", new DecideCreditNoteRequest(asked.RequestId, true, "Approved (test)", asked.RequestVersion),
-            HttpStatusCode.UnprocessableEntity, "VALIDATION", Ct);
-        Assert.Equal(LineAdjustmentRules.Cap, ReasonOf(refused));
-        Assert.Equal(notes + 1, await s.CountAsync("SELECT COUNT(*) FROM ivc.credit_note", Ct)); // only the Owner's own note
-        Assert.Equal(corrections + 1, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {run.FolioA} AND kind = 'correction'", Ct));
+        // 24 hours pass: the Owner cannot approve it any more, and nothing is posted
+        await s.ScalarAsync($"UPDATE ivc.credit_note_request SET expires_utc = '2000-01-01' WHERE request_id = {asked.RequestId}; SELECT 1;", Ct);
+        var late = await Wire.CommandFailsAsync(staff.Owner, "DecideCreditNote", new DecideCreditNoteRequest(asked.RequestId, true, "Approved (test)", asked.RequestVersion),
+            HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.StartsWith("This request expired (24 hours)", late.Message, StringComparison.Ordinal);
+        Assert.Equal(notes, await s.CountAsync("SELECT COUNT(*) FROM ivc.credit_note", Ct));
+        Assert.Equal(corrections, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {run.FolioA} AND kind = 'correction'", Ct));
     }
 }

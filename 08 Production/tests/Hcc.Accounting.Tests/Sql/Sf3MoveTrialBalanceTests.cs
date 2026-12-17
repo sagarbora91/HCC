@@ -119,8 +119,13 @@ public sealed class Sf3MoveTrialBalanceTests
         var after = await ReadAsync(db, s, detail: false);
         var afterDetail = await ReadAsync(db, s, detail: true);
         Assert.True(after.Balanced && after.AllVouchersBalanced);
-        Assert.Equal(before.Rows, after.Rows); // revenue, CGST, SGST and receivable control, to the paisa
-        Assert.Contains(after.Rows, r => r.Account == "1100" && r.Debit == 1_130_000L);
+        // the move is a reversal (Dr) plus an identical line (Cr): the period movement of an account grows by the pair, its closing balance does not
+        static List<(string Account, long Net)> Net(List<(string Account, long Debit, long Credit)> rows) => [.. rows.Select(r => (r.Account, r.Debit - r.Credit))];
+        Assert.Equal(Net(before.Rows), Net(after.Rows)); // revenue, CGST, SGST and receivable control, to the paisa
+        Assert.Contains(Net(after.Rows), r => r.Account == "1100" && r.Net == 1_130_000L);
+        Assert.Contains(Net(after.Rows), r => r.Account == "4100" && r.Net == -170_000L ); // the laundry and the food stay in their revenue ledger, the nights in 4000
+        Assert.Contains(Net(after.Rows), r => r.Account == "2110" && r.Net == -30_000L);
+        Assert.Contains(Net(after.Rows), r => r.Account == "2120" && r.Net == -30_000L);
         // the party level: the total owed by all parties is unchanged; a charge voucher posts to the guest ledger whatever the folio's payer, so the party
         // split of the receivable is read from the detail rows (a move never changes their total)
         long Total(List<(string Account, long Debit, long Credit)> rows) => rows.Where(r => r.Account.StartsWith("1100", StringComparison.Ordinal)).Sum(r => r.Debit - r.Credit);

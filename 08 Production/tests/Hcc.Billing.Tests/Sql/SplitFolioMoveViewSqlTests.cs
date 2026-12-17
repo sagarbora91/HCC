@@ -10,6 +10,7 @@ using Hcc.Domain.Errors;
 using Hcc.Domain.Groups;
 using Hcc.Domain.Money;
 using Hcc.Infrastructure.SqlServer.Billing;
+using Hcc.Infrastructure.SqlServer.Commands;
 using Hcc.Infrastructure.SqlServer.Connection;
 using Hcc.Infrastructure.SqlServer.Tax;
 using static Hcc.Billing.Tests.Harness.Assertions;
