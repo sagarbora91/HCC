@@ -1,6 +1,6 @@
 # SF3 A2 `measlegacy`: legacy golden, expected differences per financial year
 
-Written 17 Dec 2026 by the Sonnet builder of lane A2. **STATUS: MEASURED 17 Dec 2026 (evening).** The legacy golden was run through 	ools/meas-legacy-golden.ps1 -Extract on LG-EXTRACT\20261101-0531, once on claude/sf3 (before, commit ae11e740) and once on this branch (after, head in the DONE file). Amounts are rupees (paise / 100), totals of the whole year, no personal data. The expected-difference rules below are kept as the reasoning; the measured table follows them.
+Written 17 Dec 2026 by the Sonnet builder of lane A2. **STATUS: MEASURED 17 Dec 2026 (evening).** The legacy golden was run through tools/meas-legacy-golden.ps1 -Extract on LG-EXTRACT\20261101-0531, once on claude/sf3 (before, commit ae11e740) and once on this branch (after, head in the DONE file). Amounts are rupees (paise / 100), totals of the whole year, no personal data. The expected-difference rules below are kept as the reasoning; the measured table follows them.
 
 Reference for the reference column: the legacy workbooks in Existing Software\Reports (the harness reads them, nothing is copied here).
 
@@ -16,18 +16,20 @@ Why they cannot move: hall bills never enter `bills`, `stays` or `rooms`; they g
 
 ## Expected differences per FY
 
+Written from the measurement (the first draft guessed the opposite pair for 2024-25 / 2025-26; the measured data shows that 2024-25 does not move). The Rs 1,05,602.00 that moves is eight bills numbered 2025-26 but dated in 2026-27; the Rs 5,500.00 added to 2025-26 is an unpaid hall bill of 2025-26. All-years rooms bad debt is unchanged (Rs 16,59,272.00); only the year moves.
+
 | FY | billed (`Total billed incl. halls`) | bad debt (`Total due incl. halls`) | zero-rate (`Zero rate` count) |
 |---|---|---|---|
-| 2017-18 | rooms line unchanged; + halls line (hall bills of the FY, total incl. GST). Before: 9 of 10 FYs missed the reference by exactly the hall bills. After: = reference. | unpaid hall bills of the FY appear as the halls bad-debt line (7 Nov: the 2017-18 miss was unpaid halls) | before 0 (proxy); after = workbook "Set to zero" events of the FY |
-| 2018-19 | same | same (7 Nov: unpaid halls) | same |
-| 2019-20 | same | rooms unchanged; halls line if any hall bill is unpaid | same |
-| 2020-21 | same | same | same |
-| 2021-22 | same | same | same |
-| 2022-23 | same | same | same |
-| 2023-24 | same | same | same |
-| 2024-25 | same | **gains** the rooms bad debt of bills numbered in 2024-25 but dated in 2025-26 (answer 2); + halls line | same |
-| 2025-26 | same | **loses** the same amount (bills numbered 2024-25, dated 3 Apr 2025 or later) and any bills numbered 2026-27 dated before April 2026 move the other way; + halls line | same |
-| 2026-27 | same | filed by the number year: bills numbered 2026-27 stay here; the two-year sum 2025-26 + 2026-27 differs from before only by hall bills | same |
+| 2017-18 | rooms line unchanged; halls line **+617,894.00** | rooms unchanged; halls line **+54,009.00** | count rises to the workbook's "Set to zero" |
+| 2018-19 | rooms line unchanged; halls line **+372,859.00** | rooms unchanged; halls line **+5,550.00** | count rises to the workbook's "Set to zero" |
+| 2019-20 | rooms line unchanged; halls line **+487,404.00** | unchanged (no unpaid hall bill; no bill numbered in another year) | count rises to the workbook's "Set to zero" |
+| 2020-21 | rooms line unchanged; halls line **+173,823.00** | unchanged (no unpaid hall bill; no bill numbered in another year) | count rises to the workbook's "Set to zero" |
+| 2021-22 | rooms line unchanged; halls line **+24,707.00** | unchanged (no unpaid hall bill; no bill numbered in another year) | count rises to the workbook's "Set to zero" |
+| 2022-23 | rooms line unchanged; halls line **+70,380.00** | unchanged (no unpaid hall bill; no bill numbered in another year) | count rises to the workbook's "Set to zero" |
+| 2023-24 | rooms line unchanged; halls line **+70,972.00** | unchanged (no unpaid hall bill; no bill numbered in another year) | count rises to the workbook's "Set to zero" |
+| 2024-25 | rooms line unchanged; halls line **+74,254.00** | unchanged (no unpaid hall bill; no bill numbered in another year) | count rises to the workbook's "Set to zero" |
+| 2025-26 | rooms line unchanged; halls line **+18,299.00** | rooms **+105,602.00** (eight bills numbered 2025-26 but dated in 2026-27) and the halls line **+5,500.00** (one unpaid hall bill of 2025-26) | count rises to the workbook's "Set to zero" |
+| 2026-27 | rooms line unchanged; halls line **+0.00** (no hall bill) | rooms **-105,602.00** (the same eight bills move to 2025-26) | count rises to the workbook's "Set to zero" |
 
 ## Measured, before and after (17 Dec 2026)
 
@@ -47,7 +49,7 @@ Why they cannot move: hall bills never enter `bills`, `stays` or `rooms`; they g
 | 2026-27 | 5,185,292.00 | 5,185,292.00 | 5,185,292.00 | 293,315.00 | 187,713.00 | 187,713.00 | 14 | 31 | 31 |
 
 - billed: before the harness compared rooms only and missed the reference by exactly the hall bills in nine FYs (2026-27 had none); after, rooms + halls = reference.
-- bad debt: 2025-26 gains 111,102.00 and 2026-27 loses 105,602.00 (bills filed under the bill-number year, answer 2); 2017-18 and 2018-19 gain their unpaid hall bills (54,009.00 and 5,550.00).
+- bad debt: 2025-26 gains 111,102.00 = 105,602.00 (eight bills numbered 2025-26, dated in 2026-27; answer 2) + 5,500.00 (an unpaid hall bill of 2025-26); 2026-27 loses the 105,602.00; 2017-18 and 2018-19 gain their unpaid hall bills (54,009.00 and 5,550.00).
 - zero-rate: before, the stay-rate proxy counted 14 to 75 a year; after, the count of Rate changed A -> 0 entries equals the workbook on all ten FYs. The first run of the new rule was 5 short on three FYs (3, 1, 1): rate-change notes on stays the rooms study leaves out (hall stays) were dropped. Fixed in commit 6246b362 (both loaders, prototype and server selector), then 10 of 10.
 - Mismatch lines before: 32 (9 billed, 4 bad debt, 10 zero-rate, 9 hall events); after: 9 (hall events only).
 

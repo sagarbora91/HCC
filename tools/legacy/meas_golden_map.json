@@ -17,6 +17,7 @@
   {"metric": "chargedNights", "kind": "nights", "hcc": {"report": "rpt.study.management-pack", "section": "^Executive summary", "column": "^Charged nights"}},
   {"metric": "roomRevenue", "kind": "money", "hcc": {"report": "rpt.study.management-pack", "section": "^Executive summary", "column": "^Room revenue"}},
   {"metric": "occupancy", "kind": "pct", "hcc": {"report": "rpt.study.management-pack", "section": "^Executive summary", "column": "^Occupancy %"}},
-  {"metric": "adr", "kind": "money", "hcc": {"report": "rpt.study.management-pack", "section": "^Executive summary", "column": "^ADR"}}
+  {"metric": "adr", "kind": "money", "hcc": {"report": "rpt.study.management-pack", "section": "^Executive summary", "column": "^ADR"}},
+  {"metric": "billedRooms", "kind": "money", "hcc": {"report": "rpt.study.revenue-monthly", "section": "^FY summary", "column": "^Total billed$"}}
  ]
 }
