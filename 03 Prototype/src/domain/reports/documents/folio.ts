@@ -9,7 +9,7 @@ import {gstLineSplit,gstSplitLines,gstStayTax} from '../../gst';
 import {bookingRef} from '../../bookingRef';
 import {folioReceiptLabel} from '../../streams/folio';
 import {hrAmountWords} from '../../streams/staff';
-import {sfIsSplit,sfView,sfFolio,SF_PRIMARY} from '../../streams/folio-split'; // F8-SF-UI
+import {sfIsSplit,sfView,sfFolio,SF_PRIMARY,sfMoveDocSuffix} from '../../streams/folio-split'; // F8-SF-UI
 import {type DocModel,T,R,canAny,docRequire} from './model';
 
 const FOLIO_PERMS=['billing','payments'] as const;
@@ -25,7 +25,7 @@ export function folioDocument(s:State,uid:string,bookingId:string,kind:'folio'|'
   const whole=find(s,bookingId),fol=sfIsSplit(whole)?(splitId(bookingId)[1]??SF_PRIMARY):undefined; // F8-SF-UI
   const b=fol?sfView(whole,fol):whole,t=totals(b),sp=gstSplitLines(b.lines),inv=!!b.invoiceNo&&kind==='invoice';
   const lines=b.lines.map(l=>{const g=gstLineSplit(l);const red=l.adjusts?b.lines.find(x=>x.id===l.adjusts):undefined; // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit prints the charge it reduces
-    return R({desc:red?`${l.label} (reduces ${red.label})`:l.label,date:l.date,net:l.amount,rate:l.taxBps/100,cgst:g.cgst,sgst:g.sgst,total:l.amount+g.tax});});
+    return R({desc:(red?`${l.label} (reduces ${red.label})`:l.label)+(fol?sfMoveDocSuffix(s,whole,l):''),date:l.date,net:l.amount,rate:l.taxBps/100,cgst:g.cgst,sgst:g.sgst,total:l.amount+g.tax});});
   lines.push(R({desc:'Total',date:null,net:t.net,rate:null,cgst:sp.cgst,sgst:sp.sgst,total:t.total},'total'));
   const credit=b.receipts.filter(r=>r.kind==='company-credit').reduce((a,r)=>a+r.amount,0);
   const sum=[R({item:'Net charges',amount:t.net}),R({item:'CGST',amount:sp.cgst}),R({item:'SGST',amount:sp.sgst}),R({item:'Total including GST',amount:t.total},'total'),R({item:'Payments received (net)',amount:t.paid}),

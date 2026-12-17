@@ -48,15 +48,27 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
         if (figures.Balance != Paise.Zero) throw new HccException(HccErrorCode.INVALID_TRANSITION, "Settle the folio exactly before issuing the tax invoice.");
         var party = await store.FolioPartyAsync(tx, f.FolioId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
         var source = new List<SourceLine>(lines.Count);
+        var moves = await billing.ChargeMovesAsync(tx, f.FolioId, ct).ConfigureAwait(false); // SF3-A1: "Moved to / from folio X" under a moved line
         foreach (var l in lines)
         {
             var snap = await gst.FindAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
             var category = snap?.Category ?? (l.Kind is ChargeKind.Room or ChargeKind.Discount ? GstCategory.Room : GstCategories.OfLabel(l.Label));
             var description = l.Kind == ChargeKind.Room && party.RoomNo is { } room ? $"{l.Label} · Room {room}" : l.Label;
+            description += MoveText(moves, l.ChargeId); // SF3-A1
             source.Add(new SourceLine(l.ChargeId, BillingCodes.Code(l.Kind), l.ServiceDate, description, category, l.Amount, l.TaxBps, l.Tax, snap?.Cgst, snap?.Sgst));
         }
 
         return new InvoiceSourceDocument(FolioKind, f.FolioId, party.PublicNo, party.GuestName, party.Arrival, party.Departure, source);
+    }
+
+    /// <summary>SF3-A1 (SFQ-5): the words a printed invoice adds to a moved charge, as the prototype's sfMoveDocSuffix: the original reads "Moved to folio B", the new line
+    /// "Moved from folio A", each with the approver's name when known; the move's reversal already starts "Moved to folio B ·" in its own label.</summary>
+    internal static string MoveText(IReadOnlyList<ChargeMoveLink> moves, long chargeId)
+    {
+        string By(ChargeMoveLink m) => m.ApprovedByName is { Length: > 0 } n ? " (approved by " + n + ")" : "";
+        if (moves.FirstOrDefault(x => x.OriginalChargeId == chargeId) is { } o) return $" · Moved to folio {o.ToLetter}{By(o)}";
+        if (moves.Any(x => x.ReversalChargeId == chargeId)) return "";
+        return moves.FirstOrDefault(x => x.NewChargeId == chargeId) is { } n2 ? $" · Moved from folio {n2.FromLetter}{By(n2)}" : "";
     }
 
     /// <summary>SF2B-MEALS20 (SFQ-20): line-by-line facts of this folio's invoice (see <see cref="CreditAdjustContext"/>): the lines to name on a split stay's mixed-rate folio with no room night,

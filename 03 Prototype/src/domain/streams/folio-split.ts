@@ -235,6 +235,15 @@ export function sfMoveNote(s:State,b:Booking,l:Line):{text:string;approver?:stri
   if(l.movedFrom){const rev=b.lines.find(r=>r.reversalOf===l.movedFrom&&r.movedTo===l.id);return {text:`Moved from folio ${folioOf(l.movedFrom)}`,approver:approver(rev)};}
   return undefined;
 }
+// SF3-A1 (moveview): the words a printed statement / invoice adds to a moved charge. The reversal's own label already starts "Moved to folio B ·" (the command writes it),
+// so only the original ("Moved to folio B") and the new line ("Moved from folio A") gain a suffix, with the approver's name when the move's approval is known.
+export function sfMoveDocSuffix(s:State,b:Booking,l:Line):string{
+  if(l.movedTo)return '';
+  const n=sfMoveNote(s,b,l);if(!n)return '';
+  const who=n.approver?s.users.find(u=>u.id===n.approver)?.name.split(' · ')[0]??n.approver:'';
+  return ` · ${n.text}${who?` (approved by ${who})`:''}`;
+}
+// /SF3-A1
 /** Does this folio hold a live posted line, ignoring moved-away pairs? A charge that was moved to another folio (the original that has a move reversal, and the
  *  move reversal itself) counts as nothing posted; every other line (live, a plain reversal, a credit line) counts. Receipts are not lines. A folio emptied
  *  by moves has no live line. */
