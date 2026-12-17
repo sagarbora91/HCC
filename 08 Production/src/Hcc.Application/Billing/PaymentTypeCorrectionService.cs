@@ -29,6 +29,9 @@ public interface IReceiptMethodChangeStore
     Task<string?> CurrentMethodAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
 
     /// <summary>Refund receipts already paid against the receipt (kind 'refund', refund_of = receipt).</summary>
+    /// <summary>The till that took the receipt (pay.receipt.till_id; null for a receipt of a non-cash method).</summary>
+    Task<int?> ReceiptTillAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
+
     Task<long> RefundedAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
 
     Task InsertRequestAsync(ICommandTransaction tx, long approvalId, string toMethod, string? reference, int? tillId, CancellationToken ct);
@@ -93,6 +96,7 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
 
         if (request && approvals.Any(a => a.Action == AdjustmentAction.PaymentType && a.TargetId == receipt.ReceiptId && a.Status == ApprovalStatus.Pending && !ApprovalRules.IsExpired(a.Status, a.Action, a.ExpiresUtc, now)))
             throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.Pending, Rules.PendingText);
+        if (tillId is null && fromCash && !toCash) tillId = await changes.ReceiptTillAsync(tx, receipt.ReceiptId, ct).ConfigureAwait(false); // the drawer that took the cash gives it up
         return new Plan(receipt, folio.FolioId, from, row.Name, row, fromCash, toCash, reason, reference2, tillId);
     }
 
@@ -186,7 +190,8 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
         var expired = ApprovalRules.IsExpired(a.Status, a.Action, a.ExpiresUtc, now);
         if (a.Status != ApprovalStatus.Pending) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This request is no longer pending.");
         if (a.RequestedBy == caller.PrincipalId) throw new HccException(HccErrorCode.FORBIDDEN, "You cannot decide your own request (PERM-SOD-001).");
-        await policy.RequireAsync(caller.PropertyId, caller.PrincipalId, BillingPermissions.ApprovalDecide, ct: ct).ConfigureAwait(false);
+        // PERM-APR-001 as a capability: a Manager holds it with a discount limit (Rs 1,000) that does not apply to a payment type; the amount of a receipt is not a discount
+        if (!await policy.HasAsync(caller.PropertyId, caller.PrincipalId, BillingPermissions.ApprovalDecide, null, ct).ConfigureAwait(false)) throw new HccException(HccErrorCode.FORBIDDEN, Rules.ApproverText);
         if (!approve || expired)
         {
             if (approve) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This request expired (24 hours). Dismiss it and request again.");
