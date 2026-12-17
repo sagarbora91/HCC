@@ -29,9 +29,10 @@ public sealed class Sf3MeasRealReportsTests
 
     private static readonly DateOnly D = Hotel.Day1;
 
-    private static async Task SwitchAsync(Hotel h, bool on) =>
-        await h.Get<ConfigurationService>().SetSettingAsync(new CommandContext(h.PropertyId, h.Owner, "SetSetting", Hotel.Key()),
-            new SetSettingRequest(CloseMeasurementSource.SwitchKey, JsonSerializer.SerializeToElement(on)), Ct);
+    /// <summary>Sets the switch as the Owner; returns the setting's new version (the next change must send it).</summary>
+    private static async Task<string?> SwitchAsync(Hotel h, bool on, string? version = null) =>
+        (await h.Get<ConfigurationService>().SetSettingAsync(new CommandContext(h.PropertyId, h.Owner, "SetSetting", Hotel.Key()),
+            new SetSettingRequest(CloseMeasurementSource.SwitchKey, JsonSerializer.SerializeToElement(on), ExpectedVersion: version), Ct)).Value.Version;
 
     private static async Task RedRowAsync(Hotel h)
     {
@@ -81,7 +82,7 @@ public sealed class Sf3MeasRealReportsTests
         Assert.DoesNotContain((await h.Closing.GetPreflightAsync(h.As(h.Owner), D, Ct)).Checks, c => c.Id == "meas");
 
         // ON: the real report's line is listed and the close is refused, the override passes nothing
-        await SwitchAsync(h, true);
+        var version = await SwitchAsync(h, true);
         var open = await src.OpenExceptionsAsync(h.PropertyId, D, Ct);
         const string high = "High balance: stays over the limit or threshold (1 exception)";
         Assert.Contains(open, i => i.Label == high); // the real report's line for the real red row (the empty hotel's flash is red as well)
@@ -96,7 +97,7 @@ public sealed class Sf3MeasRealReportsTests
         }
 
         // OFF again: not listed any more (the same data)
-        await SwitchAsync(h, false);
+        await SwitchAsync(h, false, version);
         Assert.Empty(await src.OpenExceptionsAsync(h.PropertyId, D, Ct));
         Assert.DoesNotContain((await h.Closing.GetPreflightAsync(h.As(h.Owner), D, Ct)).Checks, c => c.Id == "meas");
     }
