@@ -38,7 +38,7 @@ The name is the Manager / Owner who approved the move; if the approver is not kn
 | `Sf3MoveViewTests` (3) | server HTTP | golden stay over HTTP: folio summary A 126,000 / B 1,004,000 paise, DTO links and notes with approver, after check-out the invoice lines of A and B carry the words (and none of the wrong words); **`SF_MOVE_DISCOUNT_EXCEEDS` end to end** for Owner and Reception (refused at the request, before an approval row exists, nothing posted); **`DecideCreditNote`**: one pending request per invoice, an expired request is refused at the approval, nothing posted | PASS 3/3 |
 | `Sf3MoveTrialBalanceTests` (1) | server SQL | golden stay through the real services, projected, six-column trial balance before and after the move: net balance of every account equal (1100 = 1,130,000; 2110 / 2120 = -30,000 each; 4100 = -170,000), every voucher balances; detail rows' receivable total equal | PASS 1/1 |
 
-Counts: new tests 13 (prototype 5, server 8); all 13 pass. Start (SF2B gate figures, not re-measured on the branch): prototype 3585, server 4965 in 43 projects. End: prototype **3590** (measured); server: Billing 128 -> 132, Invoices 63 (unchanged), Accounting +1, Integration +3 (the last two projects were not run in full, see NOT verified).
+Counts: new tests 13 (prototype 5, server 8); all 13 pass. Start (SF2B gate figures, not re-measured on the branch): prototype 3585, server 4965 in 43 projects. End: prototype **3590** (measured); server: Billing 128 -> 132, Invoices 63 (unchanged), Accounting +1, Integration +3: Accounting 325/325, Integration 111/111 in full.
 
 Mutation checks (disable the new rule, see the new test fail, restore, nothing committed):
 - Prototype: `sfMoveDocSuffix` made to return `''` → `[SF3-MOVEVIEW] the printed folio of A prints "Moved to folio B …"` FAILS (60/61 in the filtered run), restored.
@@ -53,6 +53,8 @@ Mutation checks (disable the new rule, see the new test fail, restore, nothing c
 | `npm test` (full, four processes) | **3590/3590 passed** (916 + others; start = SF2B gate 3585, +5 new) |
 | `dotnet test tests/Hcc.Billing.Tests` (full) | **132/132 passed** (128 before + 4 new) |
 | `dotnet test tests/Hcc.Invoices.Tests` (full) | **63/63 passed** |
+| `dotnet test tests/Hcc.Accounting.Tests` (full) | **325/325 passed** |
+| `dotnet test tests/Hcc.Integration.Tests` (full) | **111/111 passed** (18 m 29 s) |
 | new server classes alone | Billing 4/4, Accounting 1/1, Integration 3/3 (each class run on its own, after one correction round) |
 | Mutation checks | both failed as expected, see above |
 
@@ -68,7 +70,7 @@ The PC was shared with ETP's tests and with the other SF3 lanes' jobs through th
 
 - `SF_MOVE_DISCOUNT_EXCEEDS` **at the approval**: not testable separately. The amounts in a stored move request cannot change (lines are append-only), so the same check cannot start failing between request and approval; it is the same `PlanAsync` call, which the departed / company-limit tests show is run again at the approval. At the request it is tested over HTTP.
 - "Folio invoiced between request and approval": covered through the same refusal as "stay departed" (`SF_MOVE_INVOICED` is raised for both: departed OR any folio invoiced); a separate invoiced-while-in-house case cannot occur (an invoice is issued only after check-out).
-- The full `Hcc.Accounting.Tests` and `Hcc.Integration.Tests` projects were not run (only my new classes in them, 1/1 and 3/3). The change to existing behaviour is limited to the description text of moved lines on an invoice, so the existing move / invoice tests in `Hcc.Integration.Tests` (`Sf2bMeals20Tests`, `SfInvoiceOrderTests`, `F8*`) are the ones that could notice; the gate will run them. Not run either: `dotnet test Hcc.slnx` (the gate does).
+- (Closed after the orchestrator released the PC: full `Hcc.Accounting.Tests` 325/325 and `Hcc.Integration.Tests` 111/111 passed.) The change to existing behaviour is limited to the description text of moved lines on an invoice, so the existing move / invoice tests in `Hcc.Integration.Tests` (`Sf2bMeals20Tests`, `SfInvoiceOrderTests`, `F8*`) are the ones that could notice; the gate will run them. Not run either: `dotnet test Hcc.slnx` (the gate does).
 - Start counts of the lane were not measured on the branch before the first edit (the PC was in use by ETP then); the SF2B gate numbers are used as the start.
 - Phone screens, the APK, real printing of the invoice PDF / HTML (only the stored invoice line text was read), a visual check of the printed folio in a browser.
 - `GstSpecifiedPremisesPerfTests` not run (no tariff, night or charge lookup term was added).
