@@ -132,7 +132,7 @@ public static class LegacyZero
             SortedUnique(dues.Select(d => MonthOf(d.B.Date))).Select(m => { var ds = dues.Where(d => MonthOf(d.B.Date) == m).ToList(); return Row(("month", MonthLabel(m)), ("bills", ds.Count), ("due", ds.Sum(d => d.Amount))); }));
         var cut = Table("cutover-comparison", $"Cutover comparison (legacy to {i.LegacyUntil} / HCC live)", [T("side", "Side"), I("bills", "Bills owing"), M("due", "Due"), T("treatment", "Treatment")],
             [Row(("side", "Legacy"), ("bills", legacy.Count), ("due", legacy.Sum(d => d.Amount)), ("treatment", "Bad debt, not carried as opening receivable (DEC-265)")),
-             Row(("side", "Legacy halls"), ("bills", hallDues.Count), ("due", hallDues.Sum(d => d.Amount)), ("treatment", "Own bad-debt line, not part of the rooms total (MEAS answers 1, 3)")),
+             .. (i.Halls.Count > 0 ? [Row(("side", "Legacy halls"), ("bills", hallDues.Count), ("due", hallDues.Sum(d => d.Amount)), ("treatment", "Own bad-debt line, not part of the rooms total (MEAS answers 1, 3)"))] : Array.Empty<ReportRow>()),
              Row(("side", "HCC live"), ("bills", live.Count), ("due", live.Sum(d => d.Amount)), ("treatment", "Receivable; see rpt.acc.ageing"))]);
         var notes = Note("contacts", "Debtor Contacts (phone, GSTIN) are pending: the analytics input carries no contact data. Names stay under rule V.");
         var sr = Series("due-by-fy", "bar", "Due by FY", fys, fys.Select(f => dues.Where(d => d.Fy == f).Sum(d => d.Amount)).ToList(), true);
