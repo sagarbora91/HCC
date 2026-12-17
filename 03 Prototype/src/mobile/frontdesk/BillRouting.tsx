@@ -6,7 +6,7 @@ import {useHcc} from '../../app/context';
 import {money,grpActiveCompanies,grpCredit,sfFolios,sfIsSplit,SF_ROUTE_CATEGORIES} from '../../services/mock';
 import type {Booking} from '../../services/mock';
 import {mfCurrentRouting,mfIsGroupMember,mfPersonKey,mfPersonOf,mfRoutingPlan,mfRoutingProblem,MF_CATEGORY_LABEL,MF_GROUP_MESSAGE,type MfRouting} from './routing';
-import {sfCanSetCap,sfCapPayload,sfCapText} from '../../features/folio/SplitLogic'; // SF2B-FU: the cap field (same helpers and texts as the desk dialog)
+import {sfCanSetCap,sfCapPayloadIf,sfCapText} from '../../features/folio/SplitLogic'; // SF2B-FU: the cap field (same helpers and texts as the desk dialog)
 
 const NEW_PERSON='person:new';
 /**
@@ -53,7 +53,7 @@ export function MfBillRouting({b}:{b:Booking}){
   // SF2B-FU: the cap of the company folio that holds the room now; the field is offered when the room payer is a company (or a capped folio is about to lose the room, so the cap can be cleared in the same save)
   const roomFolio=sfFolios(b).find(f=>f.id!=='A'&&f.routes.includes('room')),curCap=roomFolio?.capPerNight,samePayer=cur.room===have.room;
   const showCap=sfCanSetCap(permission)&&cur.room.startsWith('company:'),capEnds=sfCanSetCap(permission)&&curCap!==undefined&&!samePayer; // the field belongs to the folio that holds the room afterwards; the cap of the folio that loses the room ends with the give-back (plan)
-  const capP=sfCapPayload(samePayer?curCap:undefined,capText);
+  const capP=sfCapPayloadIf(showCap,samePayer?curCap:undefined,capText);
   const capSend=showCap?capP.send:undefined;
   const problem=mfRoutingProblem(b,cur)||capP.problem,cmds=mfRoutingPlan(b,cur,`${modal?.key??'mf-route'}:${b.version}`,undefined,capSend),dirty=cmds.length>0;
   async function save(){

@@ -125,6 +125,8 @@ export function sfCapPayload(current:number|undefined,text:string|undefined):{se
   if(c.kind==='none')return {send:current===undefined?undefined:null,problem:''};
   return {send:c.paise===current?undefined:c.paise,problem:''};
 }
+/** The cap value AND error only while the cap field is shown: a bad entry left in a field that then hides (Room unticked / room payer no longer a company) must not block Save (re-check R1). */
+export const sfCapPayloadIf=(shown:boolean,current:number|undefined,text:string|undefined):{send:number|null|undefined;problem:string}=>shown?sfCapPayload(current,text):{send:undefined,problem:''};
 /** The cap a Save sends: only what the user can see. A hidden row (Room unticked on an uncapped folio) sends nothing, whatever was typed before (audit finding 2). */
 export const sfCapToSend=(shown:boolean,send:number|null|undefined):number|null|undefined=>shown?send:undefined;
 /** One-line summary part of a folio with a cap: " · cap ₹2,000 a night" (empty without one). */

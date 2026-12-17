@@ -290,6 +290,23 @@ export function renderBar(s:any,uid:string,id:string,folio:string){
     assert.equal(bk(u,id).folios.every(f=>f.capPerNight===undefined),true);
     assert.equal(R.mfCurrentRouting(bk(u,id)).room,co2);
   });
+  test(T+'sfCapPayloadIf: a bad cap in a field that is hidden blocks nothing (re-check R1: desktop Save and phone Save)',()=>{
+    // shown: the error is real and blocks
+    assert.equal(L.sfCapPayloadIf(true,undefined,'12.5').problem,X.SF_CAP_AMOUNT_TEXT);
+    assert.notEqual(L.sfCapPayloadIf(true,undefined,'12.5').problem,'');
+    // hidden (desktop: Room unticked on an uncapped company folio; phone: room payer switched to the guest): no error, nothing sent
+    for(const bad of ['12.5','0','abc','-5','99999999999999999'])assert.deepEqual(L.sfCapPayloadIf(false,undefined,bad),{send:undefined,problem:''});
+    assert.deepEqual(L.sfCapPayloadIf(false,200000,'12.5'),{send:undefined,problem:''},'also on a capped folio whose row is hidden');
+    // shown behaves exactly like sfCapPayload
+    for(const t of [undefined,'','2000','2,000','1500'])assert.deepEqual(L.sfCapPayloadIf(true,200000,t),L.sfCapPayload(200000,t));
+    // the phone: switching the room payer to the guest with a bad cap typed for company Y leaves a plan that the user can save (no cap argument, so only the give-back / extras commands)
+    let {s,id,co}=phone();
+    const want={room:'guest',extras:co},cap=L.sfCapPayloadIf(false,undefined,'12.5');
+    assert.equal(cap.problem,'');
+    const plan=R.mfRoutingPlan(bk(s,id),want,'r1',undefined,cap.send);
+    assert.equal(plan.length>0,true);assert.equal(plan.every(c=>!Object.prototype.hasOwnProperty.call(c,'capPerNight')),true);
+    s=apply(s,id,plan);assert.equal(R.mfCurrentRouting(bk(s,id)).extras,co);
+  });
   test(T+'sfCapToSend: a cap row that is not shown sends nothing, whatever was typed before (audit finding 2)',()=>{
     assert.equal(L.sfCapToSend(false,150000),undefined);assert.equal(L.sfCapToSend(false,null),undefined);
     assert.equal(L.sfCapToSend(true,150000),150000);assert.equal(L.sfCapToSend(true,null),null);assert.equal(L.sfCapToSend(true,undefined),undefined);

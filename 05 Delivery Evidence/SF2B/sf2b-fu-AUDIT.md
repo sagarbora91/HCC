@@ -109,3 +109,146 @@ PASS WITH NOTES
 4. Whether the dialog harness in `stream-sf2b-fu.mjs` (an esbuild bundle of `Split.tsx` with a stubbed context) builds. If it fails, that test fails with `dialogError`, so a failure would at least be visible.
 5. `tsc`, `dotnet build` with 0 warnings, and the full `npm test` / server suites listed in §4.7 point 5.
 6. That the server sync maps `capPerNight:null` to `ClearNightCap` for both phone paths (`clients/sync/money-split.ts`, which is outside this lane and was audited in the cap lane).
+
+---
+
+## Re-check 17 Dec
+
+**Verdict: PASS WITH NOTES. Nothing must be fixed before the merge.**
+
+Scope: `git diff 1b82d6bf..e486526c` (fix commits 81678a58 and e486526c, plus the builder's evidence commits bfc14cf2…de36afe5), `05 Delivery Evidence/SF2B/sf2b-fu-DONE.md`, the server `SplitFolioService.SetRoutingAsync`, prototype `handlers/folio-split.ts`, sync `clients/sync/money-split.ts`, `02 Planning/HCC_Accounting_Rulebook_v1.md`, `agents/SF-CONTRACT.md` (I5) and `agents/SF2B-CONTRACT.md` (4.7 item 11), and `E:\Projects\HCC\worktrees\_tools\heavy-jobs.log`. Everything was read only: no tests, builds or writes in the worktree.
+
+### 1. Findings 1-3
+
+**Finding 1 (phone, room payer change): fixed.**
+- `routing.ts:56`: the give-back of `room` from a folio that has a cap now always carries `capPerNight:null`. The `cap` argument is now only the cap of the folio that holds the room afterwards.
+- `BillRouting.tsx:55-57`: the field is shown only when the new room payer is a company. When a capped room leaves its folio, a status line says the cap ends ("The cap of Rs N a night on X ends with this change"). The old `capSend` null hack is gone.
+
+Would the new tests fail without the fix?
+- `giving the room back…`: the loop over `cap = undefined` asserts `ok[0].capPerNight === null`. The old code set null only when `cap === null`, so this fails.
+- The new test `X capped -> Y` (cap Rs 1,500) asserts that the give-back of X carries null. Under the old code that assertion fails, and `apply` would have been refused with `SF_CAP_NEEDS_ROOM`.
+- The builder says it ran these tests with `routing.ts` at its old version: 2 of 69 failed. The log agrees: at 13:04:59 the filtered run exited 1, and the runs before and after exited 0.
+
+Can the automatic null clear a cap the user meant to keep? No valid state is lost:
+- Under the rule (SF2B-CONTRACT 4.5 §1, `SF_CAP_NEEDS_ROOM`), a cap can only live on a company folio that holds `room`. Once the room leaves that folio, its cap cannot be kept anyway.
+- The null is sent only when `room` actually changes payer (`changed` includes `room`), never on an extras-only change, and only from the folio that held the room.
+- The phone shows the line that the cap ends before Save.
+- The desk dialog still refuses a give-back without the clear, as the contract says (this is tested), so the rule itself is unchanged.
+
+Can the null reach a server that refuses it? No:
+- The sync (`money-split.ts:240`) maps `capPerNight:null` to `clearNightCap:true` on `SetFolioRouting` for folios B-D. The plan's give-back is never on A.
+- On the server (`SplitFolioService.cs:171-176`), `ClearNightCap` on a non-A folio skips `EnsureRoomKeepsCap`, sets the new cap to null and writes the `FOLIO_NIGHT_CAP` audit line.
+- The server path is tested: `SplitFolioCapSqlTests` (cap lane, `Set(2, ["extras"], null, clear: true)`, "clearing in the same command is fine").
+- The prototype handler accepts the same command (`folio-split.ts:134`, `cap!==null`).
+- The sync mapping itself has no test (see R4).
+
+**Finding 2 (desktop, hidden field): fixed for what is sent, not for the Save block. See R1.**
+- `Split.tsx:63` now sends `sfCapToSend(capShown, cp.send)`, so a cap typed and then hidden by unticking Room is no longer sent.
+- The test pins only the helper and `sfCapRowShown`, not the JSX wiring. The builder says so, and the static-markup harness cannot click.
+
+**Finding 3 (room-move test): fixed.**
+- ADR is now taken on the moved capped stay against an uncapped control moved the same way. The test also checks `isLiveNight` (3 live nights) right after the move.
+- The dead line 91 is removed, and the duplicate control block after the extend is reduced to "4 live nights".
+
+### 2. Notes 4, 5, 7, 8, 9
+
+- **4:** fixed. `StayChangeCapTests.cs:102-104` asserts `INVALID_TRANSITION` and "outside the stay".
+- **5:** acceptable. The flash report has no charged-night cell. The test pins the day's room revenue (`SUM(amount_paise)` = Rs 6,000, rest lines included) next to ADR Rs 3,000, so the report must count 2 nights.
+  - A reader that counted each rest line as a night would give ADR Rs 2,000 and fail. Mutation 1 in the log shows exactly that (200000).
+  - A weak spot: the revenue is read from `bill.charge`, not from the report. A reader that doubled both revenue and nights would pass. No such reader exists, and no mutation produces it.
+- **7:** fixed:
+  - `.capfld-wide` is gone.
+  - `--c-9a3b2a` is now `--danger-text`.
+  - `probe.png` is deleted (bfc14cf2).
+  - The commit named "WIP from earlier run" stays. Rewriting pushed history is not worth it; give the merge commit a proper message instead.
+- **8:** fixed. The `SF_ROUTE_SET` row now has the "; " separator.
+  - No pointer was added on the `SF_FOLIO_OPEN` row. This is acceptable: the `SF_ROUTE_SET` row says the cap is "also on `SF_FOLIO_OPEN`", and the field is described in full in SF2B-CONTRACT 4.5 §1 and 4.7.
+- **9:** partly done. The huge-input pin was added: `'99999999999999999'` is bad.
+  - There is still no test of the `MfBillRouting` component state or of the desktop open-form submit. This is acceptable for the merge: the money decisions now live in the pure `mfRoutingPlan` / `sfCapPayload` / `sfCapToSend`, and those are tested against the real handlers.
+  - It is the reason R1 was missed, though, so keep it as an open item for the next phone-UI lane: a small React test harness that can change a select.
+
+### 3. Note 6 (trial balance substitute): correct, and the substitute is fair
+
+The accounting rulebook says:
+- **A1** (`HCC_Accounting_Rulebook_v1.md:183`): a room night posted to a folio is `Dr 1100 Guest ledger · Cr 4000 · Cr 2110 · Cr 2120`.
+- **A8** (line 192): a folio settled by company credit is `Dr 1110/[company] · Cr 1100`.
+- Line 73: 1100 is "Open folio balances; zero after check-out".
+- SF-CONTRACT **I5**: "Accounting unchanged… a company-credit receipt goes to `1110/<company of that folio's payer>`".
+
+So while the stay is open, every charge posts to 1100 whatever the payer, and the party (`1110/<company>`) appears only on the settlement voucher. The builder's statement is right.
+
+SF2B-CONTRACT 4.7 item 11 asked for "party sub-ledgers differ only by the split" over three days of posting with no check-out. Under these rules that cannot show, so the contract text was wrong, not the test. The substitute checks:
+- the trial balance equals the control (revenue, CGST, SGST, 1100);
+- the payer split on `bill.charge`: B = 3 × (cap + 5 %), A = 3 × (rest + 5 %).
+
+That is the strongest check possible before settlement.
+
+*Optional strengthening (note):* extend the test through check-out:
+- settle B by company credit and pay A;
+- assert `1110/<company>` Dr Rs 6,300 (3 × 2,100);
+- assert the guest receipts are Rs 3,150 (3 × 1,050);
+- assert 1100 nets to 0.
+
+This would pin the only place where the cap split reaches the ledgers.
+
+### 4. New problems and line endings
+
+**R1 (should-fix, small): a bad cap left in a field that is then hidden still blocks Save.**
+- **Desktop:** `Split.tsx:55` computes `cp = sfCapPayload(f.capPerNight, e.cap)` whether or not the row is shown, and `Split.tsx:63` disables Save on `!!cp.problem`. The problem text sits inside the hidden `capfld` block (lines 58-60).
+  - Failing case: an uncapped company folio B holds room. Type `12.5`; the SF_CAP_AMOUNT text shows and Save is disabled. Untick Room. The field and its text disappear, and **Save stays disabled with no visible reason** (Reason filled in, routes changed).
+  - Fix: `cp = capShown ? sfCapPayload(…) : {send: undefined, problem: ''}`, or `disabled={…||(capShown&&!!cp.problem)}`.
+- **Phone:** `BillRouting.tsx:56-58` computes `capP` whether or not `showCap` is true, and `problem` includes `capP.problem`. Save is disabled on `!!problem` (line 80).
+  - Failing case: choose company Y for the room and type `12.5`, then switch the room payer to Guest. The red alert keeps the cap-amount text, there is no field to correct it, and Save is disabled. The user must switch back or press Cancel.
+  - Fix: `capP = showCap ? sfCapPayload(…) : {send: undefined, problem: ''}`.
+- Both cases are leftovers of finding 2. Neither loses money or sends anything wrong. It is a usability trap, so fix it before the merge if convenient, or right after it.
+
+**R2 (note): a phone save that fails halfway leaves the old cap cleared.** The phone runs the plan command by command (`BillRouting.tsx:59-63`): give-back from X (cap cleared) first, then open or route on Y.
+- Failing case: if Y's step is refused (company inactive, D7 estimate, `SF_COMPANY_TWICE`), the room is back on folio A and X's cap is gone. The message says "Nothing after this step was changed; check the choices below and save again", so after a retry the user must type X's cap again.
+- This is the same as the existing non-atomic routing plan. Only the cap is new.
+- Fix (later): when the plan fails after a cap-clearing give-back, name the cleared cap in the message, or check Y's refusals before sending.
+
+**R3 (note): the DONE says the fit tool was not re-run, but `heavy-jobs.log` shows two `capfit.mjs phone` runs at 13:38:21 and 13:38:46, each exiting 1 after 1 s.**
+- The new "cap ends" hint line on the phone card was therefore never measured.
+- It is one wrapped status line in a card that scrolls naturally (phone), so the risk is low. Record the failed attempt in the DONE file, or re-run once at text 1.3.
+
+**R4 (note): no test pins the sync mapping `capPerNight: null` → `clearNightCap: true`** (`money-split.ts:240`).
+- The code is right by reading. A one-line case in `sync-f8c-split.mjs` would pin it.
+
+**R5 (note, evidence):** `sf2b-fu-DONE.md` has mixed line endings (6 CRLF lines of 85). It is an evidence file, harmless; normalise when next edited.
+
+**Line endings (fix commits):** no flips. Measured by counting CR bytes per committed blob (`git cat-file -p <rev>:<file> | tr -cd '\r' | wc -c` against the line count) at 68f8b9e5, 1b82d6bf, 81678a58 and e486526c:
+- Every file keeps its original ending. LF: `SF-CONTRACT.md`, `Split.tsx`, `v22-fixes.css`, `stream-sf2b-fu.mjs`, `BillCorrectionCapTests.cs`, `StayChangeCapTests.cs`, `Sf2bCapReadersTests.cs`. CRLF: `SplitLogic.ts`, `BillRouting.tsx`, `routing.ts`, `BillingService.cs`, `Sf2bCapTrialBalanceTests.cs`.
+- `StayChangeCapTests.cs` had 2 CRLF lines in 81678a58, and they are back to 0 in e486526c, as the DONE says.
+- `git diff --stat` equals `--ignore-cr-at-eol` (3,883 / 26).
+- **Correction to my first report:** it said "all 12 text files are CRLF". That was wrong: the shell check I used matched every line. The conclusion, no flips, was right, because it also rested on the stat equality.
+
+### 5. Mutation results: credible
+
+`E:\Projects\HCC\worktrees\_tools\heavy-jobs.log` (17 Dec) matches the DONE note's story exactly.
+- **First attempt, 12:48-12:52:** `--filter "Name~SF2B_FU_…"` (three pairs) and `HCC_TEST_ONLY='SF2B-FU'` (one pair).
+  - Every run exited 0, both mutated and restored.
+  - The server runs after the first build took 8-9 s each and the prototype runs 5-6 s: consistent with a filter that matched nothing.
+- **Second attempt, 12:53-12:58:** `FullyQualifiedName~…` and lower-case `sf2b-fu`.
+  - Each of the four mutations is a pair: exit 1 (mutated), then exit 0 (restored).
+  - The server runs took 19-23 s each, which is a real test run.
+- Limit: the log keeps only exit codes, not the assertion text, so the "expected / actual" values in the DONE table are the builder's word. An exit 1 could also be a compile error, but none of the four mutations can cause one: three edit SQL text inside C# strings and one edits a TypeScript boolean.
+- The later runs agree with the DONE note too:
+  - 13:04:59: exit 1, the fix reverted to show the failure.
+  - 13:05:34: full `npm test` passed, after 730 s.
+  - 13:18:04: the Counter project exited 1, the missing `using`.
+  - 13:28:44: Counter passed.
+  - 13:19:06: the Integration `Sf2b|Sf` filter passed.
+  - 13:36:03: the filtered prototype run passed after the large-input pin.
+- One run at 13:27:53 has no END line; it was probably superseded by the 13:28:44 run.
+- No mutation output files are kept in the evidence folder. Keep the test logs next to the DONE file in future lanes.
+
+### Must fix before the merge
+
+None. Should-fix: R1, a bad cap in a hidden field blocks Save on desktop with no visible reason, and on the phone with no field to correct it. Notes: R2-R5, plus the optional settlement leg of the trial-balance test.
+
+### Could not verify (re-check)
+
+- That the tests pass now. I ran none; the log shows exit 0 for full `npm test` at 13:05, Counter at 13:28 and Integration `Sf2b|Sf` at 13:19. The line-ending fix and the large-input pin came after some of those runs, but neither changes behaviour.
+- The assertion values of the mutation runs: only exit codes are logged.
+- The phone layout with the new "cap ends" line: the re-run attempts failed.
+- The JSON property binding `clearNightCap` → `ClearNightCap`. It follows the same camelCase pattern as `nightCapPaise`, which the cap lane's integration tests exercise.

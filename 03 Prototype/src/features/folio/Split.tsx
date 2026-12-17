@@ -9,7 +9,7 @@ import {useHcc} from '../../app/context';
 import {Empty,Pill} from '../../components/ui';
 import {ApplyDepositPanel} from './deposit'; // SF2B-MOVE
 import {ChipFilter} from '../../app/mobile/components';
-import {sfCompanyLimitLine,sfSwitcher,sfFolioLabel,sfSettleSheet,sfInvoiceRows,sfFreeRoutes,sfOpenCommand,sfRouteCommand,sfRemoveCommand,sfOpen,SF_ROUTE_LABEL,SF_PAYER_LABEL,sfCanSetCap,sfCapRowShown,sfCapPayload,sfCapText,sfCapLine,sfCapToSend} from './SplitLogic'; // SF2B-FU: cap helpers
+import {sfCompanyLimitLine,sfSwitcher,sfFolioLabel,sfSettleSheet,sfInvoiceRows,sfFreeRoutes,sfOpenCommand,sfRouteCommand,sfRemoveCommand,sfOpen,SF_ROUTE_LABEL,SF_PAYER_LABEL,sfCanSetCap,sfCapRowShown,sfCapPayload,sfCapText,sfCapLine,sfCapToSend,sfCapPayloadIf} from './SplitLogic'; // SF2B-FU: cap helpers
 
 /** Folio switcher. Renders nothing for a single-folio stay. Desktop: pressed-button strip; phone: chips. */
 export function SfSwitcher({b,value,onChange,mobile}:{b:Booking;value:string;onChange:(id:string)=>void;mobile?:boolean}){
@@ -52,7 +52,7 @@ export function SplitBillModal({id}:{id?:string}){
   return <><div className="modal-heading"><div className="eyebrow">SPLIT BILL · {b.id}</div><h2>{b.guest}</h2>
       <p>Choose who pays which part. Later postings follow the routing; what is already posted stays where it is. At most four folios (A–D).</p></div>
     {folios.length>0&&<div className="summary-list sf-folios">{folios.map(f=>{const e=edit[f.id]??{routes:f.routes,reason:''},empty=!b.lines.some(l=>l.folio===f.id)&&!b.receipts.some(r=>r.folio===f.id);
-      const capShown=canCap&&sfCapRowShown(f,e.routes),cp=sfCapPayload(f.capPerNight,e.cap); // SF2B-FU
+      const capShown=canCap&&sfCapRowShown(f,e.routes),cp=sfCapPayloadIf(capShown,f.capPerNight,e.cap); // SF2B-FU
       return <div key={f.id} className="sf-folio-edit"><span><strong>{sfFolioLabel(f,b.guest)}</strong><small>{SF_PAYER_LABEL[f.payer.kind]} · {money(totals(sfView(b,f.id)).balance)} balance{f.invoiceNo?` · invoice ${f.invoiceNo}`:''}{sfCapLine(f)}{sfCompanyLimitLine(s,b,f)}</small></span>
         <div className="inline sf-routes" role="group" aria-label={`Routing of folio ${f.id}`}>{SF_ROUTE_CATEGORIES.map(c=><label key={c} className="checkbox-line"><input type="checkbox" checked={e.routes.includes(c)} disabled={!!f.invoiceNo} onChange={()=>setEdit({...edit,[f.id]:{...e,routes:toggle(e.routes,c)}})}/> {c==='room'?'Room':'Extras'}</label>)}</div>
         {capShown&&<div className="capfld"><label>Company pays up to (Rs per night, before GST)<input inputMode="numeric" autoComplete="off" aria-label={`Company pays up to per night, folio ${f.id}`} value={e.cap??sfCapText(f.capPerNight)} onChange={ev=>setEdit({...edit,[f.id]:{...e,cap:ev.target.value}})}/></label>
