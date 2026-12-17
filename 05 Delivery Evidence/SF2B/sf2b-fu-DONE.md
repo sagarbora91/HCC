@@ -1,0 +1,9 @@
+# SF2B lane fu - DONE note (verification run 17 Dec 2026, after the 11:18 power loss)
+
+Branch `claude/sf2b-fu`, contract section 4.7. Code head before this run: 1b82d6bf.
+
+## Stage 1 - look (done)
+- Tree at start: clean except untracked evidence under `05 Delivery Evidence/SF2B/fu/`.
+- Surviving fit-check reports (pre-crash, whole-app pages, not the cap screens): text 1.3 at 10:54 (128 checks, 0 failing) and text 1 at 11:01 (134 checks, 0 failing, owner + reception). Kept (md + json) under `fit-tool/s1`, `fit-tool/s1.3`.
+- The four `probe-*err*` screenshots (laptop-1366 and tablet-landscape, text 1 and 1.3) show a departed-folio dialog of an unrelated guest, no cap field and no visible error: junk, deleted. Per-run `screens-*` folders (git-ignored by the report's own note) and the duplicate `probe.png` deleted.
+- No fit error is recorded in either surviving report; the cap screens themselves are re-checked in stage 4.
