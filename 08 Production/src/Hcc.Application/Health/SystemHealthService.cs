@@ -151,7 +151,7 @@ public sealed partial class SystemHealthService(ICommandRunner runner, IAccessPo
         var byDb = perDb?.Select(d => { var (dbOk, detail) = BackupHealthRules.Judge(d); return new DatabaseBackupView(d.Database, dbOk, detail, View(d.LastBackup), d.LastSuccessUtc is { } t ? Utc(t) : null); }).ToList();
         return new SystemHealthView(Utc(clock.GetUtcNow().UtcDateTime), parked.Select(View).ToList(), View(backups.LastBackup),
             backups.LastSuccessUtc is { } ok ? Utc(ok) : null, View(backups.LastRestoreDrill), alerts.EventLog(), dbs,
-            byDb is null ? null : byDb.All(x => x.Ok), byDb);
+            byDb is null ? null : byDb.Count > 0 && byDb.All(x => x.Ok), byDb); // no database with a recorded backup at all = not OK (not configured)
     }
 
     public async Task<CommandResult<RetryParkedEventResult>> RetryParkedAsync(CommandContext ctx, RetryParkedEventRequest req, CancellationToken ct = default)
