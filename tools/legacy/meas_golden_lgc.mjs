@@ -3,7 +3,7 @@
 // Runs every ported study report (prototype selectors = the server's twins, parity-tested) on the lgc rows of the extract, built into LegacyAnRows
 // with the SAME rules as the server loader 08 Production/src/Hcc.Reporting/Analytics/SqlAnalyticsInputSource.cs (duplicates out, halls CON / CONAC /
 // CONF out of stays and bills, one AnStay per booked room, open stays cut at legacyUntil, bill paid = net - balance (DEC-265), receipts advance +
-// payment only). No live HCC rows: the state has the hotel's rooms and no bookings, so the figures are the legacy series only.
+// payment only; SF3-A2: hall bills go to `halls` (own billed / bad-debt line), bills carry legacyFy, "Rate changed A -> B" stay notes become rateChanges). No live HCC rows: the state has the hotel's rooms and no bookings, so the figures are the legacy series only.
 // Usage: node tools/legacy/meas_golden_lgc.mjs --extract <dir> --results <file> [--asof 2026-10-31] [--fys 2017-18,2018-19,...]
 import {createRequire} from 'node:module';import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';import {dirname,resolve,join} from 'node:path';import {fileURLToPath,pathToFileURL} from 'node:url';
 const here=dirname(fileURLToPath(import.meta.url));const proto=resolve(here,'../../03 Prototype');
@@ -36,6 +36,8 @@ const liveRooms=csv('rooms.csv').map(r=>({no:String(r.roomNo).trim(),code:String
 const segs=new Map();for(const g of csv('lgc_room_segment.csv')){if(g.kind!=='booked'||!String(g.room_no).trim())continue;const l=segs.get(g.stay_ref)??[];l.push({room:String(g.room_no).trim(),type:g.room_type_code,rate:N(g.rate_paise)});segs.set(g.stay_ref,l);}
 const segType=new Map();for(const l of segs.values())for(const x of l)if(x.type&&!segType.has(x.room))segType.set(x.room,x.type);
 const liveType=new Map(liveRooms.map(r=>[r.no,r.code]));const typeOf=room=>liveType.get(room)??segType.get(room);
+const rateChanges=[];const RC=/Rate changed\s+([\d.]+)\s*->\s*([\d.]+)(?:,\s*reason\s*([^;]*))?/g; // SF3-A2 (MEAS answer 6): same regex as the workbook builder; A and B in paise
+const paiseOf=t=>Math.round(parseFloat(t)*100);
 const stays=[],stayIdByRoom=new Map(),firstStayId=new Map(),firstSale=new Map();
 const lst=csv('lgc_stay.csv').filter(r=>r.status!=='Duplicate').sort((a,b)=>a.arrival_date<b.arrival_date?-1:a.arrival_date>b.arrival_date?1:a.legacy_fy<b.legacy_fy?-1:a.legacy_fy>b.legacy_fy?1:N(a.legacy_booking_id)-N(b.legacy_booking_id));
 for(const r of lst){
@@ -45,6 +47,8 @@ for(const r of lst){
   const booked=segs.get(ref)??[];let rooms=[...new Set(booked.map(b=>b.room).filter(Boolean))].sort();
   if(!rooms.length)rooms=String(r.room_no).split(',').map(x=>x.trim()).filter(Boolean);
   const base=`L${r.legacy_fy}-${N(r.legacy_booking_id)}`;const [src,ch]=sourceOf(r.source_tag);
+  const sRooms=rooms.filter(x=>!isHall(x,typeOf(x)));
+  if(sRooms.length)for(const m of String(r.notes??'').matchAll(RC))rateChanges.push({stay:base,date:r.departure_date||arrival,room:sRooms[0],fromPaise:paiseOf(m[1]),toPaise:paiseOf(m[2]),...(m[3]?.trim()?{reason:m[3].trim()}:{})});
   for(const room of rooms){
     if(isHall(room,typeOf(room)))continue;
     const id=firstStayId.has(ref)?base+'/'+room:base;if(!firstStayId.has(ref))firstStayId.set(ref,id);stayIdByRoom.set(ref+'#'+room,id);
@@ -65,14 +69,18 @@ function legacyDue(b){
   const net=N(b.net_paise),adv=N(b.advance_paise),bal=N(b.balance_paise);
   return bal>0?Math.max(bal-later,0):Math.max(net-Math.max(adv,pay-refund),0);
 }
-const bills=[],billOfStay=new Map();
+const bills=[],halls=[],billOfStay=new Map();
 for(const b of csv('lgc_bill.csv').sort((a,b)=>a.bill_date<b.bill_date?-1:a.bill_date>b.bill_date?1:0)){
-  const rooms=String(b.room_no).split(',').map(x=>x.trim()).filter(Boolean);if(!rooms.length||rooms.some(x=>HALLS.has(x.toUpperCase())))continue;
+  const rooms=String(b.room_no).split(',').map(x=>x.trim()).filter(Boolean);
+  if(rooms.length&&rooms.some(x=>HALLS.has(x.toUpperCase()))){ // SF3-A2: a hall bill is its own line, never a rooms bill
+    const hn=N(b.net_paise),hg=N(b.room_gst_paise)+N(b.fb_gst_paise)+N(b.laundry_gst_paise)+N(b.other_gst_paise);
+    halls.push({id:`LH${b.legacy_fy}-${b.legacy_bill_no}`,date:b.bill_date,netPaise:hn-hg,gstPaise:hg,totalPaise:hn,paidPaise:Math.max(0,hn-Math.min(Math.max(0,hn),legacyDue(b))),legacyFy:b.legacy_fy,legacy:true});continue;}
+  if(!rooms.length)continue;
   const id=`LB${b.legacy_fy}-${b.legacy_bill_no}`,ref=b.stay_ref||'';
   const stay=ref?(stayIdByRoom.get(ref+'#'+rooms[0])??firstStayId.get(ref)??'L-stay-'+ref):'';if(ref&&!billOfStay.has(ref))billOfStay.set(ref,id);
   const net=N(b.net_paise),bal=N(b.balance_paise),gst=N(b.room_gst_paise)+N(b.fb_gst_paise)+N(b.laundry_gst_paise)+N(b.other_gst_paise);
   bills.push({id,stay,date:b.bill_date,roomChargePaise:N(b.room_charge_paise),fnbPaise:N(b.fb_paise),otherPaise:N(b.extra_paise)+N(b.laundry_paise)+N(b.other_paise),
-    discountPaise:N(b.discount_paise),gstPaise:gst,totalPaise:net,chargedNights:N(b.nights)*rooms.length,paidPaise:Math.max(0,net-Math.min(Math.max(0,net),legacyDue(b))),legacy:true});void bal;
+    discountPaise:N(b.discount_paise),gstPaise:gst,totalPaise:net,chargedNights:N(b.nights)*rooms.length,paidPaise:Math.max(0,net-Math.min(Math.max(0,net),legacyDue(b))),legacyFy:b.legacy_fy,legacy:true});void bal;
 }
 const billIds=new Set(bills.map(b=>b.id));
 const receipts=csv('lgc_receipt.csv').filter(x=>x.kind==='advance'||x.kind==='payment').sort((a,b)=>a.received_date<b.received_date?-1:a.received_date>b.received_date?1:0).map((x,i)=>{
@@ -92,7 +100,7 @@ const s=structuredClone(M.seed());s.date=asOf;s.clock=asOf+'T23:00';s.bookings=[
 // No live rooms in the state: the rooms come with the legacy rows (in service from the first sale, as SqlAnalyticsInputSource sets them on the
 // server); live rooms in s.rooms would enter buildAnInput with in-service 2000-01-01 and win over the legacy rows.
 s.rooms=[];
-M.setLegacyAnSource(()=>({rooms:anRooms,stays,bills,receipts}));
+M.setLegacyAnSource(()=>({rooms:anRooms,stays,bills,receipts,halls,rateChanges}));
 const ids=M.allReports().map(d=>d.id).filter(id=>id.startsWith('rpt.study.')&&id!=='rpt.study.management-pack');
 const reports=[];
 for(const id of ids){const secs=[];let err;
@@ -101,5 +109,5 @@ for(const id of ids){const secs=[];let err;
     catch(e){err=`${fy}: ${e?.message??e}`;}}
   reports.push(secs.length?{id,sections:secs}:{id,error:err});}
 mkdirSync(dirname(resolve(out)),{recursive:true});
-writeFileSync(out,JSON.stringify({source:'legacy extract (this PC only, never committed) through the prototype selectors',asOf,counts:{stays:stays.length,bills:bills.length,receipts:receipts.length,rooms:anRooms.length},reports}));
+writeFileSync(out,JSON.stringify({source:'legacy extract (this PC only, never committed) through the prototype selectors',asOf,counts:{stays:stays.length,bills:bills.length,halls:halls.length,rateChanges:rateChanges.length,receipts:receipts.length,rooms:anRooms.length},reports}));
 console.log(`HCC side (extract): ${stays.length} stays, ${bills.length} bills, ${receipts.length} receipts, ${anRooms.length} rooms; ${reports.length} report(s), ${reports.filter(r=>r.error).length} failed.`);

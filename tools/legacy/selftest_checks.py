@@ -184,6 +184,8 @@ def main_tests(here: Path, run, tmp: Path):
     eq(st[("2025-26", "1")]["meal_plan"], "CP", "meal plan CP")
     eq(st[("2025-26", "2")]["meal_plan"], "EP", "meal plan EP")
     ok("Rate changed 3200 -> 3000" in st[("2025-26", "6")]["notes"], "rate change note")
+    eq(R.parse_rate_changes(st[("2025-26", "6")]["notes"]), [(320000, 300000, "negotiated")], "SF3 A2: rate change parsed as A and B in paise")  # sf3-measlegacy
+    eq(R.parse_rate_changes("Rate changed 2000 -> 0; Rate changed 1500.5 -> 1800, reason x"), [(200000, 0, ""), (150050, 180000, "x")], "SF3 A2: several entries, zero B, decimals")  # sf3-measlegacy
     eq(st[("2025-26", "6")]["paid_flag"], "N", "paid flag from the bill")
     seg = [r for r in rows(out / "lgc_room_segment.csv") if r["stay_ref"] == "2025-26|5"]
     eq([(s["seq"], s["room_no"], s["kind"]) for s in seg], [("1", "101", "booked"), ("2", "202", "booked"), ("3", "201", "shift")], "segments with a room shift")

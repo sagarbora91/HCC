@@ -51,6 +51,21 @@ def rupees_text(value) -> str:
     return s
 
 
+_RATE_CHANGED = re.compile(r"Rate changed\s+([\d.]+)\s*->\s*([\d.]+)(?:,\s*reason\s*([^;]*))?")
+
+
+def parse_rate_changes(notes) -> list[tuple[int, int, str]]:
+    """SF3 A2 (MEAS answer 6): every "Rate changed A -> B[, reason R]" entry of a stay note as (A paise, B paise, reason).
+
+    A and B are rupees per room per night in the note text; the result is integer paise. The same pattern is used by the
+    zero-rate workbook builder, the golden harness (meas_golden_lgc.mjs) and the server loader (SqlAnalyticsInputSource.cs).
+    """
+    out = []
+    for m in _RATE_CHANGED.finditer(str(notes or "")):
+        out.append((paise(m.group(1)), paise(m.group(2)), (m.group(3) or "").strip()))
+    return out
+
+
 # --------------------------------------------------------------------------- dates / UTC
 
 
