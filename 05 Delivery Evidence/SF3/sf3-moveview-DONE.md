@@ -24,9 +24,10 @@ Not changed: what a move posts, invoice numbering, the move rules, migrations (n
 ## The rule now in force (plain words)
 
 On a split stay, a tax invoice (server, at issue) and a printed folio / invoice (prototype document) read:
-- the **original** charge on the source folio: `Laundry · Moved to folio B (approved by <name>)`;
-- the **reversal** on the source folio: `Moved to folio B · Laundry` — this is the label the move command already writes; no second suffix is added;
-- the **new line** on the target folio: `Laundry · Moved from folio A (approved by <name>)`.
+- the **original** charge on the source folio: `Laundry (Moved to folio B · approved by <name>)`;
+- the **reversal** on the source folio: `Moved to folio B · Laundry (Reversal of the move to folio B · approved by <name>)`;
+- the **new line** on the target folio: `Laundry (Moved from folio A · approved by <name>)`.
+(Fix round: this is the format `DocumentBuilders.Folio` printed since SF2B, pinned by `Sf2bMeals20StatementTests`; the first version of this lane used " · Moved to folio B (approved by …)" and a bare reversal; replaced, one wording on all three printed surfaces.)
 The name is the Manager / Owner who approved the move; if the approver is not known only the words print. A line that never moved prints exactly as before. A moved pair is still not a correction or a void (R7 unchanged; the allowances / voids report is unaffected). Golden (SF-CONTRACT golden stay, laundry A to B): folio A net 1,200.00 + tax 60.00 = 1,260.00; folio B net 9,500.00 + tax 540.00 = 10,040.00; sum 11,300.00; the laundry keeps `taxBps` 1800 on B; revenue, CGST, SGST and the receivable control are equal in the trial balance before and after.
 
 ## Tests
@@ -78,7 +79,7 @@ The PC was shared with ETP's tests and with the other SF3 lanes' jobs through th
 ## Defaults used
 
 - Approver on the invoice text: the name of the user who approved the move; no name known → words only.
-- Reversal line: keeps its own label ("Moved to folio B · Laundry") with no extra suffix, so the words never print twice.
+- Reversal line: label "Moved to folio B · Laundry" plus " (Reversal of the move to folio B · approved by X)", exactly as `DocumentBuilders.Folio` prints it.
 - A line that is both the new line of one move and the original of a later move prints "Moved to folio X" (the later move), the same order as `sfMoveNote` / `GetFolioAsync`.
 
 ## For the CA
@@ -100,5 +101,36 @@ Nothing changes in tax: the moved line keeps its `taxBps` snapshot and its CGST 
 
 ## Decisions proposed (reserved DEC-305, DEC-306)
 
-- **DEC-305:** a moved charge prints "Moved to folio X" (original) and "Moved from folio X" (new line) on the tax invoice and the printed folio, with the approving Manager / Owner's name; the reversal keeps its own label. (Owner to confirm the approver's name on the invoice.)
+- **DEC-305:** a moved charge prints "Moved to folio X" (original) and "Moved from folio X" (new line) on the tax invoice and the printed folio, with the approving Manager / Owner's name; the reversal prints "Reversal of the move to folio X". Format `Label (words · approved by X)` on all three surfaces. (Owner to confirm the approver's name on the invoice.)
 - **DEC-306 (note, not a rule):** the server folio view already carried `movedTo` / `movedFrom` since SF2B; inventory note 1 closed. The party split of a move is a folio-level fact; the charge voucher posts to guest ledger 1100 whatever the payer (CAP-test finding repeated).
+
+## Fix round (Opus audit `sf3-moveview-AUDIT.md`, verdict FIX; orchestrator decisions 1-9)
+
+| # | Finding | What was done |
+|---|---|---|
+| 1 | MUST-FIX: printed words differ between prototype and server | `sfMoveDocSuffix` (prototype) and `FolioInvoiceSource.MoveText` (server) now produce `Label (Moved to folio B · approved by X)`, `Label (Moved from folio A · approved by X)` and on the reversal `Moved to folio B · Label (Reversal of the move to folio B · approved by X)`, the format `DocumentBuilders.Folio` prints today. `DocumentBuilders.cs` and `Sf2bMeals20StatementTests` untouched. One literal-string assertion per side: prototype test 3 (folio A and B documents) and the server unit test `SF3_MOVEVIEW_invoice_text_of_a_moved_pair_is_the_folio_print_format_on_all_three_lines` plus the golden Integration test (invoice lines in `ivc.invoice_line`). |
+| 2 | Raw user id when the approver is not a known user | `?? n.approver` fallback dropped; unknown approver prints `Laundry (Moved to folio B)`, as on the server. Prototype test 4 (approver id `u-unknown-99`); server unit test has the no-name case on original and reversal. |
+| 3 | Trial balance test proves nothing about the ledger | Also asserts the period movement grew by exactly the pair: 1100 Dr and Cr +59,000 paise each, 4100 Dr and Cr +50,000, 2110 and 2120 Dr and Cr +4,500 each; net balances still equal. The assertion that added nothing is removed (and the two unused detail reads). |
+| 4 | Concurrency test | Asserts both results are "Moved" (a refusal now throws and fails), checks each `charge_move` row by joining original, reversal (`reverses_charge_id` = original) and new line (on `to_folio_id`), expects 2 whole rows; renamed `..._are_serialised_by_the_stay_lock_both_finish_and_keep_the_totals`. New variant `SF3_MOVEVIEW_a_move_waits_while_another_transaction_holds_the_stay_lock_and_then_completes`: a second connection holds `UPDLOCK, HOLDLOCK` on the stay's folio rows, the move does not finish within 2 s, then after the commit it returns "Moved" (the command timeout is 30 s, the wait is 2 s, so no timing flake in the wrong direction; it fails only if the move does not wait). Not done: two `DecideApproval` calls in opposite directions (same stay lock; not a new path). |
+| 5 | "Not a void" test checked an empty report | Asserts `rows.length === 0` for the moved pair and a positive control: a real discount on the same stay does appear in the report, and the moved pair still does not. |
+| 6 | Name check was a wildcard | Pinned once per side: prototype "Sagar" (the part of `users.name` before " · "), server `plat.app_user.display_name` "Sagar (Owner)" printed whole. **Finding for the CA / orchestrator: the two sides derive the name differently, so a synced stay would print "Sagar" on the prototype and "Sagar (Owner)" on the server for the same Owner.** Left as is (no instruction to change); worth one line in the contract. |
+| 7 | Credit-note test name overstated | Renamed `SF3_MOVEVIEW_DecideCreditNote_refuses_an_expired_request_and_posts_nothing_one_pending_request_per_invoice`. Still no re-plan against changed credits (unreachable: one pending request per invoice). |
+| 8 | 200-character clip | Note: a charge label may be up to 200 characters; `SqlInvoiceStore` clips the invoice line description to 200, so on a long label the move words can be cut off the GST invoice. Accepted; nobody should rely on the words always being present. |
+| 9 | Contract text (party split) | Orchestrator's own item; not touched. |
+
+### Fix round: runs (all through `Invoke-Serialized.ps1`, one at a time)
+
+| Check | Result |
+|---|---|
+| `Hcc.Billing.Tests` full | 133/133 (was 132: the 4 old new tests became 5) |
+| `Hcc.Invoices.Tests` full | 63/63 |
+| `Hcc.Accounting.Tests` full | 325/325 (gross-pair assertions passed first time) |
+| `Hcc.Reporting.Tests` full | 262/262 |
+| `Hcc.Integration.Tests` full | 111/111 (first run 110/111: my pinned display name was "Sagar", the server prints "Sagar (Owner)"; test corrected, not the code) |
+| `npx tsc --noEmit` | clean |
+| prototype full `npm test` | 3591/3591 in 4 processes (was 3590: 5 lane tests became 6) |
+| prototype `sf3-moveview` filtered | 62/62 |
+
+Mutation checks (not committed, files restored with `git checkout`): prototype `· approved by` changed to `- approved by` in `sfMoveDocSuffix` -> the printed-folio test fails (61/62 filtered). Server same change in `FolioInvoiceSource.MoveText` -> the Billing unit test fails (Expected ` (Moved to folio B · approved by Sagar)`, Actual `... - approved by ...`) and the Integration golden test fails (`Expected: 1, Actual: 0` on the invoice-line count).
+
+Not verified in the fix round: `dotnet test Hcc.slnx` (gate), rendered tax invoice PDF, screens. A first Billing build failed on analyzer xUnit1031 (blocking `Wait` in the new variant test); fixed with `Task.WhenAny`.
