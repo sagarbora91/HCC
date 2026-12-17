@@ -32,7 +32,7 @@ public static class LegacyZero
             var cs = st.TryGetValue(c.Stay, out var known) ? known : new AnStay(c.Stay, "", c.Room, c.Date, c.Date, 1, c.FromPaise, "", null, null, null, "Departed", false, true);
             billOf.TryGetValue(cs.Id, out var cb);
             var dup = !seen.Add(cs.Id);
-            var ev = new Ev(cs, cb, "Zero rate", c.Date, c.FromPaise * NightsOf(cs), 0, dup); evs.Add(ev);
+            var nexp = c.FromPaise * NightsOf(cs); var ev = new Ev(cs, cb, "Zero rate", c.Date, nexp, cb is not null ? Math.Max(0, nexp - cb.RoomChargePaise) : 0, dup); evs.Add(ev); // SF3-A2 fix round 3: a note row with a bill has the shortfall too (estimate B)
             if (!dup) kept[cs.Id] = ev;
             else if (kept.TryGetValue(cs.Id, out var k) && k.Expected == 0 && c.FromPaise > 0) // SF3-A2 fix round 2: a legacy stay carries the rate after the change (0), so the kept row takes the first non-zero A of its "-> 0" notes
             {

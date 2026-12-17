@@ -53,7 +53,7 @@ public sealed class StudyParityTests
         CompareWithPrototype("sf3-a2-parity.json", six, _ => new AnParams(Fy: "2025-26"));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MeasStudyA", "sf3-a2-parity.json")));
         var i = ReadInput(doc.RootElement.GetProperty("input"));
-        Assert.Single(i.Halls); Assert.Equal(6, i.RateChanges!.Count); Assert.Contains(i.Bills, b => b.LegacyFy == "2024-25");   // the case really carries the new inputs
+        Assert.Single(i.Halls); Assert.Equal(7, i.RateChanges!.Count); Assert.Contains(i.Bills, b => b.LegacyFy == "2024-25");   // the case really carries the new inputs
     }
 
     private static void CompareWithPrototype(string file, IEnumerable<KeyValuePair<string, Func<AnInput, AnParams, ReportResult>>> selectors, Func<string, AnParams> paramsOf)

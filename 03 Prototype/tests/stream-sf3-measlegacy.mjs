@@ -103,6 +103,13 @@ export function register({test,assert}){
     const g=rows(r,'revenue-given-up').map(x=>x.cells.amount);assert.equal(g[0],400000,'A');assert.equal(g[1],400000,'B: shortfall against the zero bill');assert.equal(g[2],400000,'C');
   });
 
+  test(T+'3e a note row whose stay has a bill: estimate B is the expected charge minus the billed room charge, never below 0',()=>{
+    const i=mini({stays:[stay('S1','2025-05-01','2025-05-03'),stay('S2','2025-06-01','2025-06-03')],bills:[bill('LB1','S1','2025-05-03',100000,105000,105000),bill('LB2','S2','2025-06-03',900000,945000,945000)],
+      rateChanges:[{stay:'S1',date:'2025-05-03',room:'101',fromPaise:200000,toPaise:0},{stay:'S2',date:'2025-06-03',room:'101',fromPaise:200000,toPaise:0}]});
+    const g=rows(M.zeroRateComplimentary(i,{fy:'2025-26'}),'revenue-given-up').map(x=>x.cells.amount);
+    assert.equal(g[0],800000,'A');assert.equal(g[1],300000,'B: 4,000.00 - 1,000.00 for S1; S2 billed above its expected charge, floor 0');assert.equal(g[2],0,'C: no zero bill');
+  });
+
   test(T+'3c one stay with two "-> 0" notes: Zero rate count 2, expected charge once',()=>{
     const i=mini({stays:[stay('S1','2025-05-01','2025-05-03')],bills:[bill('LB1','S1','2025-05-03',400000,420000,420000)],
       rateChanges:[{stay:'S1',date:'2025-05-03',room:'101',fromPaise:200000,toPaise:0},{stay:'S1',date:'2025-05-03',room:'101',fromPaise:150000,toPaise:0}]});
