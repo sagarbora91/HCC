@@ -15,7 +15,8 @@ export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:s
   /** SF2B-MOVE (SFQ-5): bill.charge_move links of a moved charge (reversal → new line, new line → original) and the approver's user id. */ movedToChargeId?:number|null;movedFromChargeId?:number|null;moveNote?:string|null;moveApprovedBy?:number|null;
   /** SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id). */ adjustsChargeId?:number|null;
   /** SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id). */ nightRestOfChargeId?:number|null};
-export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number};
+export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number;
+  /** SF3-B1: the method the receipt was entered with when its payment type was corrected (then `tender` is the current method). */correctedFrom?:string|null};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
   decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null};
 export type SrvFolioTotals={netPaise:number;taxPaise:number;totalPaise:number;paidPaise:number;depositPaise:number;companyCreditPaise:number;balancePaise:number};
@@ -75,6 +76,7 @@ export function receiptFromServer(r:SrvFolioReceipt):Receipt{
   const out:Receipt={id:protoId(r.receiptId),amount:paise(r.amountPaise,'amountPaise'),method:r.tender,date:isoDate(r.businessDate,'businessDate'),
     kind:r.kind as Receipt['kind'],reference:r.reference,actor:''};
   if(r.refundOf!=null)out.refundOf=protoId(r.refundOf);
+  if(r.correctedFrom)out.correctedFrom=r.correctedFrom; // SF3-B1
   if(r.kind==='deposit-apply'&&r.tender===OPENING_ADVANCE)out.depositSource='opening'; // coordinator ruling 4
   return out;
 }
@@ -90,6 +92,7 @@ export function approvalFromServer(a:SrvApproval,bookingId:string):Approval{
   else if(a.action==='guest-credit')out.kind='guest-credit'; // F8C-SYNC: LF B2 guest credit (RequestGuestCredit), the split checkout names it per folio
   else if(a.action==='correction'){out.kind='correction';out.target=protoId(a.targetId);}
   else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);if(a.toFolioLetter)out.meta={...out.meta,toFolio:a.toFolioLetter};} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
+  else if(a.action==='payment-type'){out.kind='payment-type';out.target=protoId(a.targetId);} // SF3-B1: a Manager / Owner decides it through DecideApproval
   else if(a.action==='cash-difference')out.kind='cash-difference';
   if(a.action==='discount'&&a.targetKind==='charge')out.meta={...out.meta,lineId:protoId(a.targetId)}; // SF2B-MEALS20 (SFQ-20): a discount that names its charge carries it as the approval's target; the prototype keeps it in meta.lineId
   if(a.decidedBy!=null)out.approver=protoUserId(a.decidedBy);

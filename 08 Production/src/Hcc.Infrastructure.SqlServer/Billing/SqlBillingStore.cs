@@ -345,6 +345,13 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         return (await ReadListAsync(cmd, rd => new ReceiptLock(rd.GetInt64(0), ReadReceipt(rd, 1)), ct).ConfigureAwait(false)).SingleOrDefault();
     }
 
+    public async Task<string?> CurrentReceiptMethodAsync(ICommandTransaction tx, long receiptId, CancellationToken ct) // SF3-B1 (4972)
+    {
+        await using var cmd = Cmd(tx, "SELECT TOP (1) to_method FROM bill.receipt_method_change WHERE receipt_id = @r ORDER BY change_id DESC;");
+        cmd.Parameters.Add("@r", SqlDbType.BigInt).Value = receiptId;
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+    }
+
     public async Task<Paise> RefundedAsync(ICommandTransaction tx, long receiptId, CancellationToken ct)
     {
         await using var cmd = Cmd(tx, "SELECT ISNULL(SUM(amount_paise), 0) FROM pay.receipt WHERE refund_of = @r AND kind = 'refund';");

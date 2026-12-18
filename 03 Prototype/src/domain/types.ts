@@ -94,6 +94,7 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
 export type Receipt={id:string;amount:number;method:string;date:string;kind:'payment'|'deposit'|'deposit-return'|'refund'|'company-credit'|'deposit-apply'|'ota-credit'|'guest-credit';reference:string;actor:string; // ACC-2 flows (contract §4): deposit applied at check-out (A6a), folio balance to the OTA (A13)
   // ── Receipt · stream A fields (add below this line) ──
   /** SF3-B1: set only on the derived rows of a payment-type correction (never stored on a real receipt). */methodChangeOf?:string;
+  /** SF3-B1 (server mode): the method the receipt was entered with when the server reports its payment type corrected (then `method` is the CURRENT method). */correctedFrom?:string;
 
   // ── Receipt · stream B fields (add below this line) ──
 

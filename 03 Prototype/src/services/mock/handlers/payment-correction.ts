@@ -6,6 +6,7 @@ import type {Handler,Kit} from '../commands';
 import {HccError,type ErrorCode} from '../../../domain/errors';
 import type {Booking,Receipt,Approval} from '../../../domain/types';
 import {money} from '../../../domain/money';
+import {can} from '../../../domain/selectors';
 import {mnyMethodFor,mnyIsDrawer} from '../../../domain/streams/money-master';
 import {accLockOf} from '../../../domain/streams/accounting';
 import {accMonthLocked} from '../../../domain/streams/accounting-gst';
@@ -57,7 +58,7 @@ function pcApply(k:Kit,x:Booking,p:Plan,approvalId:string,requestedBy:string,req
 }
 /** APPROVAL branch (folio.ts): a Manager or the Owner decides; every rule is checked again. */
 export function pcDecide(k:Kit,x:Booking,a:Approval):string{
-  k.assert(k.user.role==='Owner'||k.user.role==='Manager',PC_APPROVER_TEXT,'FORBIDDEN');
+  k.assert(can(k.s,k.uid,'approve'),PC_APPROVER_TEXT,'FORBIDDEN'); // the full approve grant (Manager, Owner); a request-only or denied role does not decide
   const m=(a.meta??{}) as Record<string,unknown>;
   const p=pcCheck(k,x,a.target,m.method,a.reason,m.reference,false,a.id);
   const msg=pcApply(k,x,p,a.id,a.actor,String(m.requestedAt??a.decidedAt??k.s.clock),k.uid);
@@ -65,13 +66,13 @@ export function pcDecide(k:Kit,x:Booking,a:Approval):string{
   return ' · '+msg;
 }
 const PAYMENT_TYPE_CORRECT:Handler=k=>{
-  const {s,cmd,req,b,open,uid,user,id}=k;
+  const {s,cmd,req,b,open,uid,id}=k;
   req('payments');const x=b();open();
   const p=pcCheck(k,x,cmd.receiptId,cmd.method,cmd.reason,cmd.reference,true);
   const aid=id('APR');
   const base={id:aid,booking:x.id,amount:p.r.amount,reason:p.reason,actor:uid,version:x.version,kind:PC_KIND,target:p.r.id,
     meta:{command:'APPROVAL',method:p.to,from:p.from,requestedAt:s.clock,...(p.reference?{reference:p.reference}:{}),...(p.folio?{folio:p.folio}:{})}} as Omit<Approval,'status'>;
-  if(user.role==='Owner'||user.role==='Manager'){
+  if(can(s,uid,'approve')){
     s.approvals.push({...base,status:'Executed',approver:uid,decidedAt:s.clock});
     return pcApply(k,x,p,aid,uid,s.clock,uid);
   }

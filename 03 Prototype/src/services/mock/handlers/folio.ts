@@ -32,7 +32,7 @@ import {sfPairPartner} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {sfBlockCompanyOf,sfIsSplit,sfView,sfFolio,sfFolios,sfCmdFolio,sfCompanyFolios,sfCompanyFolioNamedMsg,sfRouteTarget,sfNewLineFolio,SF_PRIMARY,sfInvoiceOrder,sfStayInvoiceNo,sfFolioHasLines,sfLineFolio} from '../../../domain/streams/folio-split'; // SF2A-INVORDER: sfInvoiceOrder, sfStayInvoiceNo; SF2B-INV: sfFolioHasLines
 import {sfFail,sfMoveRun} from './folio-split'; // SF2B-MOVE: sfMoveRun
 import {pcDecide} from './payment-correction'; // SF3-B1
-import {PC_KIND} from '../../../domain/streams/payment-correction'; // SF3-B1
+import {PC_KIND,pcMethodOf} from '../../../domain/streams/payment-correction'; // SF3-B1
 import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
 /** The folio a command names (`cmd.folio`), else `fallback`; refused SF_FOLIO_UNKNOWN when it is not an open folio of the stay. */
@@ -283,7 +283,7 @@ const REFUND_EXECUTE:Handler=k=>{
   assert(!cbIsLocked(s,r!.date),cbLockedMessage(r!.date,'executing a refund against receipt '+r!.id),'DAY_CLOSED'); // DEC-065
   assert(a!.amount<=folioRefundable(s,x!,r!.id,a!.id),'Refund cannot exceed the refundable remainder of this receipt.','INVALID_TRANSITION');
   if(x!.status==='Departed')assert(a!.amount<=Math.max(0,-totals(sfView(x!,r!.folio??SF_PRIMARY)).balance)-folioOutstandingRefunds(s,x!.id,a!.id,x!,r!.folio??SF_PRIMARY),DEPARTED_REFUND_MSG,'INVALID_TRANSITION'); // F8-SF-DOMAIN: that folio's balance; F8D-LOW (L2): that folio's outstanding refunds
-  const method=validMethod(k,cmd.method||r!.method,cmd.reference??('Refund of '+r!.id),r!.method);
+  const method=validMethod(k,cmd.method||pcMethodOf(x!,r!),cmd.reference??('Refund of '+r!.id),pcMethodOf(x!,r!)); // SF3-B1: a corrected receipt refunds by its CURRENT method
   const rid=id('RCPT');
   x!.receipts.push({id:rid,amount:a!.amount,method,date:s.date,kind:'refund',reference:String(cmd.reference??'').trim()||('Refund of '+r!.id),actor:uid,refundOf:r!.id,approvalId:a!.id});
   a!.status='Executed';a!.meta={...a!.meta,executedBy:uid,executedAt:s.clock,receipt:rid};

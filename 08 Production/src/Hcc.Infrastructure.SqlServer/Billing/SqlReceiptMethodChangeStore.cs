@@ -32,6 +32,13 @@ public sealed class SqlReceiptMethodChangeStore : IReceiptMethodChangeStore
         return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is int t ? t : null;
     }
 
+    public async Task<long?> ReceiptFolioAsync(ICommandTransaction tx, long receiptId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT folio_id FROM pay.receipt WHERE receipt_id = @r;");
+        P(cmd, "@r", SqlDbType.BigInt, receiptId);
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is long f ? f : null;
+    }
+
     public async Task<long> RefundedAsync(ICommandTransaction tx, long receiptId, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("SELECT ISNULL(SUM(amount_paise), 0) FROM pay.receipt WHERE refund_of = @r AND kind = 'refund';");

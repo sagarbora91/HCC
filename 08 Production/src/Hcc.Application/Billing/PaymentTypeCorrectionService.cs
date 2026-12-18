@@ -32,6 +32,9 @@ public interface IReceiptMethodChangeStore
     /// <summary>The till that took the receipt (pay.receipt.till_id; null for a receipt of a non-cash method).</summary>
     Task<int?> ReceiptTillAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
 
+    /// <summary>The folio of a receipt read WITHOUT a lock, so the caller can take the folio lock first (refund execution locks folio, approval, receipt in that order).</summary>
+    Task<long?> ReceiptFolioAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
+
     Task<long> RefundedAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
 
     Task InsertRequestAsync(ICommandTransaction tx, long approvalId, string toMethod, string? reference, int? tillId, CancellationToken ct);
@@ -55,6 +58,21 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
     public AdjustmentAction Action => AdjustmentAction.PaymentType;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
+
+    /// <summary>Who may approve: only a full grant of PERM-APR-001 (Manager, Owner), as the prototype's 'approve' permission. A request-only grant or a denial does not; a limit on the grant (the Manager's Rs 1,000 for
+    /// discounts) does not apply to a payment type, so it is asked with amount 0 (audit finding 2).</summary>
+    private async Task<bool> ApprovesAsync(int propertyId, int principalId, CancellationToken ct)
+    {
+        try
+        {
+            await policy.RequireAsync(propertyId, principalId, BillingPermissions.ApprovalDecide, null, 0, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (HccException e) when (e.Code is HccErrorCode.FORBIDDEN or HccErrorCode.APPROVAL_REQUIRED)
+        {
+            return false;
+        }
+    }
 
     private static string N(long v) => v.ToString(CultureInfo.InvariantCulture);
 
@@ -97,6 +115,12 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
         if (request && approvals.Any(a => a.Action == AdjustmentAction.PaymentType && a.TargetId == receipt.ReceiptId && a.Status == ApprovalStatus.Pending && !ApprovalRules.IsExpired(a.Status, a.Action, a.ExpiresUtc, now)))
             throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.Pending, Rules.PendingText);
         if (tillId is null && fromCash && !toCash) tillId = await changes.ReceiptTillAsync(tx, receipt.ReceiptId, ct).ConfigureAwait(false); // the drawer that took the cash gives it up
+        if (request && fromCash != toCash)
+        {
+            // A drawer leg needs a till with an open shift. Refused at the request too, so that no request can sit pending that nobody can approve (audit finding 3); checked again at the approval (ApplyAsync).
+            var legTill = tillId ?? throw HccException.Validation(Rules.TillText);
+            await CashDesk.RequireOpenShiftAsync(billing, tx, propertyId, legTill, folio.BusinessDate, ct).ConfigureAwait(false);
+        }
         return new Plan(receipt, folio.FolioId, from, row.Name, row, fromCash, toCash, reason, reference2, tillId);
     }
 
@@ -111,7 +135,7 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
             if (p.FromCash && p.ToCash) { /* two drawer methods settle in the same cash: nothing moves in the drawer */ }
             else
             {
-                tillId = p.TillId ?? throw HccException.Validation("Choose the till that takes the cash.");
+                tillId = p.TillId ?? throw HccException.Validation(Rules.TillText);
                 var shift = await CashDesk.RequireOpenShiftAsync(billing, tx, propertyId, tillId.Value, folio.BusinessDate, ct).ConfigureAwait(false);
                 (tillId, shiftId) = (shift.TillId, shift.ShiftId);
                 if (p.ToCash && cashGuard is not null)
@@ -147,14 +171,16 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(req);
         await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, BillingPermissions.PaymentRecord, AccessScopes.Any, ct: ct).ConfigureAwait(false);
-        // The decision right is PERM-APR-001 (Manager, Owner): holding it, the requester approves in the same step; Reception, Cashier and the rest only file the request.
-        var approves = await policy.HasAsync(ctx.PropertyId, ctx.PrincipalId, BillingPermissions.ApprovalDecide, null, ct).ConfigureAwait(false);
+        // The decision right is a full PERM-APR-001 grant (Manager, Owner): holding it, the requester approves in the same step; Reception, Cashier, a request-only role and the rest only file the request.
+        var approves = await ApprovesAsync(ctx.PropertyId, ctx.PrincipalId, ct).ConfigureAwait(false);
         return await runner.RunAsync(ctx with { Operation = Op }, req, async (tx, c) =>
         {
             if (days is not null) await days.EnsureBusinessDayOpenAsync(tx, ctx.PropertyId, c).ConfigureAwait(false); // the current business day must be open (the prototype's open())
-            var lockedReceipt = await billing.LockReceiptAsync(tx, req.ReceiptId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Select the receipt whose payment type is wrong.");
-            var folio = await billing.LockFolioAsync(tx, lockedReceipt.FolioId, c).ConfigureAwait(false);
+            // Lock order as refund execution: the folio, then (the approval, then) the receipt (audit note 7: the two cannot deadlock).
+            var folioId = await changes.ReceiptFolioAsync(tx, req.ReceiptId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Select the receipt whose payment type is wrong.");
+            var folio = await billing.LockFolioAsync(tx, folioId, c).ConfigureAwait(false);
             if (folio is null || folio.PropertyId != ctx.PropertyId) throw new HccException(HccErrorCode.NOT_FOUND, "Select the receipt whose payment type is wrong.");
+            var lockedReceipt = await billing.LockReceiptAsync(tx, req.ReceiptId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Select the receipt whose payment type is wrong.");
             var plan = await PlanAsync(tx, ctx.PropertyId, folio, lockedReceipt.Receipt, req.Tender, req.Reason, req.Reference, req.TillId, null, true, c).ConfigureAwait(false);
             var now = Now;
             var (approvalId, approvalVersion) = await billing.InsertApprovalAsync(tx, new NewApproval(ctx.PropertyId, AdjustmentAction.PaymentType, folio.FolioId, null, "receipt", plan.Receipt.ReceiptId,
@@ -181,17 +207,18 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
         ArgumentNullException.ThrowIfNull(tx);
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(peek);
-        // Lock order as CorrectAsync: the receipt, then the folio, then the approval.
-        var lockedReceipt = await billing.LockReceiptAsync(tx, peek.TargetId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "The original receipt no longer exists.");
-        var f = await billing.LockFolioAsync(tx, lockedReceipt.FolioId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
+        // Lock order as refund execution and CorrectAsync: the folio, then the approval, then the receipt.
+        var folioId = await changes.ReceiptFolioAsync(tx, peek.TargetId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "The original receipt no longer exists.");
+        var f = await billing.LockFolioAsync(tx, folioId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
         var a = (await billing.LockApprovalAsync(tx, peek.ApprovalId, ct).ConfigureAwait(false))!;
+        var lockedReceipt = await billing.LockReceiptAsync(tx, peek.TargetId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "The original receipt no longer exists.");
         BillingService.EnsureVersion(a.Version, expectedVersion, "The approval request");
         var now = Now;
         var expired = ApprovalRules.IsExpired(a.Status, a.Action, a.ExpiresUtc, now);
         if (a.Status != ApprovalStatus.Pending) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This request is no longer pending.");
         if (a.RequestedBy == caller.PrincipalId) throw new HccException(HccErrorCode.FORBIDDEN, "You cannot decide your own request (PERM-SOD-001).");
-        // PERM-APR-001 as a capability: a Manager holds it with a discount limit (Rs 1,000) that does not apply to a payment type; the amount of a receipt is not a discount
-        if (!await policy.HasAsync(caller.PropertyId, caller.PrincipalId, BillingPermissions.ApprovalDecide, null, ct).ConfigureAwait(false)) throw new HccException(HccErrorCode.FORBIDDEN, Rules.ApproverText);
+        // A full PERM-APR-001 grant only (see ApprovesAsync): a Manager's discount limit does not apply, a request-only grant or a denial does not decide
+        if (!await ApprovesAsync(caller.PropertyId, caller.PrincipalId, ct).ConfigureAwait(false)) throw new HccException(HccErrorCode.FORBIDDEN, Rules.ApproverText);
         if (!approve || expired)
         {
             if (approve) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This request expired (24 hours). Dismiss it and request again.");

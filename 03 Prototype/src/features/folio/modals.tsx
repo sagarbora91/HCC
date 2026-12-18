@@ -17,7 +17,7 @@ import {ApplyDepositPanel,useOtaCredit} from './deposit'; // ACC-2
 import {useCashBlock} from '../../clients/sync/cashier-ui';
 import {recentEqualReceipt,onFolioDuplicate} from '../../domain/streams/folio'; // AF-PAY08
 // F8-SF-UI
-import {pcMethodOf} from '../../services/mock'; // SF3-B1
+import {pcMethodOf,pcCorrectedFrom} from '../../services/mock'; // SF3-B1
 import {sfIsSplit,sfView,sfFolio,sfIssueInvoiceDue,sfMoveNote,sfMoveRefusal,sfRouteTarget} from '../../services/mock'; // SF2B-MEALS20: sfRouteTarget
 import type {Booking} from '../../domain/types'; // SF2B-INV
 import {gstAdjustmentMixed} from '../../domain/gst'; // F8C
@@ -99,7 +99,7 @@ export function BookingModal({id}:{id:string}){
         <td>{reversed?<Pill>{mv?'Moved':'Reversed'}</Pill>:l.reversalOf?<Pill tone="blue">{l.movedTo?'Move':'Reversal'}</Pill>:<>{active&&canCorrect&&folioLineCorrectable(s,b,l)?<button className="text-btn" disabled={busy} onClick={()=>open({type:'correction',id:b.id,room:l.id})}>Correct</button>:null}{b.status==='In house'&&sfIsSplit(b)&&permission('billing')&&!sfMoveRefusal(b,l)&&!folioApprovalsFor(s,b.id).some(a=>a.kind==='line-move'&&a.status==='Pending'&&a.target===l.id)?<button className="text-btn" disabled={busy} onClick={()=>open({type:'sf-move',id:b.id,room:l.id})}>Move</button>:null}</>}</td></tr>;})}</tbody></table>{!v.lines.length&&<Empty title="No charges yet" body="Room nights are posted by the nightly audit. Add a service charge if needed."/>}</div>
     <div className="section-title compact"><h3>Receipts & deposits</h3><span className="muted">Manual demonstration records</span></div>
     <div className="receipt-list">{v.receipts.map(r=>{const refundable=r.kind==='payment'?folioRefundable(s,b,r.id):0,refunded=r.kind==='payment'?folioRefunded(b,r.id):0;
-      return <div key={r.id}><span className="receipt-icon"><Receipt size={16}/></span><div><strong>{folioReceiptLabel[r.kind]??r.kind} · {pcMethodOf(b,r)}</strong><small>{r.id} · {shortDate(r.date)} · {r.reference}{pcMethodOf(b,r)!==r.method?' · corrected from '+r.method:''}{r.refundOf?' · refund of '+r.refundOf:''}{r.tenderGroup?' · mixed tender '+r.tenderGroup:''}{refunded?' · refunded '+money(refunded):''}{r.actor?` · by ${userName(s,r.actor)}`:''}</small></div>
+      return <div key={r.id}><span className="receipt-icon"><Receipt size={16}/></span><div><strong>{folioReceiptLabel[r.kind]??r.kind} · {pcMethodOf(b,r)}</strong><small>{r.id} · {shortDate(r.date)} · {r.reference}{pcCorrectedFrom(b,r)?' · corrected from '+pcCorrectedFrom(b,r):''}{r.refundOf?' · refund of '+r.refundOf:''}{r.tenderGroup?' · mixed tender '+r.tenderGroup:''}{refunded?' · refunded '+money(refunded):''}{r.actor?` · by ${userName(s,r.actor)}`:''}</small></div>
         <strong className="number">{['refund','deposit-return'].includes(r.kind)?'−':''}{money(r.amount)}</strong>
         <DocPrintButton doc="doc.receipt" params={{booking:b.id,receipt:r.id}} label="Receipt" className="text-btn"/>{/* F7-R7 */}
         {refundable>0&&permission('payments')&&(()=>{const locked=cbIsLocked(s,r.date),why=cbLockedMessage(r.date,'a refund against receipt '+r.id);return <><button className="text-btn" disabled={busy||locked} title={locked?why:undefined} onClick={()=>open({type:'refund',id:b.id,room:r.id})}><RotateCcw size={13}/> Request refund</button>{locked&&<small className="f-why">{why}</small>}</>;})()} {/* DEC-065 */}

@@ -595,10 +595,12 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
             if (reference.Length == 0) reference = $"Refund of receipt {parent.Receipt.ReceiptId}";
             // MA-11: a refund goes back by the original receipt's method even when it has been retired since; another method must be active.
             // AF2-PAYMETHODS: the original method named under its current (renamed) name or its code counts as the original too.
+            // SF3-B1 (RPQ-3): "the original receipt's method" is the CURRENT one when its payment type was corrected.
             var methodList = await MethodsAsync(tx, caller.PropertyId, ct2).ConfigureAwait(false);
-            var method = PaymentMethodBook.Pick(methodList, req.Tender ?? parent.Receipt.Tender,
-                MoneyMasterValues.FrontDesk, reference, allowRetired: req.Tender is null || string.Equals(req.Tender.Trim(), parent.Receipt.Tender, StringComparison.Ordinal)
-                    || PaymentMethodBook.SameRow(methodList, req.Tender, parent.Receipt.Tender));
+            var originalMethod = await store.CurrentReceiptMethodAsync(tx, parent.Receipt.ReceiptId, ct2).ConfigureAwait(false) ?? parent.Receipt.Tender;
+            var method = PaymentMethodBook.Pick(methodList, req.Tender ?? originalMethod,
+                MoneyMasterValues.FrontDesk, reference, allowRetired: req.Tender is null || string.Equals(req.Tender.Trim(), originalMethod, StringComparison.Ordinal)
+                    || PaymentMethodBook.SameRow(methodList, req.Tender, originalMethod));
             var tender = method.Name;
             int? tillId = null;
             long? shiftId = null;

@@ -208,6 +208,9 @@ public interface IBillingStore
     /// <summary>The parent receipt under UPDLOCK + HOLDLOCK, so competing refunds serialize on it (spike T06/C3).</summary>
     Task<ReceiptLock?> LockReceiptAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
 
+    /// <summary>SF3-B1 (RPQ-3): the method a receipt reads as NOW inside the command transaction: the <c>to</c> of its latest payment-type correction, else null (its own method counts).</summary>
+    Task<string?> CurrentReceiptMethodAsync(ICommandTransaction tx, long receiptId, CancellationToken ct) => Task.FromResult<string?>(null);
+
     Task<Paise> RefundedAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
 
     Task<(long ApprovalId, string Version)> InsertApprovalAsync(ICommandTransaction tx, NewApproval approval, CancellationToken ct);

@@ -27,6 +27,10 @@ public static class Who
     public const int Cashier = 4;
     public const int Cashier2 = 5;
     public const int Housekeeper = 6;
+    /// <summary>SF3-B1 audit finding 2: a custom role that holds PERM-APR-001 as a REQUEST-ONLY grant (it holds the permission but cannot decide).</summary>
+    public const int RequestOnlyApprover = 7;
+    /// <summary>SF3-B1 audit finding 2: a custom role that holds PERM-APR-001 with a limit of Rs 1,000 (a full approver for a payment type: the limit is a discount limit).</summary>
+    public const int LimitedApprover = 8;
 }
 
 /// <summary>
@@ -55,7 +59,12 @@ public sealed class FakeAccessPolicy : IAccessPolicy
         [Who.Cashier] = Cashier(),
         [Who.Cashier2] = Cashier(),
         [Who.Housekeeper] = [],
+        [Who.RequestOnlyApprover] = new() { ["PERM-PAY-001"] = Unlimited, ["PERM-APR-001"] = Unlimited },
+        [Who.LimitedApprover] = new() { ["PERM-PAY-001"] = Unlimited, ["PERM-APR-001"] = 100_000 },
     };
+
+    /// <summary>(principal, permission) pairs that are granted as REQUEST ONLY: held (HasAsync) but every Require answers APPROVAL_REQUIRED.</summary>
+    private readonly HashSet<(int, string)> _requestOnly = [(Who.RequestOnlyApprover, "PERM-APR-001")];
 
     public ConcurrentQueue<(int Principal, string Permission, AccessScope? Scope, long? Amount)> Calls { get; } = new();
 
@@ -76,6 +85,7 @@ public sealed class FakeAccessPolicy : IAccessPolicy
         Calls.Enqueue((principalId, permissionId, scope, amountPaise));
         if (!_grants.TryGetValue(principalId, out var g) || !g.TryGetValue(permissionId, out var limit))
             throw new HccException(HccErrorCode.FORBIDDEN, $"Access denied: {permissionId} permission is required.");
+        if (_requestOnly.Contains((principalId, permissionId))) throw new HccException(HccErrorCode.APPROVAL_REQUIRED, "Request only: another user approves.");
         if (amountPaise is { } a && a > limit) throw new HccException(HccErrorCode.APPROVAL_REQUIRED, $"{permissionId} above your limit needs approval.");
         return Task.CompletedTask;
     }

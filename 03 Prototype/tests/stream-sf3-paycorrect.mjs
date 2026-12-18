@@ -205,4 +205,90 @@ export async function register({test,M,assert}){
     for(const u of ['reception','cashier','housekeeper'])assert.ok(!M.reportCatalogue(s,u).some(c=>c.id==='rpt.money.payment-corrections'),u);
     assert.deepEqual(d.columns.map(c=>c.label),['Date corrected','Receipt date','Stay / folio','Guest','Entered as','Corrected to','Amount','Reason','Requested by','Approved by','Approved at']);
   });
+
+  // ── Fix round 1 (Opus audit of 18 Dec 2026) ──
+  const fyOf=d=>{const y=+d.slice(0,4),m=+d.slice(5,7),a=m>=4?y:y-1;return a+'-'+String((a+1)%100).padStart(2,'0');};
+  const earlier=(s0,id,date)=>{const s=structuredClone(s0);for(const r of bk(s,id).receipts)r.date=date;return s;}; // receipts entered on another day
+  const lockDay=(s,date)=>{s.accountingX={...(s.accountingX??{}),locks:{...(s.accountingX?.locks??{}),[date]:{date,lockedAt:'2026-01-01T00:00:00',lockedBy:'owner',vouchers:[],debit:0,credit:0,count:0}}};return s;};
+  const lockFy=(s,fy)=>{s.accYearX={years:[{fy,status:'locked'}],carryForwards:[]};return s;};
+
+  test(T+'[fix1·2] only a full approve grant approves: Reception and Cashier only file the request (Pending), Manager and Owner approve in the same step, and the others cannot decide',()=>{
+    const {s:s0,id,cash,card}=stay();
+    for(const u of ['reception','cashier']){const s=execute(s0,u,CORR(id,cash.id));assert.equal(s.approvals.at(-1).status,'Pending',u);assert.equal(bk(s,id).methodChanges,undefined,u);}
+    for(const u of ['manager','owner']){const s=execute(s0,u,CORR(id,card.id));assert.equal(s.approvals.at(-1).status,'Executed',u);assert.equal(s.approvals.at(-1).approver,u);}
+    const pend=execute(s0,'reception',CORR(id,cash.id)),a=pend.approvals.at(-1);
+    for(const u of ['reception','cashier'])assert.equal(codeOf(()=>execute(pend,u,{type:'APPROVAL',id:a.id,approve:true})),'FORBIDDEN',u);
+    assert.equal(M.PC_APPROVER_TEXT,'A correction of a payment type is approved by a Manager or the Owner.','the words the server pins too');
+  });
+
+  test(T+'[fix1·3] a request to (or from) cash with no open shift is refused at the request, nothing is filed; with a shift open it is filed and a Manager approves it later',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'BOOK',guest:'Shift Guest',room:'106',arrival:s.date,departure:addDays(s.date,2),people:1});
+    const id=s.bookings.at(-1).id;s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s=execute(s,'owner',{type:'PAYMENT',id,amount:120000,method:'UPI',reference:'U-1'});s=execute(s,'owner',{type:'PAYMENT',id,amount:90000,method:'Cash'});
+    const upi=bk(s,id).receipts.find(r=>r.method==='UPI'),cash=bk(s,id).receipts.find(r=>r.method==='Cash');
+    const closed=structuredClone(s);closed.shiftOpen=false;const n0=closed.approvals.length;
+    for(const [rc,to] of [[upi,'Cash'],[cash,'UPI']]){
+      assert.equal(msgOf(()=>execute(closed,'reception',CORR(id,rc.id,to))),'The cash shift is closed. Open a cashier shift first.',rc.method+' to '+to);
+      assert.equal(closed.approvals.length,n0,'nothing is filed');
+    }
+    const drawer0=M.drawer(s);
+    const q=execute(s,'reception',CORR(id,upi.id,'Cash'));assert.equal(q.approvals.at(-1).status,'Pending');assert.equal(M.drawer(q),drawer0,'a pending request moves nothing');
+    const ok=execute(q,'manager',{type:'APPROVAL',id:q.approvals.at(-1).id,approve:true});assert.equal(M.drawer(ok),drawer0+120000,'approved later: the drawer gains the cash');
+  });
+
+  test(T+'[fix1·4] a refund of a corrected receipt goes back by the CURRENT method when no method is named; an uncorrected receipt refunds by its own',()=>{
+    const {s:s0,id,cash}=stay();
+    let s=execute(s0,'owner',CORR(id,cash.id,'UPI'));
+    s=execute(s,'cashier',{type:'REFUND_REQUEST',id,receiptId:cash.id,amount:60000,reason:'Guest left early'});
+    const a=s.approvals.at(-1);s=execute(s,'manager',{type:'APPROVAL',id:a.id,approve:true});
+    s=execute(s,'owner',{type:'REFUND_EXECUTE',approvalId:a.id,reference:'UPI-REFUND-1'});
+    const r=bk(s,id).receipts.find(x=>x.kind==='refund');
+    assert.deepEqual([r.method,r.amount,r.refundOf],['UPI',60000,cash.id]);
+    const card=bk(s0,id).receipts.find(x=>x.method==='Card');
+    let t=execute(s0,'cashier',{type:'REFUND_REQUEST',id,receiptId:card.id,amount:10000,reason:'Guest left early'});
+    const b=t.approvals.at(-1);t=execute(t,'manager',{type:'APPROVAL',id:b.id,approve:true});t=execute(t,'owner',{type:'REFUND_EXECUTE',approvalId:b.id,reference:'CARD-REFUND-1'});
+    assert.equal(bk(t,id).receipts.find(x=>x.kind==='refund').method,'Card');
+  });
+
+  test(T+'[fix1·5] the approval day is locked even when the receipt day is open: accounting day, GST month, financial year (and the receipt in a locked year)',()=>{
+    const {s:s0,id,cash}=stay(),d=day(s0),prev=addDays(d,-1),far='2025-01-15';
+    // (a) accounting day: the receipts were entered yesterday (open); TODAY, the approval day, is locked
+    const a=lockDay(earlier(s0,id,prev),d);
+    assert.equal(reason(()=>execute(a,'owner',CORR(id,cash.id))),'PC_LOCKED_PERIOD','approval day locked, receipt day open');
+    assert.match(msgOf(()=>execute(a,'owner',CORR(id,cash.id))),new RegExp('^The receipt dated '+d+' is in a locked accounting day or GST month\\.'));
+    assert.equal(bk(execute(earlier(s0,id,prev),'owner',CORR(id,cash.id)),id).methodChanges.length,1,'control: nothing locked passes');
+    // (b) GST month: the receipt month (January 2025) is open, the month of the approval day is locked
+    const m=earlier(s0,id,far);m.accountingX={...(m.accountingX??{}),monthLocks:{[d.slice(0,7)]:{lockedAt:'2026-01-01T00:00:00',lockedBy:'owner'}}};
+    assert.equal(reason(()=>execute(m,'owner',CORR(id,cash.id))),'PC_LOCKED_PERIOD','approval day in a locked GST month, receipt month open');
+    assert.match(msgOf(()=>execute(m,'owner',CORR(id,cash.id))),/locked accounting day or GST month/);
+    // (c) financial year: the receipt year open and today's year locked; and the other way round
+    const y=lockFy(earlier(s0,id,far),fyOf(d));
+    assert.equal(reason(()=>execute(y,'owner',CORR(id,cash.id))),'PC_LOCKED_PERIOD','approval day in a locked financial year, receipt year open');
+    assert.match(msgOf(()=>execute(y,'owner',CORR(id,cash.id))),new RegExp('^The receipt dated '+d+' is in a locked financial year '+fyOf(d)));
+    const y2=lockFy(earlier(s0,id,far),fyOf(far));
+    assert.equal(reason(()=>execute(y2,'owner',CORR(id,cash.id))),'PC_LOCKED_PERIOD','receipt in a locked financial year, today open');
+    assert.match(msgOf(()=>execute(y2,'owner',CORR(id,cash.id))),new RegExp('^The receipt dated '+far+' is in a locked financial year '+fyOf(far)));
+    assert.equal(bk(execute(earlier(s0,id,far),'owner',CORR(id,cash.id)),id).methodChanges.length,1,'control: no lock passes');
+  });
+
+  test(T+'[fix1·5] between two drawer methods nothing moves in the drawer (cash to cash)',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'MST_MASTER_SAVE',master:'bankAccounts',row:{code:'TILL-2',name:'Bar till',kind:'till'}});
+    s=execute(s,'owner',{type:'MST_MASTER_SAVE',master:'paymentMethods',row:{code:'BARCASH',name:'Bar cash',kind:'cash',settlesTo:'TILL-2',needsReference:false,usableAt:['frontdesk','pos']}});
+    assert.ok(M.mnyIsDrawer(s,'Bar cash')&&M.mnyIsDrawer(s,'Cash'),'two methods that settle to a till');
+    s=execute(s,'owner',{type:'BOOK',guest:'Two Cash Guest',room:'106',arrival:s.date,departure:addDays(s.date,2),people:1});
+    const id=s.bookings.at(-1).id;s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s=execute(s,'owner',{type:'PAYMENT',id,amount:300000,method:'Cash'});
+    const cash=bk(s,id).receipts.find(r=>r.method==='Cash'),d=day(s),drawer0=M.drawer(s),cashBy0=tender(s,d,'Cash'),total0=totals(bk(s,id)).paid;
+    const x=execute(s,'manager',CORR(id,cash.id,'Bar cash',{reference:''}));
+    assert.equal(M.drawer(x),drawer0,'the drawer does not move: both methods settle to a till');
+    assert.deepEqual([tender(x,d,'Cash')-cashBy0,tender(x,d,'Bar cash')],[-300000,300000],'the books by method follow');
+    assert.equal(totals(bk(x,id)).paid,total0);
+    // positive control: the same receipt corrected to UPI (not a drawer method) DOES take the cash out of the drawer
+    assert.equal(M.drawer(execute(s,'manager',CORR(id,cash.id))),drawer0-300000);
+    // and it needs no open shift (no drawer leg)
+    const closed=structuredClone(s);closed.shiftOpen=false;
+    assert.equal(bk(execute(closed,'manager',CORR(id,cash.id,'Bar cash',{reference:''})),id).methodChanges.length,1);
+  });
 }

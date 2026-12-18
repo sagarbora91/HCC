@@ -25,6 +25,7 @@ import type {Booking,Approval,Command,State} from '../../services/mock';
 import {totals,addDays,cxSlice,grpAccountOf} from '../../services/mock';
 import {GRP_BLOCKS_REFUSAL,grpBlocksOnServer,type GRPState} from '../../domain/streams/groups';
 import {mnyMethod,mnyIsDrawer,mnyPick} from '../../domain/streams/money-master'; // AF2-PAYMETHODS (O8)
+import {pcMethodOf,PC_MIN_REASON,PC_MAX_REASON,PC_REASON_TEXT} from '../../domain/streams/payment-correction'; // SF3-B1
 import {HccClientError} from '../errors';
 import type {SrvAvailability} from '../server';
 import type {SyncArea,LoaderCtx,CommandCtx,SliceKey,SyncMe} from './types';
@@ -409,6 +410,23 @@ export const money:SyncArea={
         const method=c.cmd.method?folioTender(c.state,c.cmd.method):r?.method;
         return {result:await c.api.command('ExecuteAdjustment',{approvalId:serverId(id,'Approval'),tender:method,reference:text(c.cmd.reference)||(r?'Refund of '+r.id:null),tillId:tillFor(c,method)},
           {expectedVersion:approvalVersion(c,id)})};}},
+    // SF3-B1 (owner 2 Dec 2026, RPQ-3): PAYMENT_TYPE_CORRECT → CorrectPaymentType (a Manager / Owner approves in the same step; anyone else files a 'payment-type'
+    // approval that the generic APPROVAL decision executes). The shared desk till is named when the NEW method is drawer cash; going away from cash the server uses the receipt's own till.
+    {type:'PAYMENT_TYPE_CORRECT',reload:[...FOLIO,'shiftOpen','openingCash','shift','shiftClose'],
+      precheck:(cmd,s)=>{
+        const b=s.bookings.find(x=>x.id===String(cmd.id??'')),r=b?.receipts.find(x=>x.id===String(cmd.receiptId??''));
+        if(!b||!r)return 'Select the receipt whose payment type is wrong.';
+        const reason=text(cmd.reason);if(reason.length<PC_MIN_REASON||reason.length>PC_MAX_REASON)return PC_REASON_TEXT;
+        const p=mnyPick(s,cmd.method,'frontdesk',cmd.reference);if(p.problem!==undefined)return p.problem;
+        const from=pcMethodOf(b,r);
+        // a drawer leg needs an open shift at the request (the server refuses it at the request too: no request can sit unapprovable)
+        return folioIsDrawer(s,p.method.name)!==folioIsDrawer(s,from)&&!s.shiftOpen?shiftClosedText(s):undefined;},
+      async send(c){
+        const b=bookingOf(c,c.cmd.id),r=b.receipts.find(x=>x.id===String(c.cmd.receiptId??''));
+        if(!r)throw new HccClientError('NOT_FOUND','Select the receipt whose payment type is wrong.');
+        const to=folioTender(c.state,c.cmd.method);
+        const tillId=folioIsDrawer(c.state,to)&&!folioIsDrawer(c.state,r.method)?tillFor(c,to):null;
+        return {result:await c.api.command('CorrectPaymentType',{receiptId:serverId(r.id,'Receipt'),tender:to,reason:text(c.cmd.reason),reference:text(c.cmd.reference)||null,tillId})};}},
     {type:'APPROVAL',reload:FOLIO,
       async send(c){const id=String(c.cmd.id??'');const reason=text(c.cmd.reason)||null;
         if(id.startsWith(CNR_PREFIX))return {result:await c.api.command('DecideCreditNote',{requestId:serverId(id.slice(CNR_PREFIX.length),'Credit-note request'),approve:!!c.cmd.approve,reason},

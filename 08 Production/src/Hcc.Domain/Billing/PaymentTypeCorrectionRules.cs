@@ -28,6 +28,7 @@ public static class PaymentTypeCorrectionRules
     public const string ApproverText = "A correction of a payment type is approved by a Manager or the Owner.";
     public const string CompanyFolioText = "A company folio is not paid in cash (DEC-076): use bank transfer, UPI or card.";
     public const string ReferenceText = "Enter the transaction reference for a non-cash payment.";
+    public const string TillText = "Choose the till that takes the cash.";
     public const string ShiftClosedText = "The cash shift is closed. Open a cashier shift first.";
 
     public static string SameMethodText(string method) => $"The receipt is already recorded as {method}. Choose a different payment type.";

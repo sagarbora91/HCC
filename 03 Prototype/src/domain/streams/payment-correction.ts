@@ -25,6 +25,8 @@ export const pcLockedText=(date:string,what:string)=>`The receipt dated ${date} 
 export const pcChangesOf=(b:Booking,receiptId?:string):MethodChange[]=>(b.methodChanges??[]).filter(c=>!receiptId||c.receiptId===receiptId);
 /** The method a receipt reads as NOW (its original method, or the `to` of its latest correction). */
 export const pcMethodOf=(b:Booking,r:Receipt):string=>{const c=pcChangesOf(b,r.id);return c.length?c[c.length-1].to:r.method;};
+/** The method the receipt was ENTERED with when its current method differs (prototype records or the server's CorrectedFrom), else undefined. */
+export const pcCorrectedFrom=(b:Booking,r:Receipt):string|undefined=>pcMethodOf(b,r)!==r.method?r.method:r.correctedFrom;
 /** The method the receipt was first entered with (never changes). */
 export const pcEnteredAs=(r:Receipt):string=>r.method;
 

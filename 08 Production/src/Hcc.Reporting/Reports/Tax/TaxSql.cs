@@ -56,6 +56,8 @@ internal static class TaxSql
 
     private sealed record Extra(string Room, bool Corrected, bool Cancelled, long Cash, long CardUpi, long Credit);
 
+    // SF3-B1 (audit 11): the paid-in-cash / other columns read the receipt's method as corrected up to the end of the reported range (a payment-type correction approved after the range does not move
+    // the figures of a range that is already over; the books follow the approval day).
     // CU-PAY-B: "cash" = a payment method that settles to a till (mst.payment_method -> mst.bank_account kind 'till'), by its current name or an earlier name
     // (mst.master_history); a property without a methods list keeps the literal Cash. Records store the method NAME, which changes when the Owner renames the row.
     private const string ExtraSql = """
@@ -73,14 +75,14 @@ internal static class TaxSql
                CASE i.source_kind
                  WHEN 'folio' THEN CASE WHEN i.revision = (SELECT MAX(x.revision) FROM ivc.invoice x WHERE x.property_id = i.property_id AND x.source_kind = i.source_kind AND x.source_id = i.source_id)
                       THEN ISNULL((SELECT SUM(CASE WHEN cn.n IS NOT NULL AND r.kind IN ('payment','deposit-apply') THEN r.amount_paise WHEN cn.n IS NOT NULL AND r.kind = 'refund' THEN -r.amount_paise ELSE 0 END)
-                                     FROM pay.receipt r LEFT JOIN cash_names cn ON cn.n = r.method WHERE r.folio_id = i.source_id), 0) ELSE 0 END
+                                     FROM pay.receipt r LEFT JOIN cash_names cn ON cn.n = COALESCE((SELECT TOP (1) c.to_method FROM bill.receipt_method_change c WHERE c.receipt_id = r.receipt_id AND c.business_date <= @to ORDER BY c.change_id DESC), r.method) WHERE r.folio_id = i.source_id), 0) ELSE 0 END
                  WHEN 'pos' THEN ISNULL((SELECT SUM(CASE WHEN cn.n IS NOT NULL THEN b.total_paise ELSE 0 END) FROM pos.bill b LEFT JOIN cash_names cn ON cn.n = b.tender WHERE b.bill_id = i.source_id), 0)
                  WHEN 'counter' THEN ISNULL((SELECT SUM(CASE WHEN b.settlement_mode = 'paid' AND cn.n IS NOT NULL THEN b.total_paise ELSE 0 END) FROM ctr.bill b LEFT JOIN cash_names cn ON cn.n = b.method WHERE b.invoice_id = i.invoice_id), 0)
                  ELSE 0 END,
                CASE i.source_kind
                  WHEN 'folio' THEN CASE WHEN i.revision = (SELECT MAX(x.revision) FROM ivc.invoice x WHERE x.property_id = i.property_id AND x.source_kind = i.source_kind AND x.source_id = i.source_id)
                       THEN ISNULL((SELECT SUM(CASE WHEN (cn.n IS NULL AND r.method IS NOT NULL) AND r.kind IN ('payment','deposit-apply') THEN r.amount_paise WHEN (cn.n IS NULL AND r.method IS NOT NULL) AND r.kind = 'refund' THEN -r.amount_paise ELSE 0 END)
-                                     FROM pay.receipt r LEFT JOIN cash_names cn ON cn.n = r.method WHERE r.folio_id = i.source_id), 0) ELSE 0 END
+                                     FROM pay.receipt r LEFT JOIN cash_names cn ON cn.n = COALESCE((SELECT TOP (1) c.to_method FROM bill.receipt_method_change c WHERE c.receipt_id = r.receipt_id AND c.business_date <= @to ORDER BY c.change_id DESC), r.method) WHERE r.folio_id = i.source_id), 0) ELSE 0 END
                  WHEN 'pos' THEN ISNULL((SELECT SUM(CASE WHEN (cn.n IS NULL AND b.tender IS NOT NULL) THEN b.total_paise ELSE 0 END) FROM pos.bill b LEFT JOIN cash_names cn ON cn.n = b.tender WHERE b.bill_id = i.source_id), 0)
                  WHEN 'counter' THEN ISNULL((SELECT SUM(CASE WHEN b.settlement_mode = 'paid' AND (cn.n IS NULL AND b.method IS NOT NULL) THEN b.total_paise ELSE 0 END) FROM ctr.bill b LEFT JOIN cash_names cn ON cn.n = b.method WHERE b.invoice_id = i.invoice_id), 0)
                  ELSE 0 END,

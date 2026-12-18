@@ -6,7 +6,10 @@ using Hcc.Billing.Tests.Harness;
 using Hcc.Contracts;
 using Hcc.Contracts.Billing;
 using Hcc.Domain.Billing;
+using Hcc.Application.MoneyMasters;
 using Hcc.Domain.Errors;
+using Hcc.Contracts.MoneyMasters;
+using Hcc.Domain.MoneyMasters;
 using Hcc.Infrastructure.SqlServer.Billing;
 using Hcc.Infrastructure.SqlServer.Connection;
 using Hcc.Infrastructure.SqlServer.Tax;
@@ -38,15 +41,22 @@ public class PaymentCorrectionSqlTests(BillingDb db) : IClassFixture<BillingDb>
         public Task MarkChangedForTallyAsync(ICommandTransaction tx, int propertyId, DateOnly date, long reopenId, string reason, DateTime nowUtc, CancellationToken ct) => Task.CompletedTask;
     }
 
+    /// <summary>The default method list plus a second drawer method ("Petty cash", settles to the till like Cash) for the cash-to-cash case.</summary>
+    private sealed class TwoCashMethods : IPaymentMethodSource
+    {
+        public Task<IReadOnlyList<TenderMethod>> MethodsAsync(ICommandTransaction? tx, int propertyId, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<TenderMethod>>([.. PaymentMethodBook.Defaults, new TenderMethod("PETTY", "Petty cash", MoneyMasterValues.Cash, true, false, true, true, true, true, "1001")]);
+    }
+
     private sealed record Rig(PaymentTypeCorrectionService Svc, BillingService Billing);
 
-    private Rig NewRig(IAccountingDayHooks? hooks = null)
+    private Rig NewRig(IAccountingDayHooks? hooks = null, IPaymentMethodSource? methods = null)
     {
         var cf = new SqlConnectionFactory(db.Options);
         var billingStore = new SqlBillingStore(cf);
         var gst = new SqlGstMasterStore(cf);
-        var svc = new PaymentTypeCorrectionService(db.Runner, db.Policy, billingStore, new SqlReceiptMethodChangeStore(), db.Clock, dayHooks: hooks);
-        var billing = new BillingService(db.Runner, billingStore, db.Policy, db.Stays, new Hcc.Application.Tax.GstRateResolver(gst), db.Clock, gst, lf: new LfApprovalDecisions([svc]));
+        var svc = new PaymentTypeCorrectionService(db.Runner, db.Policy, billingStore, new SqlReceiptMethodChangeStore(), db.Clock, methods, dayHooks: hooks);
+        var billing = new BillingService(db.Runner, billingStore, db.Policy, db.Stays, new Hcc.Application.Tax.GstRateResolver(gst), db.Clock, gst, methods: methods, lf: new LfApprovalDecisions([svc]));
         return new Rig(svc, billing);
     }
 
@@ -226,4 +236,112 @@ public class PaymentCorrectionSqlTests(BillingDb db) : IClassFixture<BillingDb>
         Assert.Equal(120_000, await ByMethodAsync(folio, "Cash"));
         Assert.Equal(0, await ByMethodAsync(folio, "UPI"));
     }
+
+    // ── Fix round 1 (Opus audit of 18 Dec 2026) ─────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SF3_PAYCORRECT_fix1_finding2_only_a_full_PERM_APR_001_grant_approves_a_request_only_grant_does_not_and_a_limit_does_not_apply()
+    {
+        var rig = NewRig();
+        var (_, cash, card, _, _) = await StayAsync();
+        // a role that holds PERM-APR-001 request-only asks like Reception: the request waits, nothing is corrected in the same step
+        var asked = (await rig.Svc.CorrectAsync(Ctx(Who.RequestOnlyApprover), Req(cash), Ct)).Value;
+        Assert.Equal("PendingApproval", asked.Status);
+        Assert.Equal(0, await ChangesAsync(cash));
+        // and it cannot decide someone else's request (the prototype's words: a correction of a payment type is approved by a Manager or the Owner)
+        var (_, cash2, _, _, _) = await StayAsync(300_000);
+        var pend = (await rig.Svc.CorrectAsync(Ctx(Who.Reception), Req(cash2), Ct)).Value;
+        var folio2 = await db.LongAsync("SELECT folio_id FROM pay.receipt WHERE receipt_id = @r", ("@r", SqlDbType.BigInt, cash2));
+        var version = (await db.Queries.GetFolioAsync(db.As(Who.Owner), folio2, Ct)).Approvals.Single(a => a.ApprovalId == pend.ApprovalId).Version;
+        var refused = await Assert.ThrowsAsync<HccException>(() => rig.Billing.DecideApprovalAsync(db.As(Who.RequestOnlyApprover), BillingDb.Key(), new DecideApprovalRequest(pend.ApprovalId, true, null, version), Ct));
+        Assert.Equal((HccErrorCode.FORBIDDEN, "A correction of a payment type is approved by a Manager or the Owner."), (refused.Code, refused.Message));
+        Assert.Equal(0, await ChangesAsync(cash2));
+        // control: a role with a full grant (the Manager) decides the same request
+        Assert.Equal("Executed", (await rig.Billing.DecideApprovalAsync(db.As(Who.Manager), BillingDb.Key(), new DecideApprovalRequest(pend.ApprovalId, true, null, version), Ct)).Value.Status);
+        Assert.Equal(1, await ChangesAsync(cash2));
+        // a LIMITED grant (Rs 1,000, a discount limit) is a full approver for a payment type: Rs 2,000.00 corrected in the same step; the same rule as the Manager's cell
+        Assert.Equal("Corrected", (await rig.Svc.CorrectAsync(Ctx(Who.LimitedApprover), Req(card, "UPI"), Ct)).Value.Status);
+        Assert.Equal(1, await ChangesAsync(card));
+    }
+
+    [Fact]
+    public async Task SF3_PAYCORRECT_fix1_finding3_a_request_to_cash_without_a_till_or_open_shift_is_refused_at_the_request_and_with_a_till_it_is_approved_later()
+    {
+        var rig = NewRig();
+        var (_, folio) = await db.NewFolioAsync();
+        var upi = (await db.PayAsync(folio, 120_000, "UPI")).Value.ReceiptId;
+        // no till named: refused at the request, with the words of the till rule, and NO approval was filed (nothing sits pending)
+        var noTill = await Assert.ThrowsAsync<HccException>(() => rig.Svc.CorrectAsync(Ctx(Who.Reception), Req(upi, "Cash", Why, null), Ct));
+        Assert.Equal("Choose the till that takes the cash.", noTill.Message);
+        Assert.Equal(0, await db.LongAsync("SELECT COUNT(*) FROM bill.approval WHERE target_id = @r AND action = 'payment-type'", ("@r", SqlDbType.BigInt, upi)));
+        // a till with no open shift: refused at the request too
+        var till = (await db.Cashier.CreateTillAsync(db.As(Who.Owner), BillingDb.Key(), new CreateTillRequest("T" + Guid.NewGuid().ToString("N")[..6], "Front desk"), Ct)).Value;
+        await Fails(HccErrorCode.INVALID_TRANSITION, () => rig.Svc.CorrectAsync(Ctx(Who.Reception), Req(upi, "Cash", Why, null, till.TillId), Ct));
+        Assert.Equal(0, await db.LongAsync("SELECT COUNT(*) FROM bill.approval WHERE target_id = @r AND action = 'payment-type'", ("@r", SqlDbType.BigInt, upi)));
+        // control: with an open shift the request is filed and a Manager approves it LATER (request -> approval to cash): one +amount movement of that shift
+        var shift = (await db.Cashier.OpenShiftAsync(db.As(Who.Cashier), BillingDb.Key(), new OpenShiftRequest(till.TillId, 0), Ct)).Value;
+        var req = (await rig.Svc.CorrectAsync(Ctx(Who.Reception), Req(upi, "Cash", Why, null, till.TillId), Ct)).Value;
+        Assert.Equal("PendingApproval", req.Status);
+        Assert.Equal(0, await CashMovementsAsync(shift.ShiftId));
+        var version = (await db.Queries.GetFolioAsync(db.As(Who.Owner), folio, Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId).Version;
+        Assert.Equal("Executed", (await rig.Billing.DecideApprovalAsync(db.As(Who.Manager), BillingDb.Key(), new DecideApprovalRequest(req.ApprovalId, true, null, version), Ct)).Value.Status);
+        Assert.Equal(120_000, await CashMovementsAsync(shift.ShiftId));
+        Assert.Equal((120_000L, 0L), (await ByMethodAsync(folio, "Cash"), await ByMethodAsync(folio, "UPI")));
+    }
+
+    [Fact]
+    public async Task SF3_PAYCORRECT_fix1_finding4_a_refund_of_a_corrected_receipt_goes_back_by_the_current_method()
+    {
+        var rig = NewRig();
+        var (openTill, _) = await db.OpenTillAsync(0);
+        var (_, folio) = await db.NewFolioAsync();
+        var paid = (await db.PayAsync(folio, 100_000, "Cash", till: openTill)).Value.ReceiptId;
+        Assert.Equal("Corrected", (await rig.Svc.CorrectAsync(Ctx(Who.Manager), Req(paid, "UPI"), Ct)).Value.Status);
+        var version = await db.FolioVersionAsync(folio);
+        var req = await db.Billing.RequestAdjustmentAsync(db.As(Who.Cashier), BillingDb.Key(), new RequestAdjustmentRequest("refund", folio, paid, 60_000, "Early departure", version), Ct);
+        var id = req.Value.ApprovalId!.Value;
+        var approved = await db.Billing.DecideApprovalAsync(db.As(Who.Manager), BillingDb.Key(), new DecideApprovalRequest(id, true, null, req.Value.ApprovalVersion!), Ct);
+        // no tender named: the refund follows the receipt's CURRENT method (UPI), not the Cash it was entered with
+        var done = await db.Billing.ExecuteAdjustmentAsync(db.As(Who.Cashier2), BillingDb.Key(), new ExecuteAdjustmentRequest(id, approved.Value.Version, null, "UPI-REFUND-1", null), Ct);
+        Assert.Equal("Executed", done.Value.Status);
+        var f = await db.Queries.GetFolioAsync(db.As(Who.Owner), folio, Ct);
+        Assert.Equal("UPI", f.Receipts.Single(r => r.Kind == "refund").Tender);
+        Assert.Equal(("UPI", "Cash"), (f.Receipts.Single(r => r.ReceiptId == paid).Tender, f.Receipts.Single(r => r.ReceiptId == paid).CorrectedFrom)); // the folio read shows the current method and where it came from
+    }
+
+    [Fact]
+    public async Task SF3_PAYCORRECT_fix1_finding5_the_approval_day_is_locked_even_when_the_receipt_day_is_open()
+    {
+        // a Card receipt dated the day before the business date: the receipt day is open and only the approval day (the business date) is locked
+        var (_, folio) = await db.NewFolioAsync();
+        var earlier = await db.LongAsync("""
+            INSERT pay.receipt(folio_id, kind, method, amount_paise, business_date) OUTPUT INSERTED.receipt_id VALUES (@f, 'payment', N'Card', 90000, @d);
+            """, ("@f", SqlDbType.BigInt, folio), ("@d", SqlDbType.Date, BillingDb.Day.AddDays(-1).ToDateTime(TimeOnly.MinValue)));
+        var locked = NewRig(new LockedDay(BillingDb.Day)); // approval day = BillingDb.Day (the folio's business date)
+        Assert.Equal("PC_LOCKED_PERIOD", await ReasonOf(() => locked.Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct)));
+        Assert.Equal(0, await ChangesAsync(earlier));
+        // control: the same receipt with only the RECEIPT day locked is refused too, and with neither day locked it passes
+        Assert.Equal("PC_LOCKED_PERIOD", await ReasonOf(() => NewRig(new LockedDay(BillingDb.Day.AddDays(-1))).Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct)));
+        Assert.Equal("Corrected", (await NewRig(new LockedDay(BillingDb.Day.AddDays(-30))).Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct)).Value.Status);
+    }
+
+    [Fact]
+    public async Task SF3_PAYCORRECT_fix1_finding5_between_two_drawer_methods_nothing_moves_in_the_drawer()
+    {
+        var methods = new TwoCashMethods();
+        var rig = NewRig(methods: methods);
+        var (folio, cash, _, till, shift) = await StayAsync();
+        var movementsBefore = await db.LongAsync("SELECT COUNT(*) FROM pay.cash_movement WHERE shift_id = @s;", ("@s", SqlDbType.BigInt, shift));
+        Assert.Equal("Corrected", (await rig.Svc.CorrectAsync(Ctx(Who.Manager), Req(cash, "Petty cash", Why, null), Ct)).Value.Status); // no till named: none is needed
+        // the drawer: no new movement, the shift still expects the same cash
+        Assert.Equal(movementsBefore, await db.LongAsync("SELECT COUNT(*) FROM pay.cash_movement WHERE shift_id = @s;", ("@s", SqlDbType.BigInt, shift)));
+        Assert.Equal(500_000, await CashMovementsAsync(shift));
+        // the record carries no cash leg; the books' pair carries no till / shift (the cash stays where it was)
+        Assert.Equal(0, await db.LongAsync("SELECT COUNT(*) FROM bill.receipt_method_change WHERE receipt_id = @r AND (from_cash = 1 OR to_cash = 1 OR cash_shift_id IS NOT NULL);", ("@r", SqlDbType.BigInt, cash)));
+        Assert.Equal(2, await db.LongAsync("SELECT COUNT(*) FROM pay.receipt_books WHERE receipt_id = @r AND method_change_id IS NOT NULL AND shift_id IS NULL AND till_id IS NULL;", ("@r", SqlDbType.BigInt, cash)));
+        // the books by method: Cash 0, Petty cash 5,000.00 (the total is unchanged)
+        Assert.Equal((0L, 500_000L), (await ByMethodAsync(folio, "Cash"), await ByMethodAsync(folio, "Petty cash")));
+        _ = till;
+    }
+
 }
