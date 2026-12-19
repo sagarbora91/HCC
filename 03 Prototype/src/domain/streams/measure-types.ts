@@ -52,4 +52,8 @@ export type MeasState={
   surveys?:MeasSurvey[];reviews?:MeasReviewMonth[];rootCauseList?:MeasRootCause[];rootCause?:Record<string,string>;
   training?:MeasTraining[];exit?:Record<string,MeasExit>;pulse?:MeasPulse[];
   events?:MeasEvent[];otb?:MeasOtbSnapshot[];competitors?:MeasCompetitor[];rateshop?:MeasRateShop[];restrictions?:MeasRestrictionCounter[];
+  /** SF3-C2 qrsurvey (owner decision D-4): room id -> its QR-card token (Owner / Manager only on the server); presented-token hash + time of recent public answers (rate limit). */
+  surveyTokens?:Record<string,string>;surveyHits?:{k:string;at:string}[];
+  /** per room card (Owner / Manager): made / renewed / last used (hotel clock), today's accepted and dropped answers, attempts with a retired card since the renewal; retired token -> room. */
+  surveyInfo?:Record<string,{made?:string;renewed?:string;last?:string;day?:string;accepted:number;refused:number;retiredAttempts:number}>;surveyRetired?:Record<string,string>;
 };

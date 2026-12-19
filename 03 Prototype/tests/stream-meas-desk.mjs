@@ -65,10 +65,10 @@ export function register({test,M,assert}){
     assert.equal(M.mdBookedType(s,b),booked);assert.equal(M.mdTypeDiffers(s,b),true);assert.notEqual(booked,now);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,bookedType:now}),/already recorded/);
   });
-  test('[F12-CAP-DESK] paid upgrade posts UPG through the folio charge (GST from the master); free upgrade needs a Manager / Owner approver',()=>{
+  test('[F12-CAP-DESK] paid upgrade posts UPG through the folio (SF3-B2: GST at the room slab of the stay, not 18 %); free upgrade needs a Manager / Owner approver',()=>{
     const [s,id]=upgraded();const before=totals(s.bookings.find(x=>x.id===id));
     const r=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'UPG',upgrade:'paid',amount:50000});
-    const line=r.bookings.find(x=>x.id===id).lines.at(-1);assert.match(line.label,/^UPG/);assert.equal(line.amount,50000);assert.equal(line.taxBps,1800);assert.equal(r.measX.bookingExtra[id].upgrade,'paid');
+    const line=r.bookings.find(x=>x.id===id).lines.at(-1);assert.match(line.label,/^UPG/);assert.equal(line.amount,50000);assert.equal(line.taxBps,500,'SF3-B2: was 1800 (18 % other services); the seed stay\'s tariff is below Rs 7,500');assert.equal(r.measX.bookingExtra[id].upgrade,'paid');
     assert.equal(totals(r.bookings.find(x=>x.id===id)).net,before.net+50000);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'UPG',upgrade:'paid'}),/paise/);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'UPG',upgrade:'free'}),/approver/);
@@ -81,11 +81,12 @@ export function register({test,M,assert}){
     const s=seed();const b=inhouse(s);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id:b.id,item:'UPG',upgrade:'free',approver:'manager'}),/nothing to upgrade/);
   });
-  test('[F12-CAP-DESK] late check-out: LCO1 Rs 300 from 14:00, LCO2 Rs 600 from 18:00 (pre-tax paise, GST 18 %), wrong band refused',()=>{
+  test('[F12-CAP-DESK] late check-out: LCO1 from 14:00, LCO2 from 18:00, amount typed (SF3-B2: no built-in Rs 300 / Rs 600; room slab 5 %), wrong band refused',()=>{
     assert.equal(M.mdLateCheckoutItem('13:59'),undefined);assert.equal(M.mdLateCheckoutItem('14:00'),'LCO1');assert.equal(M.mdLateCheckoutItem('17:59'),'LCO1');assert.equal(M.mdLateCheckoutItem('18:00'),'LCO2');
     const s=seed();const id=inhouse(s).id;
-    const a=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:30'});const l1=a.bookings.find(x=>x.id===id).lines.at(-1);assert.equal(l1.amount,30000);assert.match(l1.label,/^LCO1/);assert.equal(l1.taxBps,1800);
-    const b=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO2',time:'19:00'});assert.equal(b.bookings.find(x=>x.id===id).lines.at(-1).amount,60000);
+    const a=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:30',amount:30000});const l1=a.bookings.find(x=>x.id===id).lines.at(-1);assert.equal(l1.amount,30000);assert.match(l1.label,/^LCO1/);assert.equal(l1.taxBps,500);
+    assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:30'}),/No default fee is set/,'SF3-B2: the old built-in Rs 300 is gone; with the master empty the amount must be typed');
+    const b=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO2',time:'19:00',amount:60000});assert.equal(b.bookings.find(x=>x.id===id).lines.at(-1).amount,60000);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO2',time:'15:00'}),/LCO2 applies from 18:00/);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'12:00'}),/LCO1 applies/);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'XXX'}),/Unknown upsell/);
@@ -100,7 +101,7 @@ export function register({test,M,assert}){
     const s=seed();const id=inhouse(s).id;
     assert.throws(()=>execute(s,'cashier',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:00'}),e=>e.code==='FORBIDDEN');
     const d=structuredClone(s);d.bookings.find(x=>x.id===id).status='Departed';
-    assert.throws(()=>execute(d,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:00'}),/no longer open/);
+    assert.throws(()=>execute(d,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:00',amount:30000}),/no longer open/);
     assert.throws(()=>execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id:'HCC-NOPE',item:'LCO1',time:'15:00'}),e=>e.code==='NOT_FOUND');
   });
   test('[F12-CAP-DESK] preferences: saved by customer key, trimmed, cleared by empty text, unknown customer refused',()=>{

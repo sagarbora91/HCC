@@ -70,7 +70,7 @@ export const PAGE_CATEGORY:Record<string,CategoryId>={
   'hall-booking':'revenue',
   // F6-H3 end
   // F12-INT
-  'meas-events':'revenue','meas-rateshop':'revenue','meas-displacement':'revenue',
+  'meas-events':'revenue','meas-rateshop':'revenue','meas-displacement':'revenue', 'yield-backtest':'revenue', // SF3-YIELDTEST
   // F12-INT end
   // F8-QW-KDS
   kds:'cash',
@@ -122,6 +122,7 @@ export const PAGE_BLURB:Record<string,string>={
   'meas-events':'Local events that move demand: weddings, exams, fairs, festival dates (feeds the forecast)',
   'meas-rateshop':'Competitor rates entered by hand each week, for the rate parity report',
   'meas-displacement':'Does a group pay more than the guests it would push out? Break-even group rate',
+  'yield-backtest':'What the real demand curve would have suggested against today\'s rates, year by year', // SF3-YIELDTEST
   // F6-H3 end
   // F8-QW-KDS
   kds:'Open kitchen tickets with elapsed time; mark Ready or Served',
@@ -180,6 +181,7 @@ export const PAGE_KEYWORDS:Record<string,string[]>={
   'meas-events':['events','local events','wedding season','exam','fair','holiday','demand','forecast','festival'],
   'meas-rateshop':['rate shop','competitor','competitors','parity','comp set','market rate'],
   'meas-displacement':['displacement','group','group quote','transient','break-even','break even'],
+  'yield-backtest':['back-test','backtest','real demand curve','suggested rate','before and after','rate switch'], // SF3-YIELDTEST
   // F12-KEYWORDS end
   // F8-QW-KDS
   kds:['kitchen display','kds','kot','tickets','chef','bump','kitchen screen'],
@@ -216,6 +218,7 @@ export const SEARCH_ACTIONS:{id:string;label:string;page:string;modal:{type:stri
   {id:'act-meas-offline',label:'Room offline reason',page:'housekeeping',modal:{type:'meas-offline'},needs:'housekeeping',keywords:['out of order','ooo','out of service','oos','offline','renovation','house use'],meas:'meas.hk.ooo',roles:['Owner','Manager','Supervisor']},
   {id:'act-meas-discard',label:'Linen discard',page:'housekeeping',modal:{type:'meas-discard'},needs:'housekeeping',keywords:['linen','discard','torn','stained','lost linen'],meas:'meas.hk.linen',roles:['Owner','Manager','Supervisor']},
   {id:'act-meas-survey',label:'Guest survey (desk entry)',page:'guest-services',modal:{type:'meas-survey-new'},needs:'reservations',keywords:['survey','feedback','nps','satisfaction','rating'],meas:'meas.guest.survey',roles:['Owner','Manager','Reception']},
+  {id:'act-meas-survey-cards',label:'Room survey cards (QR)',page:'guest-services',modal:{type:'meas-survey-cards'},keywords:['survey','qr','card','room card','feedback','scan'],meas:'meas.guest.survey',roles:['Owner','Manager']}, // SF3-C2 qrsurvey
   {id:'act-meas-training',label:'Training record',page:'staff',modal:{type:'meas-training'},needs:'approve',keywords:['training','course','certificate','fssai','fire drill'],meas:'meas.people.training',roles:['Owner','Manager']},
   {id:'act-meas-pulse',label:'Staff pulse (anonymous)',page:'my-hr',modal:{type:'meas-pulse'},keywords:['pulse','staff survey','anonymous','enps','morale'],meas:'meas.people.pulse'},
 ];
@@ -288,6 +291,7 @@ export function navRoleOk(s:State,uid:string,page:string):boolean{
   if(page==='accounting')return rbacSeesBooks(s,uid);   // DEC-079: not the Cashier (collections only, Reports)
   // DEC-079 D4: the Tech admin reaches Messages only for its templates, in production (the demo baseline stays matrix v1, D6).
   if(page==='messages'&&rbacIsRole(s,uid,'Tech admin'))return rbacTechAdminTemplates(s,uid);
+  if(page==='yield-backtest')return !rbacIsRole(s,uid,'Tech admin'); // SF3-YIELDTEST: Owner only (DEC-058 prices; the page itself checks the Owner role); the Tech admin holds 'admin' too
   if(page==='legacy-import')return !rbacIsRole(s,uid,'Tech admin');   // LG: the importer is Owner-only (PERM-LGC-001); the page itself checks the Owner role
   return true;
 }

@@ -31,7 +31,8 @@ public interface IMeasDeskStore
     Task<MeasBookingExtraView?> BookingExtraAsync(ICommandTransaction tx, long reservationId, CancellationToken ct = default);
     Task UpsertBookingExtraAsync(ICommandTransaction tx, long reservationId, string? bookedType, string? upgrade, int? approver, CancellationToken ct = default);
     /// <summary>Append-only log row; false when the client id was already logged.</summary>
-    Task<bool> InsertBookingExtraLogAsync(ICommandTransaction tx, string clientId, long reservationId, string? item, bool waived, string? waiveReason, CancellationToken ct = default);
+    /// <summary>SF3-B2: chargeId / amountPaise link a PAID upgrade / late check-out to the folio line it posted (null for a waiver or a booked-type note).</summary>
+    Task<bool> InsertBookingExtraLogAsync(ICommandTransaction tx, string clientId, long reservationId, string? item, bool waived, string? waiveReason, long? chargeId = null, long? amountPaise = null, CancellationToken ct = default);
     Task<MeasPreferenceRow?> PreferenceAsync(ICommandTransaction tx, string customerKey, CancellationToken ct = default);
     Task UpsertPreferenceAsync(ICommandTransaction tx, string customerKey, MeasPreferenceRow row, CancellationToken ct = default);
     Task<bool> InsertPreferenceLogAsync(ICommandTransaction tx, string clientId, string customerKey, string action, string? detail, int? approvedBy, CancellationToken ct = default);

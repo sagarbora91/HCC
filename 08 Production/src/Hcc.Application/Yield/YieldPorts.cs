@@ -42,6 +42,18 @@ public sealed record YieldProposalRecord(long ProposalId, DateOnly From, DateOnl
 public sealed record YieldProposalDraft(DateOnly From, DateOnly To, int ProposedBy, DateTime ProposedUtc, DateTime ExpiresUtc, string Reason, string Signature,
     int ChangedNights, IReadOnlyList<int> RoomTypeIds, IReadOnlyList<(int RoomTypeId, DateOnly Night, long RatePaise)> Rates);
 
+// SF3-YIELDTEST
+/// <summary>
+/// The real demand curve as the yield rules' occupancy source (Master configuration switch <see cref="YieldSettings.UseRealCurveKey"/>, default OFF).
+/// Returns null while the switch is OFF; otherwise the forecast rooms per night for every night of <paramref name="sellable"/> (same arithmetic as the
+/// prototype's yldOccCurve: <c>fcForecastNight</c> with the sellable rooms of the night). Implemented in Hcc.Reporting (it reads the reservation history).
+/// </summary>
+public interface IYieldRealCurve
+{
+    Task<IReadOnlyDictionary<DateOnly, int>?> RoomsAsync(int propertyId, DateOnly asOf, IReadOnlyDictionary<DateOnly, int> sellable, CancellationToken ct = default);
+}
+// /SF3-YIELDTEST
+
 /// <summary>Reads and writes of the yld schema (SQL adapter in Hcc.Infrastructure.SqlServer/Yield).</summary>
 public interface IYieldStore
 {

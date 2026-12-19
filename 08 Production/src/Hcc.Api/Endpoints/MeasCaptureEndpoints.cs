@@ -1,8 +1,8 @@
 // F12 MEAS · f12-int-cap: HTTP surface of the measurement capture module (MEAS-CONTRACT §2). Every command route is
 // POST /api/v1/commands/<Name> with an Idempotency-Key header and .RequireHccMeasurement(<key>) (FORBIDDEN + details.reason MEAS_OFF while off);
 // GET /api/v1/meas/captures returns the s.measX slice, masked per caller (DEC-061; training / exit for HR-001 holders only; pulse anonymous).
-// No public (login-free) survey route: the QR page posts MeasSurveyAdd through a signed-in session (via 'qr' is accepted from any signed-in
-// user and rate-limited by GuestRules.RateLimited). A login-free route needs a property resolver and the web-booking rate limiter: integration item.
+// The signed-in QR path stays: MeasSurveyAdd with via 'qr' is accepted from any signed-in user and rate-limited by GuestRules.RateLimited.
+// SF3-C2 qrsurvey (owner decision D-4, 19 Dec 2026): the login-free guest route is in QrSurveyEndpoints.cs (property resolver + web-booking rate limiter, switch meas.survey.qrPublic, default OFF).
 using Hcc.Application.Commands;
 using Hcc.Application.Meas;
 using Hcc.Contracts.Meas;
@@ -40,7 +40,10 @@ public static class MeasCaptureEndpoints
         services.AddSingleton<IMeasHkStore>(sp => sp.GetRequiredService<SqlMeasCaptureStore>());
         services.AddSingleton<IMeasRevenueStore>(sp => sp.GetRequiredService<SqlMeasCaptureStore>());
         services.AddSingleton<IMeasCaptureReads>(sp => sp.GetRequiredService<SqlMeasCaptureStore>());
+        services.AddSingleton<Hcc.Application.Meas.IMeasUpsellCharges>(sp => new Hcc.Application.Billing.BillingMeasUpsellCharges(sp.GetRequiredService<Hcc.Application.Billing.BillingService>())); // SF3-B2: paid upgrade / late check-out post at the room slab
+        services.AddSingleton<Hcc.Application.Configuration.ISettingsProvider>(Hcc.Application.Meas.MeasUpsellRules.Settings); // SF3-B2: upg.fee.default / lco.fee.default, empty
         services.AddSingleton<MeasCaptureService>();
+        services.AddQrSurveyModule(); // SF3-C2 qrsurvey
         return services;
     }
 
@@ -86,7 +89,10 @@ public static class MeasCaptureEndpoints
         s.MapGet("/meas/captures", async (HttpContext http, MeasCaptureService svc, CancellationToken ct) =>
         {
             var (p, u) = http.HccActor();
-            return Results.Ok(await svc.CapturesAsync(p, u, ct).ConfigureAwait(false));
+            var view = await svc.CapturesAsync(p, u, ct).ConfigureAwait(false);
+            // SF3-C2 qrsurvey: the QR cards (room + token) are read by the Owner / Manager only; everyone else gets none.
+            var qr = http.RequestServices.GetService<QrSurveyService>();
+            return Results.Ok(qr is null ? view : view with { SurveyCards = await qr.CardsForAsync(p, u, ct).ConfigureAwait(false) });
         });
         return api;
     }

@@ -177,15 +177,16 @@ public sealed class SqlMeasCaptureStore(SqlConnectionFactory connections)
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> InsertBookingExtraLogAsync(ICommandTransaction tx, string clientId, long reservationId, string? item, bool waived, string? waiveReason, CancellationToken ct = default)
+    public async Task<bool> InsertBookingExtraLogAsync(ICommandTransaction tx, string clientId, long reservationId, string? item, bool waived, string? waiveReason, long? chargeId = null, long? amountPaise = null, CancellationToken ct = default)
     {
         await using var cmd = Cmd(tx, """
             IF NOT EXISTS (SELECT 1 FROM meas.booking_extra_log WHERE property_id = @p AND client_id = @c)
-              INSERT meas.booking_extra_log(property_id, client_id, reservation_id, item, waived, waive_reason, recorded_by) VALUES (@p, @c, @r, @i, @w, @wr, @by);
+              INSERT meas.booking_extra_log(property_id, client_id, reservation_id, item, waived, waive_reason, recorded_by, charge_id, amount_paise) VALUES (@p, @c, @r, @i, @w, @wr, @by, @ch, @am);
             SELECT @@ROWCOUNT;
             """);
         cmd.Add("@c", SqlDbType.NVarChar, clientId, 64); cmd.Add("@r", SqlDbType.BigInt, reservationId); cmd.Add("@i", SqlDbType.VarChar, item, 4);
         cmd.Add("@w", SqlDbType.Bit, waived); cmd.Add("@wr", SqlDbType.NVarChar, waiveReason is { Length: > 80 } x ? x[..80] : waiveReason, 80); cmd.Add("@by", SqlDbType.Int, tx.Context.PrincipalId);
+        cmd.Add("@ch", SqlDbType.BigInt, chargeId); cmd.Add("@am", SqlDbType.BigInt, amountPaise);
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), Inv) > 0;
     }
 

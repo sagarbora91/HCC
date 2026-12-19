@@ -107,13 +107,15 @@ export type YLDStep={label:string;bps:number;detail:string};
 export type YLDNight={type:string;date:string;base:number;baseSource:'tariff'|'rack';baseFrom?:string;steps:YLDStep[];rawBps:number;appliedBps:number;clamped:'floor'|'ceiling'|null;
   computed:number;override?:YLDOverride;suggested:number;live:number;occ:YLDOcc;restrictions:YLDRestriction[];explain:string};
 /** Full explanation for one room type and night: base → adjustments → guardrail → rounding → (override) → suggested. */
-export function yldNight(s:State,type:string,date:string):YLDNight{
-  const y=yldSlice(s),b=yldBase(s,type,date),occ=yldOcc(s,date),steps:YLDStep[]=[];
+export function yldNight(s:State,type:string,date:string):YLDNight{return yldNightMode(s,type,date,yldUseRealCurve(s));}
+/** SF3-YIELDTEST: the same night priced from today's occupancy (`real` false) or from the real demand curve (true); yldNight picks by the switch, the before / after report asks for both. */
+export function yldNightMode(s:State,type:string,date:string,real:boolean):YLDNight{
+  const y=yldSlice(s),b=yldBase(s,type,date),occ=real?yldOccCurve(s,date):yldOcc(s,date),steps:YLDStep[]=[];
   const season=yldSeasonFor(s,type,date);
   if(season&&season.adjBps)steps.push({label:'Season · '+season.name,bps:season.adjBps,detail:`${season.from} to ${season.to}${season.types.length?' · '+season.types.join(', '):''}`});
   const dw=yldDow(date),dowBps=y.dow[dw]??0;
   if(dowBps)steps.push({label:'Day of week · '+YLD_DOW_NAMES[dw],bps:dowBps,detail:'Weekday rule'});
-  for(const r of yldOccRuleFor(s,occ.pct))if(r.adjBps)steps.push({label:`Forecast occupancy ${occ.pct}% ${r.op==='>='?'≥':'<'} ${r.occ}%`,bps:r.adjBps,detail:`${Math.max(occ.onBooks,occ.forecast)} of ${occ.sellable} sellable rooms${occ.simulated?' (simulated forecast)':' on the books'}`});
+  for(const r of yldOccRuleFor(s,occ.pct))if(r.adjBps)steps.push({label:`Forecast occupancy ${occ.pct}% ${r.op==='>='?'≥':'<'} ${r.occ}%`,bps:r.adjBps,detail:`${Math.max(occ.onBooks,occ.forecast)} of ${occ.sellable} sellable rooms${real?' (real demand curve)':occ.simulated?' (simulated forecast)':' on the books'}`});
   const rawBps=steps.reduce((a,x)=>a+x.bps,0);
   const appliedBps=Math.max(y.guard.floorBps,Math.min(y.guard.ceilBps,rawBps));
   const clamped=appliedBps!==rawBps?(rawBps<appliedBps?'floor':'ceiling'):null;
@@ -121,6 +123,7 @@ export function yldNight(s:State,type:string,date:string):YLDNight{
   const override=yldOverrideFor(s,type,date);
   const suggested=override?override.rate:computed;
   const parts=[`Base ${money(b.rate)}`,...steps.map(x=>`${x.label} ${yldPct(x.bps)}`)];
+  if(real)parts.push('occupancy source: real demand curve'); // SF3-YIELDTEST (only when the switch is ON)
   if(clamped)parts.push(`capped at ${clamped} ${yldPct(appliedBps)}`);
   parts.push(`rounded → ${money(computed)}`);
   if(override)parts.push(`manual override ${money(override.rate)} (${override.reason})`);
@@ -217,7 +220,7 @@ export function yldSummary(s:State){
 // as before while the new settings sit at their defaults (yld.overbook.<type> = 0, yld.restrictionsEnforce = off). The settings are declared
 // by meas-settings (config.ts `measure` group); until then a missing value reads as the default.
 import {measOn,MEAS_OVERBOOK_MAX} from './measure';
-import {fcCurve,fcForecastNight,fcInputOf,type FCNight,type FCStay} from '../forecast';
+import {fcCurve,fcForecastNight,fcInputOf,fcNightCounts,type FCNight,type FCStay} from '../forecast';
 import type {MeasRestrictionCounter,MeasState} from './measure-types';
 const yldCfg=(s:State,k:string):unknown=>(s.configX as {values?:Record<string,unknown>}|undefined)?.values?.[k];
 /** Rooms of a type that may be sold beyond the sellable count (M-6 default 0; integer 0 … 10). */
@@ -271,3 +274,22 @@ export function yldRestrictionNights(s:State,from:string,to:string){
   return out;
 }
 // F12-FORECAST end
+// SF3-YIELDTEST
+// Lane B3 (MEAS owner answer 4): the real demand curve may drive the suggested rates, behind the Master configuration switch `yld.useRealCurve`
+// (Owner-only, default OFF, declared in the `measure` group beside yld.restrictionsEnforce). OFF: yldNight is exactly the code above. ON: yldNight takes the
+// occupancy % from the real curve (same arithmetic as yldOccReal, but independent of the meas.rev.forecast report switch, so flipping this one
+// switch is enough); the manual override still wins, the guard still clamps, rounding is unchanged. Server twin: YieldEngine.Occ with YieldInputs.RealRooms.
+export const YLD_USE_REAL_CURVE_KEY='yld.useRealCurve';
+export const yldUseRealCurve=(s:State)=>yldCfg(s,YLD_USE_REAL_CURVE_KEY)===true;
+/** Occupancy of a night from the real curve: max(on the books, forecast rooms of fcForecastNight) over sellable rooms. `legacy` as yldOccReal. */
+export function yldOccCurve(s:State,date:string,legacy:FCStay[]=[]):YLDOcc&{real:FCNight}{
+  const base=yldOcc(s,date);
+  const c=legacy.length?{input:fcInputOf(s,legacy),counts:undefined}:yldCurveCtx(s);
+  const f=fcForecastNight({...c.input,rooms:base.sellable},date,c.counts);
+  const sold=Math.max(base.onBooks,f.rooms); // rooms on the books still set the minimum
+  return {...base,forecast:f.rooms,pct:base.sellable?Math.min(100,Math.round(sold*100/base.sellable)):0,simulated:false,real:f};
+}
+/** Stays and per-night counts of a state, built once per state object (a state is never mutated; every command returns a new one): the calendar asks for every room type and night. */
+const curveCtx=new WeakMap<State,{input:ReturnType<typeof fcInputOf>;counts:Map<string,number>}>();
+function yldCurveCtx(s:State){let c=curveCtx.get(s);if(!c){const input=fcInputOf(s);c={input,counts:fcNightCounts(input.stays)};curveCtx.set(s,c);}return c;}
+// /SF3-YIELDTEST

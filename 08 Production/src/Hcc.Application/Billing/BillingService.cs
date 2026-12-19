@@ -32,7 +32,7 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
     IGstRateResolver gst, TimeProvider clock, IGstChargeSnapshots? gstSnapshots = null, Closing.IBusinessDayGuard? days = null,
     ICashOutDecisions? cashOut = null, Groups.ICompanyCreditGuard? credit = null, MoneyMasters.IPaymentMethodSource? methods = null,
     IRoomNightBundle? bundles = null, Accounting.CashGuardService? cashGuard = null, ILfApprovalDecisions? lf = null,
-    IGuestCreditReceivables? guestCredit = null, ISplitFolioStore? split = null) // F8-INT: split = the stay's folios (receipt-folio rules, SF-CONTRACT §3)
+    IGuestCreditReceivables? guestCredit = null, ISplitFolioStore? split = null, Reservations.IAgreedNightRateSource? agreed = null) // F8-INT: split = the stay's folios (receipt-folio rules, SF-CONTRACT §3)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -152,6 +152,59 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
             var on = await PostedOnAsync(tx, id, f.FolioId, version, ct2).ConfigureAwait(false); // F8D-LOW (L6): the routed folio, not the addressed one
             return new ChargeResult(id, on.FolioId, "service", date, label, amount.Value, bps, line.Tax.Value, true, on.Version);
         }, ct).ConfigureAwait(false);
+    }
+
+    // ── SF3-B2 · paid upgrade / late check-out at the room's GST slab ──
+
+    /// <summary>
+    /// SF3-B2 (owner 2 Dec 2026, MEAS answer 10): the paid upgrade / late check-out as a folio SERVICE line in the caller's (MEAS capture) transaction. It is posted like PostCharge (billing permission,
+    /// open stay, extras routing, the company-folio posting guard, GST snapshot) but its slab is the ROOM slab of the stay's night (<see cref="Meas.MeasUpsellRules.Night"/>, tariff = the live room lines of that
+    /// night summed over all folios, a capped pair counting as the whole night) via the dated GST master, never the 18 % "other services" rate. CGST + SGST per line, half away from zero.
+    /// </summary>
+    public async Task<Meas.UpsellPosted> PostUpsellChargeAsync(ICommandTransaction tx, Caller caller, long reservationId, string item, string label, long amountPaise, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(tx);
+        ArgumentNullException.ThrowIfNull(caller);
+        await policy.RequireAsync(caller.PropertyId, caller.PrincipalId, BillingPermissions.ChargePost, ct: ct).ConfigureAwait(false);
+        var amount = new Paise(amountPaise).EnsureReceiptAmount();
+        var folioId = await store.EnsureFolioAsync(tx, reservationId, ct).ConfigureAwait(false);
+        var f = await RequireFolioAsync(tx, caller, folioId, ct).ConfigureAwait(false);
+        if (!f.IsOpen) throw Invalid("This folio is no longer open.");
+        var lines = new List<PostedLine>();
+        foreach (var id in await store.FolioIdsForReservationAsync(tx, reservationId, ct).ConfigureAwait(false))
+            lines.AddRange(await store.LinesAsync(tx, id, ct).ConfigureAwait(false));
+        if (item != Meas.MeasUpsellRules.ItemUpgrade && Meas.MeasUpsellRules.HalfDayPosted(lines)) throw new HccException(HccErrorCode.INVALID_TRANSITION, Meas.MeasUpsellRules.HalfDayAlreadyPosted);
+        var night = Meas.MeasUpsellRules.Night(item, f.BusinessDate, f.Arrival, f.Departure);
+        // the slab is the one the night itself was taxed at (its live room line(s): a capped pair and a bundled meal plan carry the full-night / composite slab); a night not posted yet is priced as
+        // PostRoomNightAsync would: the agreed rate of THAT night (the reservation's rate only when no per-night rate exists) plus the bundled add-on
+        long tariff;
+        GstRate g;
+        if (Meas.MeasUpsellRules.NightSlab(lines, night) is { } posted)
+        {
+            tariff = posted.TariffPaise;
+            g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(tariff), ct).ConfigureAwait(false);
+            if (g.Bps != posted.Bps) g = g with { Bps = posted.Bps, Rule = $"Slab of the room line of the night {night:yyyy-MM-dd}" }; // the snapshot says why
+        }
+        else
+        {
+            var rate = (agreed is null ? null : (await agreed.GetAsync(tx, caller.PropertyId, reservationId, night, ct).ConfigureAwait(false))?.RatePaise)
+                ?? (await store.ReservationNightlyRateAsync(tx, reservationId, ct).ConfigureAwait(false))?.Value
+                ?? throw new HccException(HccErrorCode.INVALID_TRANSITION, "This stay has no agreed rate for that night. Amend the reservation to price it.");
+            var bundled = bundles is null ? Paise.Zero : await bundles.BundledAddOnAsync(tx, f.FolioId, night, ct).ConfigureAwait(false);
+            tariff = rate;
+            g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(rate) + bundled, ct).ConfigureAwait(false);
+        }
+
+        var line = new NewCharge(f.FolioId, ChargeKind.Service, f.BusinessDate, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, caller.PrincipalId, Now);
+        var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, caller.PropertyId, f.ReservationId, ct).ConfigureAwait(false);
+        var chargeId = await store.InsertChargeAsync(tx, line, ct).ConfigureAwait(false);
+        await CompanyFolioPostingGuard.AfterAsync(split, tx, caller.PropertyId, d7, ct).ConfigureAwait(false);
+        await RecordGstAsync(tx, chargeId, g, line.Tax, ct).ConfigureAwait(false);
+        var version = await store.TouchFolioAsync(tx, f.FolioId, ct).ConfigureAwait(false);
+        await tx.AuditAsync("CHARGE_POSTED", Target("folio", f.FolioId), $"{label} · {amount} + tax {line.Tax} · room slab {g.Bps / 100m:0.##} % (night {night:yyyy-MM-dd}, tariff {new Paise(tariff)})", ct).ConfigureAwait(false);
+        await tx.PublishAsync("ChargePosted", f.FolioId, new { folioId = f.FolioId, chargeId, kind = "service", serviceDate = f.BusinessDate, amountPaise = amount.Value, taxPaise = line.Tax.Value }, ct).ConfigureAwait(false);
+        var on = await PostedOnAsync(tx, chargeId, f.FolioId, version, ct).ConfigureAwait(false);
+        return new Meas.UpsellPosted(chargeId, on.FolioId, g.Bps, line.Tax.Value, night, tariff, on.Version);
     }
 
     // ── RecordReceipt ──

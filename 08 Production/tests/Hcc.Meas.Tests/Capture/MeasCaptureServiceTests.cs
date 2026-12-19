@@ -111,7 +111,7 @@ internal sealed class FakeStore : IMeasCaptureCommon, IMeasDeskStore, IMeasGuest
     public Task UpsertAllowanceReasonAsync(ICommandTransaction tx, string code, string label, bool active, CancellationToken ct = default) => No<Task>();
     public Task<MeasBookingExtraView?> BookingExtraAsync(ICommandTransaction tx, long reservationId, CancellationToken ct = default) => No<Task<MeasBookingExtraView?>>();
     public Task UpsertBookingExtraAsync(ICommandTransaction tx, long reservationId, string? bookedType, string? upgrade, int? approver, CancellationToken ct = default) => No<Task>();
-    public Task<bool> InsertBookingExtraLogAsync(ICommandTransaction tx, string clientId, long reservationId, string? item, bool waived, string? waiveReason, CancellationToken ct = default) => No<Task<bool>>();
+    public Task<bool> InsertBookingExtraLogAsync(ICommandTransaction tx, string clientId, long reservationId, string? item, bool waived, string? waiveReason, long? chargeId = null, long? amountPaise = null, CancellationToken ct = default) => No<Task<bool>>();
     public Task<MeasPreferenceRow?> PreferenceAsync(ICommandTransaction tx, string customerKey, CancellationToken ct = default) => No<Task<MeasPreferenceRow?>>();
     public Task UpsertPreferenceAsync(ICommandTransaction tx, string customerKey, MeasPreferenceRow row, CancellationToken ct = default) => No<Task>();
     public Task<bool> InsertPreferenceLogAsync(ICommandTransaction tx, string clientId, string customerKey, string action, string? detail, int? approvedBy, CancellationToken ct = default) => No<Task<bool>>();

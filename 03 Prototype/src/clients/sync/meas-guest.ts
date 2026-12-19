@@ -15,6 +15,9 @@ export const measGuest:SyncArea={
     {type:'MEAS_SURVEY_ADD',reload:['measX'],async send(c:CommandCtx){const k=c.cmd as Record<string,unknown>;
       await c.api.command('MeasSurveyAdd',{clientId:text(k.id)||c.key,via:text(k.via),booking:text(k.booking)||undefined,overall:num(k.overall),cleanliness:num(k.cleanliness),
         staff:num(k.staff),value:num(k.value),breakfast:num(k.breakfast),recommend:num(k.recommend),comment:text(k.comment)||undefined,consent:k.consent===true});}},
+    // SF3-C2 qrsurvey: the Owner / Manager makes the room cards (one token per room; rotate = renew named rooms).
+    {type:'MEAS_SURVEY_CARDS_ISSUE',reload:['measX'],async send(c:CommandCtx){const r=Array.isArray(c.cmd.rotate)?(c.cmd.rotate as unknown[]).map(text).filter(Boolean):[];
+      await c.api.command('MeasSurveyCardsIssue',{rotateRooms:r});}},
     {type:'MEAS_REVIEW_SAVE',reload:['measX'],async send(c:CommandCtx){const k=c.cmd as Record<string,unknown>;
       await c.api.command('MeasReviewSave',{month:text(k.month),platform:text(k.platform),count:num(k.count),avgScore:num(k.avgScore),score12m:num(k.score12m),
         responded:num(k.responded),themes:text(k.themes)||undefined});}},
@@ -23,5 +26,7 @@ export const measGuest:SyncArea={
     {type:'MEAS_ROOTCAUSE_SET',reload:['measX'],async send(c:CommandCtx){await c.api.command('MeasRootCauseSet',{complaint:text(c.cmd.complaint),code:text(c.cmd.code)});}},
     {type:'MEAS_LOYALTY_SET',reload:['measX'],async send(c:CommandCtx){await c.api.command('MeasLoyaltySet',{customer:text(c.cmd.customer),tag:text(c.cmd.tag)});}},
   ],
-  unmapped:{},
+  unmapped:{
+    MEAS_SURVEY_PUBLIC:'SF3-C2: the guest page of the production build does not use the staff command path at all: it posts the anonymous POST /public/survey (rate-limited, switch meas.survey.qrPublic, QrSurveyEndpoints.cs). This command is the demo twin.',
+  },
 };

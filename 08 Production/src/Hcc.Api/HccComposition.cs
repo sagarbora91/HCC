@@ -54,6 +54,7 @@ public static class HccComposition
         services.AddHccMessaging();                      // W2-10 messaging (simulated sending)
         services.AddHandoverModule();                    // W2-11 shift handover
         services.AddYieldModule();                       // W2-12 yield & tariffs
+        services.AddSingleton<Hcc.Application.Yield.IYieldRealCurve>(sp => new Hcc.Reporting.Reports.MeasRevenue.SqlYieldRealCurve(sp.GetRequiredService<Hcc.Infrastructure.SqlServer.SqlPlatform>(), sp.GetService<Hcc.Application.Configuration.ISettingsReader>(), sp.GetService<TimeProvider>())); // SF3-YIELDTEST: real demand curve behind yld.useRealCurve (default OFF)
         services.AddGuestServicesModule();               // W2-9 guest services
         services.AddPayrollModule();                     // W2-2 payroll and leave
         services.AddSetupModule();                       // W3-b first-time hotel setup (loopback, empty install only)
@@ -489,6 +490,7 @@ public static class HccComposition
         // F12-SETTINGS
         // F12-SETTINGS end
         // F12-CAP-DESK
+        api.MapQrSurveyEndpoints();      // SF3-C2 qrsurvey: public survey route (off by default) + the card command
         api.MapMeasCaptureEndpoints();   // F12 f12-int-cap: POST /commands/<MEAS capture> (RequireHccMeasurement) + GET /meas/captures
         // F12-CAP-DESK end
         // F12-CAP-HK

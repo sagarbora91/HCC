@@ -12,6 +12,9 @@ public static class YieldSettings
 {
     public const string ProposalHoursKey = "yld.proposalHours";
 
+    /// <summary>SF3-YIELDTEST (MEAS owner answer 4): Owner-only boolean in the 'measure' group (declared by <see cref="MeasurementCatalogue"/>), default OFF. ON = the real demand curve drives the suggested rates.</summary>
+    public const string UseRealCurveKey = "yld.useRealCurve";
+
     public const int DefaultProposalHours = 24;
 
     public static ISettingsProvider Provider { get; } = new SettingsProvider("yield", ConfigGroupIds.Rooms,

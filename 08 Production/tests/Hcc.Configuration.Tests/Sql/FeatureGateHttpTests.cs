@@ -44,7 +44,7 @@ public sealed class FeatureGateHttpTests(ConfigDatabase db) : IClassFixture<Conf
         [FeatureIds.CashBook] = ["LockCashBookDay", "ReopenCashBookDay"],
         [FeatureIds.CounterBills] = ["IssueCounterBill", "RequestCounterBillVoid"],
         [FeatureIds.Handover] = ["SaveHandoverTemplate", "ToggleHandoverTemplate", "TickChecklistItem", "SubmitChecklistRun", "ReopenChecklistRun", "SubmitHandoverNote", "AcknowledgeHandoverNote", "CompleteCarryItem"],
-        [FeatureIds.Crm] = ["ProposeCustomerMerge", "DecideCustomerMerge", "AddCustomerTag", "RemoveCustomerTag", "AddCustomerNote", "SetCustomerPreferences", "SetCustomerConsent"],
+        [FeatureIds.Crm] = ["ProposeCustomerMerge", "DecideCustomerMerge", "DismissCustomerMergePair", "ReverseCustomerMergeDismissal", "AddCustomerTag", "RemoveCustomerTag", "AddCustomerNote", "SetCustomerPreferences", "SetCustomerConsent"],
         [FeatureIds.Yield] = ["SaveYieldPlan", "SaveYieldSeason", "SetYieldDayOfWeek", "SaveYieldOccupancyRule", "SetYieldGuardrails", "SaveYieldRestriction", "SetYieldOverride", "SetYieldForecast", "PublishYieldTariffs", "ProposeYieldPublish", "DecideYieldProposal"],
         [FeatureIds.Purchases] = ["RecordVendorPayment", "VoidVendorPayment", "RecordExpenseReturn", "ReallocateVendorPayment"],
         [FeatureIds.AssetRegister] = ["SetAssetPutToUse", "DisposeFixedAsset"],

@@ -1,12 +1,13 @@
 // F12 MEAS · cap-desk command handlers (MEAS-CONTRACT §2). Command types start with 'MEAS_'. Each command first checks the switch and refuses
 // MEAS_OFF; idempotent on the client key (execute); audited through the returned detail text. Folio items UPG / LCO1 / LCO2 go through the
-// existing CHARGE handler only (no folio money logic here).
+// folio posting path only (chargeAtSlab in folio.ts: SF3-B2 — the room's GST slab, never 18 %).
 import type {Handler,Kit} from '../commands';
 import {HccError} from '../../../domain/errors';
 import type {MeasState,TurnawayReason} from '../../../domain/streams/measure-types';
-import {MD_KEY,MD_ERR_OFF,MD_ITEMS,TURNAWAY_REASONS,mdOn,mdLeadDays,mdAllowanceReasons,mdLateCheckoutItem,type MdItemCode} from '../../../domain/streams/turnaway';
+import {MD_KEY,MD_ERR_OFF,MD_ITEMS,TURNAWAY_REASONS,mdOn,mdLeadDays,mdAllowanceReasons,mdLateCheckoutItem,mdFeeDefault,mdUpsellSlab,MD_NO_FEE_UPG,MD_NO_FEE_LCO,MD_LCO_HALF_DAY_MSG,type MdItemCode} from '../../../domain/streams/turnaway';
+import {deskHalfDayLive} from '../../../domain/streams/desk-fields';
 import {customerIndex} from '../../../domain/streams/customers';
-import {handlers as folio} from './folio';
+import {chargeAtSlab} from './folio';
 import {money} from '../../../domain/money';
 
 const DATE=/^\d{4}-\d{2}-\d{2}$/;
@@ -89,8 +90,11 @@ const MEAS_BOOKING_EXTRA_SET:Handler=k=>{
       assert(cmd.upgrade==='paid'||cmd.upgrade==='free','Say whether the upgrade is paid or free.');
       const t=s.rooms.find(r=>r.id===x.room)?.type;assert(cur.bookedType&&t&&cur.bookedType!==t,'The assigned room type is the same as the booked type: nothing to upgrade.');
       if(cmd.upgrade==='paid'){
-        assert(Number.isSafeInteger(cmd.amount)&&cmd.amount>0,'Enter the upgrade charge in paise.');
-        notes.push(folio.CHARGE({...k,cmd:{...cmd,type:'CHARGE',id:x.id,label:`${MD_ITEMS.UPG.code} · ${MD_ITEMS.UPG.label} ${cur.bookedType} to ${t}`,amount:cmd.amount,gst:'other'}}));
+        // SF3-B2: amount typed (paise, before GST) or the Master default; empty master + nothing typed is refused, never posted as Rs 0
+        const amount=cmd.amount===undefined||cmd.amount===null?mdFeeDefault(s,'UPG'):cmd.amount;
+        assert(Number.isSafeInteger(amount)&&(amount as number)>0,cmd.amount===undefined||cmd.amount===null?MD_NO_FEE_UPG:'Enter the upgrade charge in paise.');
+        const slab=mdUpsellSlab(s,x,'UPG');
+        notes.push(chargeAtSlab(k,{label:`${MD_ITEMS.UPG.code} · ${MD_ITEMS.UPG.label} ${cur.bookedType} to ${t}`,amount:amount as number,taxBps:slab.bps})+` · GST ${slab.bps/100} % (room slab, night ${slab.night}, tariff ${money(slab.tariff)})`);
         cur.upgrade='paid';
       }else{
         const ap=role(k)==='Manager'||role(k)==='Owner'?k.uid:approverOf(k,cmd.approver,['Manager','Owner']);
@@ -106,7 +110,11 @@ const MEAS_BOOKING_EXTRA_SET:Handler=k=>{
         assert(text(cmd.reason).length>=3,'Write the reason for the waiver.');
         notes.push(`${item} waived by ${k.uid}: ${text(cmd.reason)}`);
       }else{
-        notes.push(folio.CHARGE({...k,cmd:{...cmd,type:'CHARGE',id:x.id,label:`${item} · ${def.label}`,amount:(def as {amount:number}).amount,gst:'other'}}));
+        const amount=cmd.amount===undefined||cmd.amount===null?mdFeeDefault(s,item):cmd.amount;
+        assert(Number.isSafeInteger(amount)&&(amount as number)>0,cmd.amount===undefined||cmd.amount===null?MD_NO_FEE_LCO:'Enter the late check-out charge in paise.');
+        assert(!deskHalfDayLive(x),MD_LCO_HALF_DAY_MSG,'INVALID_TRANSITION');
+        const slab=mdUpsellSlab(s,x,item);
+        notes.push(chargeAtSlab(k,{label:`${item} · ${def.label}`,amount:amount as number,taxBps:slab.bps})+` · GST ${slab.bps/100} % (room slab, night ${slab.night}, tariff ${money(slab.tariff)})`);
       }
     }
   }
