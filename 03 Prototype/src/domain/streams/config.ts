@@ -30,6 +30,7 @@ import {yldSlice,yldPct,YLD_ROUND_OPTIONS} from './yield';
 import {aiDirtyHours} from './assistant';
 import {gsvSettings,GSV_REQUEST_TYPES} from './services';
 import {deskSettingDefs} from './desk-fields'; // LF-DESK
+import {mdSettingDefs} from './turnaway'; // SF3-B2
 import {rmdSettingDefs} from './reminders'; // LF-ALERTS
 import {posSlice} from './pos';
 import {hrRatesFor,hrRatesDefaultFrom,hrMonthLabel,hrSettingDefs,hrSettingValue,hrLeavePolicy,type HRRates,type HRSettingDef} from './staff';
@@ -448,6 +449,7 @@ export function cfgImportPlan(s:State,uid:string,data:unknown):CfgImportPlan{
     if(!def){plan.skipped.push({key,reason:'Not in this registry'});continue;}
     if(def.secret){plan.skipped.push({key,reason:'Secrets are never imported'});continue;}
     if(!def.editable){plan.skipped.push({key,reason:'Not configurable'});continue;}
+    if(raw===undefined&&cfgValueOn(s,key)===undefined){plan.unchanged++;continue;} // SF3-B2: a setting with no value (the empty fee masters) exports as 'not set' and imports as unchanged
     const v=cfgClean(def,raw);
     const err=cfgValidate(s,def,v);if(err){plan.errors.push(`${def.label}: ${err}`);continue;}
     if(same(cfgValueOn(s,key,def.effectiveMode==='nextDay'?addDays(s.date,1):s.date),v)&&!cfgScheduled(s,key).length){plan.unchanged++;continue;}
@@ -529,6 +531,7 @@ function builtins(){
     {key:'fd.noShowTime',label:'No-show cut-off',type:'time',default:'23:00',unit:'HH:mm (IST)',effective:'nextDay',help:'Confirmed arrivals not checked in by this time may be marked no-show.',affects:'Arrivals from the next business day.'},
   ]});
   registerSettingsGroup({id:'lf-alerts',group:'frontdesk',defs:rmdSettingDefs}); // LF-ALERTS (contract §9.2)
+  registerSettingsGroup({id:'sf3-upsell-fee',group:'frontdesk',defs:mdSettingDefs}); // SF3-B2: paid upgrade / late check-out default fees, EMPTY in every seed (D-2)
   registerSettingsGroup({id:'lf-desk',group:'frontdesk',defs:deskSettingDefs}); // LF-DESK (contract §8): purpose, Form C, check-out basis, grace, half day
   registerSettingsGroup({id:'gsv-sla',group:'frontdesk',defs:()=>[
     ...GSV_REQUEST_TYPES.map(t=>({key:'gsv.sla.'+t,label:'Guest request SLA · '+t,type:'integer' as const,min:5,max:480,suffix:'min',unit:'minutes',help:'Guest Services marks requests late after this.',
