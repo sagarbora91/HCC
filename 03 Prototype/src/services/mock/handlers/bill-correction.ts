@@ -11,6 +11,8 @@ import {fdmAllocate} from '../../../domain/streams/frontdesk-master';
 import {sfIsSplit,sfView,sfFolio,sfCmdFolio,sfStayInvoiceNo,sfFolioLetter,SF_PRIMARY} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN; SF2B-INV
 import {sfFail} from './folio-split'; // F8-SF-DOMAIN
 import {sfPairPartner,SF_CAP_BILL_CORRECTION_TEXT} from '../../../domain/streams/folio-cap'; // SF2B-CAP
+import {csFail} from './comp-stay';
+import {isCompNight,CS_TEXT} from '../../../domain/streams/comp-stay'; // SF3-C1
 import {blcNightOf,blcPreview,blcRefusal,blcLive,blcInvoiceDate,blcState} from '../../../domain/streams/bill-correction';
 
 /** SF2B-INV: the folio a bill correction names (cmd.folio letter or cmd.folioSeq 1..4, default A); undefined on a single-folio stay (today's path). */
@@ -42,6 +44,8 @@ const BILL_CORRECTION_REQUEST:Handler=k=>{
   const refusal=blcRefusal(s,xv,fol);if(refusal)fail(/s\.34/.test(refusal)?'DAY_CLOSED':'INVALID_TRANSITION',refusal);
   const reason=String(cmd.reason??'').trim();assert(reason,'A reason is required.');
   capGuard(x!,xv,cmd.changes); // SF2B-CAP
+  // SF3-C1 fix S3 (DEC-266): a room rate cannot be corrected on a night that was complimentary; same code and words as the server (BillCorrectionService)
+  for(const ch of Array.isArray(cmd.changes)?cmd.changes:[])if(ch?.kind==='room-rate'&&xv.lines.some(l=>isCompNight(xv,l)&&blcNightOf(l)===ch.night))csFail('INVALID_TRANSITION','COMP_BILL_CORRECTION',CS_TEXT.COMP_BILL_CORRECTION);
   const p=blcPreview(s,xv,cmd.changes);if('error' in p)fail('VALIDATION',p.error);
   const pv=p as Exclude<typeof p,{error:string}>;
   const a:Approval={id:k.id('APR'),booking:x!.id,actor:uid,version:x!.version,status:'Pending',expiresAt:folioExpiresAt(s.clock),amount:Math.abs(pv.delta),

@@ -9,6 +9,7 @@ import {MEAS_ALLOWANCE_DEFAULTS} from '../../fixtures/ext/meas-desk';
 import {nights,addDays} from '../money';
 import {gstForRoomNight} from '../gst';
 import {catPlanNightLine} from './catalogue';
+import {csNightOn} from './comp-stay'; // SF3-C1
 
 /** Switch keys of the desk captures (contract §1.2). */
 export const MD_KEY={turnaway:'meas.daily.regrets',walked:'meas.rev.overbooking',allowance:'meas.daily.adjustments',extra:'meas.guest.upsell',preference:'meas.guest.preferences'} as const;
@@ -64,7 +65,7 @@ export function mdNightSlab(s:State,b:Booking,night:string):{tariff:number;bps:n
   // SF3-C1 (DEC-266, owner default 3): a complimentary night (Rs 0, 0 %, a memo) is charged on at the slab of the night's AGREED rate (its memo), never at the free line's 0 %. Server twin: ComplimentaryNightPosting.MemoOfNightAsync.
   if(live.length&&live.every(l=>l.amount===0&&l.memo!==undefined)){const tariff=live.reduce((a,l)=>a+(l.memo??0),0);return {tariff,bps:gstForRoomNight(s,night,tariff).bps};}
   if(live.length)return {tariff:live.reduce((a,l)=>a+l.amount,0),bps:[...live].sort((x,y)=>y.amount-x.amount)[0].taxBps};
-  const plan=catPlanNightLine(s,b,night),tariff=b.rate+(plan?.planBundled?plan.amount:0);
+  const plan=catPlanNightLine(s,b,night),tariff=b.rate+(plan?.planBundled&&!csNightOn(b,night)?plan.amount:0); // SF3-C1: a free night's plan is a stand-alone food line, no bundled add-on
   return {tariff,bps:gstForRoomNight(s,night,tariff).bps};
 }
 /** GST slab of the charge: the night's own slab (mdNightSlab, DEC-069). */

@@ -117,7 +117,7 @@ public sealed class SqlStayComplimentaryStore(SqlConnectionFactory connections) 
     {
         await using var cmd = Sql(tx).Command("""
             SELECT TOP (1) CASE WHEN kind = 'set' THEN record_id END
-              FROM gst.stay_complimentary WHERE reservation_id = @r AND from_date <= @n ORDER BY from_date DESC, record_id DESC;
+              FROM gst.stay_complimentary WHERE reservation_id = @r AND from_date <= @n ORDER BY record_id DESC; -- SF3-C1 fix B1: the LAST APPROVED record whose from-date has come decides (as the prototype and StayComplimentaryRules.NightOn)
             """);
         P(cmd, "@r", SqlDbType.BigInt, reservationId);
         P(cmd, "@n", SqlDbType.Date, night.ToDateTime(TimeOnly.MinValue));

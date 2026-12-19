@@ -203,7 +203,9 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
             var rate = (agreed is null ? null : (await agreed.GetAsync(tx, caller.PropertyId, reservationId, night, ct).ConfigureAwait(false))?.RatePaise)
                 ?? (await store.ReservationNightlyRateAsync(tx, reservationId, ct).ConfigureAwait(false))?.Value
                 ?? throw new HccException(HccErrorCode.INVALID_TRANSITION, "This stay has no agreed rate for that night. Amend the reservation to price it.");
-            var bundled = bundles is null ? Paise.Zero : await bundles.BundledAddOnAsync(tx, f.FolioId, night, ct).ConfigureAwait(false);
+            // SF3-C1 fix S2: a free night's plan is a stand-alone food line (CatalogueCommands), so no bundled add-on raises the room slab of a free night
+            var freeNight = complimentary is not null && await complimentary.IsFreeNightAsync(tx, reservationId, night, ct).ConfigureAwait(false);
+            var bundled = bundles is null || freeNight ? Paise.Zero : await bundles.BundledAddOnAsync(tx, f.FolioId, night, ct).ConfigureAwait(false);
             tariff = rate;
             g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(rate) + bundled, ct).ConfigureAwait(false);
         }

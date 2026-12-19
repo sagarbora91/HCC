@@ -47,6 +47,11 @@ export async function register({test,M,assert}){
   test(T+'readers: occupancy counts the night, ADR excludes it (control stay K keeps 2,000.00), Comps = 1, zero-rate study lists one Complimentary event with approver, reason and memo, inventory row has approver',()=>{
     let {s,id}=stay(seed(),'106',300000);const k=stay(s,'107',200000,3,'Control Guest');s=k.s;const kid=k.id;
     s=execute(s,'manager',MARK(id));
+    // fix S5 (twin of the server readers test): ONE definition = the POSTED free nights. Marked on the arrival day before the night is posted, nothing is free yet: no Comps, no exceptions row, no study row
+    {const d0=s.date,pre=rooms(s,id,kid);
+      assert.equal(M.flashKpis(pre,d0).find(x=>x.kpi.startsWith('Comps')).actual,0,'before the night posts: Comps 0');
+      assert.equal(M.inventoryRows(s,d0,d0).filter(r=>r.cells.kind==='complimentary').length,0,'before the night posts: no exceptions row');
+      assert.ok(!(M.runReport(s,'owner','rpt.study.zero-rate-complimentary',{},{all:true}).sections.find(x=>x.key==='complimentary-stays')?.rows??[]).some(r=>r.cells.stay===id),'before the night posts: no study row');}
     s=execute(s,'owner',{type:'NIGHT_POST'});
     const only=rooms(s,id,kid),d=s.date;
     const kpi=n=>M.flashKpis(only,d).find(x=>x.kpi.startsWith(n)).actual;
@@ -62,7 +67,7 @@ export async function register({test,M,assert}){
     const tbl=run.sections.find(x=>x.key==='complimentary-stays');
     assert.ok(tbl,'the complimentary-stays table is present when a complimentary stay exists');
     const row=tbl.rows.find(r=>r.cells.stay===id);assert.ok(row,'the stay is listed');
-    assert.deepEqual([row.cells.approver,row.cells.reason,row.cells.nights,row.cells.memo],['manager',WHY,3,900000]);
+    assert.deepEqual([row.cells.approver,row.cells.reason,row.cells.nights,row.cells.memo],['manager',WHY,3,300000],'nights = the stay\'s nights, memo = the POSTED free nights (tonight only)');
     assert.ok(!tbl.rows.some(r=>r.cells.stay===kid),'the control stay is not listed');
     const inv=M.inventoryRows(s,d,d).filter(r=>r.cells.kind==='complimentary');
     assert.equal(inv.length,1);assert.equal(inv[0].cells.room,'106');assert.equal(inv[0].cells.exception,'','an approved stay is not red');
@@ -286,5 +291,105 @@ export async function register({test,M,assert}){
       assert.equal(msgOf(()=>execute(p,uid,{type:'APPROVAL',id:a.id,approve:true})),'A complimentary stay is approved by a Manager or the Owner.',effect);
       assert.equal(bk(p,id).complimentary,undefined,effect+': nothing changed');
     }
+  });
+
+  // ───────── fix round 1 (Opus audit): B1, S3, S4, notes ─────────
+  const nightPost=s=>{s=execute(s,'owner',{type:'NIGHT_POST'});s=structuredClone(s);s.closedDates.push(s.date);s.date=addDays(s.date,1);return s;}; // post tonight, close it, open the next business day
+  test(T+'[B1] the LAST APPROVED record decides a night, not the latest from-date: "from tomorrow" then "stop from tonight" charges tomorrow; "free, stop from tomorrow, free again from tonight" frees tomorrow',()=>{
+    // sequence 1: set (from the next night), then revoke (tonight and later)
+    let {s,id}=stay(seed(),'106',300000);const d0=s.date,d1=addDays(d0,1);
+    s=execute(s,'manager',MARK(id,{scope:'next'}));
+    assert.deepEqual(bk(s,id).complimentaryLog.map(r=>[r.kind,r.from]),[['set',d1]]);
+    s=execute(s,'manager',REVOKE(id));
+    assert.deepEqual(bk(s,id).complimentaryLog.map(r=>[r.kind,r.from]),[['set',d1],['revoke',d0]],'both records, in approval order');
+    assert.equal(M.csNightOn(bk(s,id),d1),false,'the stop (approved later, from tonight) decides tomorrow');
+    s=nightPost(s);s=execute(s,'owner',{type:'NIGHT_POST'});
+    const nights=roomLines(bk(s,id)).filter(l=>live(bk(s,id),l));
+    assert.deepEqual(nights.map(l=>[l.date,l.amount,l.memo]),[[d0,300000,undefined],[d1,300000,undefined]],'both nights are charged');
+    // sequence 2: set tonight, revoke from tomorrow, set again from tonight: the LAST record (set) frees tomorrow too
+    let c=stay(seed(),'107',300000);const e0=c.s.date,e1=addDays(e0,1);
+    c.s=execute(c.s,'manager',MARK(c.id));
+    c.s=execute(c.s,'manager',REVOKE(c.id,{scope:'next'}));
+    assert.equal(M.csNightOn(bk(c.s,c.id),e0),true);assert.equal(M.csNightOn(bk(c.s,c.id),e1),false,'stopped from tomorrow');
+    c.s=execute(c.s,'manager',MARK(c.id));
+    assert.deepEqual(bk(c.s,c.id).complimentaryLog.map(r=>[r.kind,r.from]),[['set',e0],['revoke',e1],['set',e0]]);
+    assert.equal(M.csNightOn(bk(c.s,c.id),e1),true,'the last approved record (set from tonight) decides tomorrow');
+    c.s=nightPost(c.s);c.s=execute(c.s,'owner',{type:'NIGHT_POST'});
+    assert.deepEqual(roomLines(bk(c.s,c.id)).filter(l=>live(bk(c.s,c.id),l)).map(l=>[l.date,l.amount]),[[e0,0],[e1,0]],'both nights free');
+  });
+
+  test(T+'[S4] a locked accounting day, GST month or financial year refuses the request (COMP_LOCKED_PERIOD) with the words; the unlocked control passes',()=>{
+    const {s:s0,id}=stay(seed(),'106',300000);
+    const lockDay=(s,date)=>{s=structuredClone(s);s.accountingX={...(s.accountingX??{}),locks:{...(s.accountingX?.locks??{}),[date]:{date,lockedAt:'2026-01-01T00:00:00',lockedBy:'owner',vouchers:[],debit:0,credit:0,count:0}}};return s;};
+    const lockFy=(s,fy)=>{s=structuredClone(s);s.accYearX={years:[{fy,status:'locked'}],carryForwards:[]};return s;};
+    const d=s0.date;
+    assert.equal(bk(execute(s0,'manager',MARK(id)),id).complimentary.kind,'set','control: unlocked passes');
+    const a=lockDay(s0,d);
+    assert.equal(reason(()=>execute(a,'manager',MARK(id))),'COMP_LOCKED_PERIOD');
+    assert.equal(msgOf(()=>execute(a,'manager',MARK(id))),`The change is booked on ${d}, which is in a locked accounting day or GST month. Unlock it first (Owner), then try again.`);
+    const f=lockFy(s0,M.accFyOfDate(d));
+    assert.equal(reason(()=>execute(f,'manager',MARK(id))),'COMP_LOCKED_PERIOD');
+    assert.match(msgOf(()=>execute(f,'manager',MARK(id))),/locked financial year \d{4}-\d{2}\. Unlock it first/);
+    assert.equal(bk(a,id).complimentary,undefined,'nothing was recorded');
+  });
+
+  test(T+'[S4] a capped night (company folio B pays up to a cap, folio A the rest) marked complimentary: BOTH halves are reversed on their own folios and the night is ONE Rs 0 line on folio A',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro Ltd (fictional)',gstin:'27AAPFU0939F1ZV',city:'Latur',creditLimit:90000000});const co=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'BOOK',guest:'Cap Guest (fictional)',room:'106',arrival:s.date,departure:addDays(s.date,2),people:1});
+    const id=s.bookings.at(-1).id;s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s={...s,bookings:s.bookings.map(b=>b.id===id?{...b,rate:800000}:b)};
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes:['room'],reason:'Company pays',capPerNight:500000});
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    const d=s.date,before=bk(s,id).lines.filter(l=>l.kind==='room'&&l.date===d&&!l.reversalOf);
+    assert.deepEqual(before.map(l=>l.amount).sort((a,b)=>a-b),[300000,500000],'control: the night is a cap line (company) plus a rest line (guest)');
+    s=execute(s,'manager',MARK(id));
+    const b=bk(s,id);
+    assert.equal(b.lines.filter(l=>l.reversalOf).length,4,'both halves of both posted nights are reversed (company share on B, guest share on A)');
+    assert.equal(b.lines.filter(l=>l.reversalOf&&l.folio==='B').length,2);
+    const liveNights=b.lines.filter(l=>l.kind==='room'&&live(b,l));
+    assert.equal(liveNights.length,2,'one live line per night');
+    assert.ok(liveNights.every(l=>l.amount===0&&l.taxBps===0&&l.folio==='A'&&l.memo===800000),'each night is ONE Rs 0 line on folio A with the agreed rate as memo');
+    assert.equal(totals(M.sfView(b,'B')).net,0,'the company folio shows nothing for the free nights');
+    assert.equal(totals(M.sfView(b,'A')).net,0,'and folio A is Rs 0 too: no half of a night is left live');
+  });
+
+  test(T+'[S3] a bill correction of a free night\'s room rate is refused with COMP_BILL_CORRECTION and the same words as the server; an ordinary night still corrects (control)',()=>{
+    const departed=comp=>{
+      let {s,id}=stay(seed(),'106',300000,1);if(comp)s=execute(s,'manager',MARK(id));
+      s=execute(s,'owner',{type:'POST_NIGHTS',id});s=execute(s,'owner',{type:'CHARGE',id,label:'Laundry',amount:50000,gst:'laundry'});
+      s=execute(s,'cashier',{type:'PAYMENT',id,amount:totals(bk(s,id)).balance,method:'UPI',kind:'payment',reference:'DEMO-UPI'});
+      return {s:execute(s,'owner',{type:'CHECKOUT',id}),id};
+    };
+    const REQ=(id,night,newRate)=>({type:'BILL_CORRECTION_REQUEST',booking:id,reason:'Wrong rent for the night',changes:[{kind:'room-rate',night,newRate}]});
+    const f=departed(true),n=f.s.bookings.find(b=>b.id===f.id).arrival;
+    assert.equal(reason(()=>execute(f.s,'reception',REQ(f.id,n,150000))),'COMP_BILL_CORRECTION');
+    assert.equal(codeOf(()=>execute(f.s,'reception',REQ(f.id,n,150000))),'INVALID_TRANSITION');
+    assert.equal(msgOf(()=>execute(f.s,'reception',REQ(f.id,n,150000))),'This night was complimentary. Its approval is the record: revoke the complimentary stay first, or raise a credit note for any extra charge.');
+    const o=departed(false),on=o.s.bookings.find(b=>b.id===o.id).arrival;
+    assert.equal(execute(o.s,'reception',REQ(o.id,on,250000)).approvals.at(-1).kind,'bill-correction','control: an ordinary night is corrected through the Owner\'s approval');
+  });
+
+  test(T+'[S4] contract golden: a stay that shifts room is charged all three nights, Rs 9,000.00 + tax Rs 450.00, and the old room has no free night or zero-rate event',()=>{
+    let {s,id}=stay(seed(),'106',300000);
+    s=nightPost(s);
+    s=execute(s,'owner',{type:'MOVE',id,room:'107',departure:bk(s,id).departure,reason:'air conditioner failed'});
+    s=nightPost(s);s=execute(s,'owner',{type:'NIGHT_POST'});
+    const b=bk(s,id),rl=roomLines(b).filter(l=>live(b,l));
+    assert.deepEqual([rl.length,rl.reduce((a,l)=>a+l.amount,0),totals(b).tax,totals(b).net],[3,900000,45000,900000]);
+    assert.ok(rl.every(l=>l.amount===300000&&l.taxBps===500&&l.memo===undefined),'every night charged at 5 %, none free');
+    assert.equal(b.complimentary,undefined);
+    const ev=M.runReport(s,'owner','rpt.study.zero-rate-complimentary',{},{all:true}).sections.find(x=>x.key==='zero-events');
+    assert.ok(!ev.rows.some(r=>r.cells.stay===id),'no zero-rate event');
+  });
+
+  test(T+'[note N2] no booking path accepts a typed Rs 0 rate: the quote prices from the tariff or the guest\'s agreed rate (> 0); exactly Rs 0 is refused on a rate change, a move and an extension (control: Rs 1 is judged by CTL-01, not by this rule)',()=>{
+    const s0=seed();
+    let s=execute(s0,'owner',{type:'BOOK',guest:'Typed Rate Guest',room:'106',arrival:s0.date,departure:addDays(s0.date,2),people:1,rate:0});
+    assert.ok(bk(s,s.bookings.at(-1).id).rate>0,'a typed rate of 0 at booking is ignored: the booking is priced from the tariff, never at Rs 0');
+    const {s:st,id}=stay(seed(),'107',300000);
+    assert.equal(reason(()=>execute(st,'owner',{type:'STAY_RATE_CHANGE',id,rate:0,people:1,scope:'today-next',reason:'make it free'})),'COMP_USE_COMPLIMENTARY');
+    assert.equal(reason(()=>execute(st,'owner',{type:'MOVE',id,room:'105',departure:bk(st,id).departure,reason:'noise',rate:0})),'COMP_USE_COMPLIMENTARY');
+    assert.equal(reason(()=>execute(st,'owner',{type:'MOVE',id,room:'107',departure:addDays(bk(st,id).departure,1),reason:'one more night',rate:0})),'COMP_USE_COMPLIMENTARY');
   });
 }

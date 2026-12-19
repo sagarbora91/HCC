@@ -246,6 +246,28 @@ public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
     }
 
     [Fact]
+    public async Task SF3_COMPSTAY_fix_S4_a_Cashier_or_a_request_only_approver_who_did_not_file_the_request_cannot_decide_it_COMP_APPROVER_and_nothing_is_written()
+    {
+        // the audit's probe: the generic DecideApproval step has no permission of its own, so the handler's PERM-APR-001 check is the only lock between Reception's request and a Cashier
+        var rig = NewRig();
+        var (rid, fa) = await StayAsync();
+        var req = (await rig.Svc.MarkAsync(Ctx(StayComplimentaryService.OpMark, Who.Reception), Mark(rid), Ct)).Value;
+        Assert.Equal("PendingApproval", req.Status);
+        var version = (await db.Queries.GetFolioAsync(db.As(Who.Owner), fa, Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId).Version;
+        foreach (var who in new[] { Who.Cashier, Who.RequestOnlyApprover })
+        {
+            Assert.Equal("COMP_APPROVER", await ReasonOf(() => rig.Billing.DecideApprovalAsync(db.As(who), BillingDb.Key(), new DecideApprovalRequest(req.ApprovalId, true, null, version), Ct)));
+            Assert.Equal("COMP_APPROVER", await ReasonOf(() => rig.Billing.DecideApprovalAsync(db.As(who), BillingDb.Key(), new DecideApprovalRequest(req.ApprovalId, false, "no", version), Ct))); // nor reject
+        }
+
+        Assert.Equal(0, await RecordsAsync(rid));
+        Assert.Equal("Pending", (string)(await db.ScalarAsync("SELECT status FROM bill.approval WHERE approval_id = @a", ("@a", SqlDbType.BigInt, req.ApprovalId)))!);
+        // positive control: the Manager decides it
+        Assert.Equal("Executed", (await rig.Billing.DecideApprovalAsync(db.As(Who.Manager), BillingDb.Key(), new DecideApprovalRequest(req.ApprovalId, true, null, version), Ct)).Value.Status);
+        Assert.Equal(1, await RecordsAsync(rid));
+    }
+
+    [Fact]
     public async Task SF3_COMPSTAY_the_Owner_who_asks_approves_in_the_same_step_decided_by_stays_empty_and_the_same_command_key_never_applies_twice()
     {
         var rig = NewRig();
@@ -569,5 +591,77 @@ public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
         await PostNightAsync(rig, rid, 0);
         var p = await UpsellAsync(rig, rid, "LCO1", 100_000);
         Assert.Equal((1800, 18_000L, 800_000L), (p.TaxBps, p.TaxPaise, p.TariffPaise));
+    }
+
+    [Fact]
+    public async Task SF3_COMPSTAY_fix_S4_golden_a_room_shift_is_a_room_change_three_nights_charged_Rs_9000_00_plus_tax_Rs_450_00_never_a_free_night()
+    {
+        // contract section 7: a stay that changes room mid-stay keeps its rate and its three charged nights; the move is not a complimentary night and not a zero-rate event.
+        // (MoveRoom itself is covered by Hcc.Stays.Tests StayChangeSqlTests; here its effect on the reservation, the new room, is applied between the nights.)
+        var rig = NewRig();
+        var type = await db.LongAsync("SELECT TOP (1) room_type_id FROM inv.room_type WHERE property_id = @p;", ("@p", SqlDbType.Int, db.PropertyId));
+        var old = await db.LongAsync("INSERT inv.room(property_id, room_no, room_type_id) OUTPUT INSERTED.room_id VALUES (@p, '105', @t);", ("@p", SqlDbType.Int, db.PropertyId), ("@t", SqlDbType.BigInt, type));
+        var neu = await db.LongAsync("INSERT inv.room(property_id, room_no, room_type_id) OUTPUT INSERTED.room_id VALUES (@p, '106', @t);", ("@p", SqlDbType.Int, db.PropertyId), ("@t", SqlDbType.BigInt, type));
+        var (rid, fa) = await StayAsync(300_000);
+        await db.ScalarAsync("UPDATE inv.reservation SET room_id = @r WHERE reservation_id = @x;", ("@r", SqlDbType.BigInt, old), ("@x", SqlDbType.BigInt, rid));
+        await PostNightAsync(rig, rid, 0);
+        await db.ScalarAsync("UPDATE inv.reservation SET room_id = @r WHERE reservation_id = @x;", ("@r", SqlDbType.BigInt, neu), ("@x", SqlDbType.BigInt, rid)); // the move
+        await PostNightAsync(rig, rid, 1);
+        await PostNightAsync(rig, rid, 2);
+
+        var nights = await LiveRoomAsync(rid);
+        Assert.Equal(3, nights.Length);
+        Assert.All(nights, n => Assert.Equal((300_000L, 500, 15_000L, (long?)null), (n.Amount, n.Bps, n.Tax, n.Memo))); // charged, 5 %, no memo
+        var folio = await rig.Queries.GetFolioAsync(db.As(Who.Owner), fa, Ct);
+        Assert.Equal((900_000L, 45_000L, 945_000L), (folio.Totals.NetPaise, folio.Totals.TaxPaise, folio.Totals.TotalPaise)); // Rs 9,000.00 + Rs 450.00
+        Assert.Null(folio.Complimentary);
+        Assert.Equal(0, await RecordsAsync(rid));
+        var no = (string)(await db.ScalarAsync("SELECT public_no FROM inv.reservation WHERE reservation_id = @r", ("@r", SqlDbType.BigInt, rid)))!;
+        var input = await new Hcc.Reporting.Analytics.SqlAnalyticsInputSource(new Hcc.Infrastructure.SqlServer.SqlPlatform(db.Options)).LoadAsync(db.PropertyId, BillingDb.Day, Ct);
+        Assert.False(input.Stays.Single(x => x.Id == no).Complimentary); // no zero-rate event for the room the guest left
+    }
+
+    private static RevokeStayComplimentaryRequest Revoke(long rid, string? scope = null) => new(rid, "guest will pay from tonight", scope);
+
+    [Fact]
+    public async Task SF3_COMPSTAY_fix_B1_the_LAST_APPROVED_record_decides_a_night_not_the_latest_from_date_both_sequences()
+    {
+        // twin of the prototype test '[B1] ...'. Sequence 1: free from tomorrow, then stopped from tonight: tomorrow must be CHARGED (the old rule ORDER BY from_date DESC kept it free).
+        var rig = NewRig();
+        var (r1, _) = await StayAsync(300_000);
+        await rig.Svc.MarkAsync(Ctx(StayComplimentaryService.OpMark, Who.Manager), Mark(r1, scope: "next"), Ct);
+        await rig.Svc.RevokeAsync(Ctx(StayComplimentaryService.OpRevoke, Who.Manager), Revoke(r1), Ct);
+        Assert.Equal(["set", "revoke"], await KindsAsync(r1));
+        await PostNightAsync(rig, r1, 0);
+        await PostNightAsync(rig, r1, 1);
+        var n1 = await LiveRoomAsync(r1);
+        Assert.Equal([(300_000L, 500), (300_000L, 500)], n1.Select(n => (n.Amount, n.Bps)).ToArray());
+        Assert.All(n1, n => Assert.Null(n.Memo));
+
+        // Sequence 2: free tonight, stopped from tomorrow, free again from tonight: the LAST record (set) frees tomorrow too.
+        var (r2, _) = await StayAsync(300_000);
+        await rig.Svc.MarkAsync(Ctx(StayComplimentaryService.OpMark, Who.Manager), Mark(r2), Ct);
+        await rig.Svc.RevokeAsync(Ctx(StayComplimentaryService.OpRevoke, Who.Manager), Revoke(r2, "next"), Ct);
+        await rig.Svc.MarkAsync(Ctx(StayComplimentaryService.OpMark, Who.Manager), Mark(r2), Ct);
+        Assert.Equal(["set", "revoke", "set"], await KindsAsync(r2));
+        await PostNightAsync(rig, r2, 0);
+        await PostNightAsync(rig, r2, 1);
+        var n2 = await LiveRoomAsync(r2);
+        Assert.Equal([(0L, 0), (0L, 0)], n2.Select(n => (n.Amount, n.Bps)).ToArray());
+        Assert.All(n2, n => Assert.Equal(300_000L, n.Memo));
+        // the record the posting uses is the same one the pure rule picks
+        Assert.True(StayComplimentaryRules.NightOn([("set", BillingDb.Day), ("revoke", BillingDb.Day.AddDays(1)), ("set", BillingDb.Day)], BillingDb.Day.AddDays(1)));
+        Assert.False(StayComplimentaryRules.NightOn([("set", BillingDb.Day.AddDays(1)), ("revoke", BillingDb.Day)], BillingDb.Day.AddDays(1)));
+    }
+
+    private async Task<string[]> KindsAsync(long rid)
+    {
+        await using var conn = await new SqlConnectionFactory(db.Options).OpenAsync(Ct);
+        await using var cmd = new SqlCommand("SELECT kind FROM gst.stay_complimentary WHERE reservation_id = @r ORDER BY record_id;", conn);
+        cmd.Parameters.Add("@r", SqlDbType.BigInt).Value = rid;
+        var list = new List<string>();
+        await using var rd = await cmd.ExecuteReaderAsync(Ct);
+        while (await rd.ReadAsync(Ct)) list.Add(rd.GetString(0));
+        return [.. list];
     }
 }

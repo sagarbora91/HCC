@@ -95,3 +95,43 @@ Server: posting hook off in `PostRoomNightAsync` (3 tests fail); memo slab off (
 - The "Make complimentary" button was only checked through the unit/integration tests and the FIT guard, not looked at on a screen in a browser; the phone note shares the same component.
 - Flash KPI label in the prototype stays "Comps (pending DEC-266)" (golden-pinned); the server already says "Comps".
 - A decision for the owner / CA: a paid late check-out on a free night is taxed at the agreed rate's slab (see above); if the owner prefers 0 %, the change is two lines (`mdNightSlab`, `MemoOfNightAsync`).
+
+
+## Fix round 1 (Opus audit `sf3-compstay-AUDIT.md`: FIX, 1 blocker, 6 should-fix, 10 notes)
+
+Merged `origin/claude/sf3` `bff8295a` first (one B2 test-file fix; no conflict). Migrations 4982-4985 only (4985 edited in place, see N9).
+
+**B1 (blocker): which record decides a night.** Fixed on both sides to ONE rule: the last APPROVED record (`record_id` order) whose from-date is on or before the night decides. Server `SqlStayComplimentaryStore.InForceRecordAsync` now `ORDER BY record_id DESC` (it was `from_date DESC, record_id DESC`); `StayComplimentaryRules.NightOn` and the prototype `csNightOn` already did this. Tests, each side, both sequences ("free from tomorrow, then stop from tonight": tomorrow charged; "free, stop from tomorrow, free again from tonight": tomorrow free): prototype `[B1]` test; server `SF3_COMPSTAY_fix_B1_...` (nights posted through the real `PostRoomNightAsync`). Mutations: prototype csNightOn back to the latest-from rule: 1 fails; server ORDER BY back to `from_date DESC`: 1 fails.
+
+**S1: GSTR-1.** Server `Gstr1Summary` skips a nil line (Rs 0, 0 %, no tax) in the rate rows, the SAC rows and the Table 12 document count; the invoice stays in the INV series (as the prototype's `nil()`). New test `Sf3CompStayGstr1Tests` (nil invoice, mixed invoice, ordinary control). Mutation (skip off): fails.
+
+**S2: bundled plan on a free night.** One behaviour on both twins: a bundled plan on a complimentary night posts as a stand-alone food line at the restaurant slab (category food, separate plan line on the primary folio's extras route), as the design's CA point 3 and the owner's "only the room is free". Server: `CatalogueCommands.PostMealPlanNightsAsync` treats a night with a complimentary record in force as not bundled (new optional `IStayComplimentaryStore` parameter, DI registered); `BillingService.PostUpsellChargeAsync` adds no bundled add-on to the slab of an unposted free night (note N1's gap), and so does the prototype `mdNightSlab`. Server test `SF3_COMPSTAY_fix_S2_...` (free night 5 % food; control night stays bundled at 18 %, room category). Mutation (free flag off): fails.
+
+**S3: bill correction of a free night.** The prototype now refuses a room-rate change on a complimentary night with `COMP_BILL_CORRECTION`, `INVALID_TRANSITION` and the server's words (`handlers/bill-correction.ts`, before `blcPreview`). Prototype test with an ordinary-night control; mutation (guard off): fails.
+
+**S4: tests for the unprotected rules.**
+- Server decision-time approver check: new test where a Cashier and a request-only approver (neither filed the request) try to approve and to reject Reception's request: `COMP_APPROVER`, status stays Pending, nothing written; the Manager then decides (control). Mutation (check removed): fails (it passed before).
+- Prototype locked-period refusal (accounting day and financial year, with the words, unlocked control). Mutation (check off): fails.
+- Prototype capped-pair mark: both halves of both posted nights reversed (2 on folio B), one live Rs 0 line per night on folio A, folios A and B net Rs 0. Mutation (rest line not reversed): fails.
+- Contract section 7 room-shift golden by numbers: prototype (MOVE after night 1, three nights charged: Rs 9,000.00, tax Rs 450.00, no free night, no zero-rate event); server (the room change applied to the reservation between the three nights: net 900,000, tax 45,000, no record, not complimentary in the study input). `MoveRoom` itself stays covered by `Hcc.Stays.Tests`.
+
+**S5: readers, one source.** Chosen: the POSTED free nights (live Rs 0 room lines with a memo row), with the approver and reason of the last approved 'set' record. Why: it is what the server readers already read, it is the money-true figure (no reader shows a free night the books do not hold), and a request pending or a mark before the night run changes nothing in the figures until the night posts. The prototype Flash Comps, inventory exceptions (row only with a posted free night, last 'set' record for approver / reason) and zero-rate study (memo = the posted nights' memo; nights column stays the stay's nights) now follow it. Twin tests of the arrival-day case: prototype (marked, not posted: Comps 0, no exceptions row, no study row; posted: all three) and server `StayComplimentaryArrivalDayReadersSqlTests` (Comps +1 only after the night posts). Mutation (flash reads the record): fails.
+
+**S6: Owner digest memo line: NOT built.** The Owner digest's Measurement block carries only red exception rows by contract (prototype `registerMeasRedRows` severity 'red', server `MeasurementDigest.Compose`); a memo line is a new informational row kind that needs its own twin on both sides and the digest goldens regenerated, which is not small. The memo value is on the folio, the inventory-exceptions report and the zero-rate study. Orchestrator: record that the owner accepts the report as the place, or give the digest line a lane.
+
+**Notes.**
+- N1: LCO/upgrade slab left as built (CA point); the one gap named (bundled add-on on an unposted free night) is closed with S2.
+- N2: test added: no booking path takes a typed Rs 0 rate (`BOOK` with rate 0 is priced from the tariff; Rs 0 refused on rate change, move and extension).
+- N3 (plan valued at `nightly_rate_paise`, may show the approver a rough figure for a per-night-priced stay; the posted lines and reports use each night's own agreed rate): not changed, noted for the owner / a later wave.
+- N4 / N5 (prototype reject path of a request-only role; dialog text by role name): not changed (UI wording / minor); listed.
+- N6 (company / group exposure counts a free night's unposted rate): lane `cap` is closed; listed for stage D.
+- N7 (prototype flash label "Comps (pending DEC-266)", golden-pinned): unchanged, orchestrator's call.
+- N8 (server daily pack shows a "room 0 %" row for a free night): not changed; decide with S1 if the daily pack should skip nil lines too.
+- N9: view `gst.v_stay_complimentary_now` kept (unused) and repaired: it now picks the last approved record per reservation (`record_id`), correlated on `reservation_id` (a record made before check-in has no `stay_id`). `CREATE OR ALTER`, idempotent; the 4985 entry in `migrations.lock.json` has the new hash (`node tools/migrations-lock.mjs` reports in step, 256 migrations). 4985 is not on `main` yet, so editing it before release is safe.
+- N10: noted, not changed (server folio read has no request time / approval id; revoke runs the D7 guard on the server only, as the stay-rate re-post does).
+
+### Counts actually run (fix round 1)
+- Prototype: `npx tsc --noEmit` clean; `npm test` **3734/3734** in four processes (part 2 was 3728; +6: B1, locked period, capped pair, bill correction, room-shift golden, typed-Rs-0 note); `npm run build` OK.
+- Server: `dotnet build Hcc.slnx` 0 warnings, 0 errors. Whole projects, all green: Billing 180/180, Meas 227/227, Stays 116/116, Invoices 66/66, Accounting 331/331 (B2's ledger test is green after `bff8295a`), Closing 119/119, Reporting 267/267, Catalogue 16/16 (touched: the S2 test and the optional constructor parameter), Integration 130/130 (including the HTTP test of part 2).
+- Mutation checks of this round (each reverted): server B1 (ORDER BY back to `from_date DESC`: 1 fails), S1 (GSTR-1 nil skip off: 2 fail), S2 (free flag off: 1 fails), S4 (decision-time approver check off: 1 fails); prototype B1, locked period, capped-pair rest line, bill-correction guard, flash reading the record (each 1 fails).
+- Not run: Configuration, Access, Platform, Customers, Groups, Architecture and the other server projects (Platform holds `MigrationLockTests`; the lock was checked with `node tools/migrations-lock.mjs`: in step, 256 migrations), any real browser or emulator look at the button and note, a gate. `GstSpecifiedPremisesPerfTests` (the audit's open point on the posting hook's one indexed lookup per night) was not measured.

@@ -52,6 +52,10 @@ public sealed class ComplimentaryNightPosting(IStayComplimentaryStore store, IBi
         return live.All(l => memos.ContainsKey(l.ChargeId)) ? live.Sum(l => memos[l.ChargeId]) : null;
     }
 
+    /// <summary>SF3-C1 fix B1: is <paramref name="night"/> free under the LAST APPROVED record of the reservation (the rule the night posting uses)?</summary>
+    public async Task<bool> IsFreeNightAsync(ICommandTransaction tx, long reservationId, DateOnly night, CancellationToken ct)
+        => await store.InForceRecordAsync(tx, reservationId, night, ct).ConfigureAwait(false) is not null;
+
     /// <summary>Inserts the Rs 0 line of a complimentary night on the reservation's primary folio with its GST snapshot and memo row; returns (charge id, folio id).</summary>
     public async Task<(long ChargeId, long FolioId)> PostAsync(ICommandTransaction tx, int propertyId, long reservationId, DateOnly night, Paise memo, long recordId, long? approvalId,
         int principalId, DateTime nowUtc, CancellationToken ct)

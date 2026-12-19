@@ -32,7 +32,8 @@ namespace Hcc.Application.Catalogue;
 /// </summary>
 public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy policy, ICatalogueStore store, IMastersStore history, IBillingStore billing,
     IGstRateResolver gst, TimeProvider clock, IGstChargeSnapshots? snapshots = null,
-    Hcc.Application.Billing.ISplitFolioStore? split = null) // F8-FIX M2: D7 on a split stay's company folio when an extra is posted
+    Hcc.Application.Billing.ISplitFolioStore? split = null, // F8-FIX M2: D7 on a split stay's company folio when an extra is posted
+    Hcc.Application.Stays.IStayComplimentaryStore? complimentary = null) // SF3-C1 fix S2: a bundled plan on a free night
 {
     public const string OpSaveMealPlan = "SaveMealPlan";
     public const string OpRetireMealPlan = "RetireMealPlan";
@@ -402,7 +403,11 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
                 var each = x.AddOnPaise ?? 0;
                 var amount = new Paise(each * x.Guests);
                 if (amount <= Paise.Zero) continue;
-                var g = x.GstTreatment == "bundled"
+                // SF3-C1 fix S2 (DEC-266, owner: only the room is free): on a complimentary night there is no priced room to be the principal supply, so a BUNDLED plan posts as a stand-alone
+                // food line at the restaurant slab (the prototype's csPlanNight; CA point 3), a separate plan line on the primary folio's extras route
+                var free = complimentary is not null && await complimentary.InForceRecordAsync(tx, x.ReservationId, date, c).ConfigureAwait(false) is not null;
+                var bundledPlan = x.GstTreatment == "bundled" && !free;
+                var g = bundledPlan
                     ? await gst.RoomNightAsync(tx, ctx.PropertyId, date, new Paise(x.RoomAmountPaise) + amount, c).ConfigureAwait(false)
                     : await gst.ChargeAsync(tx, ctx.PropertyId, date, GstCategory.Food, c).ConfigureAwait(false);
                 var label = CatalogueRules.PlanLineLabel(x.PlanCode, x.Guests, each, date);
@@ -410,8 +415,7 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
                 // as `extras` (MealPlanLine.Separate), so with company = room and guest = extras the guest's folio gets the plan line. A BUNDLED plan (CP, composite supply with the night) keeps the old rule:
                 // explicit folio = the folio of that night's room line (the CP rate stays whole on the company's folio). A reservation with one folio is unchanged.
                 // A night's plan line is posted like the night: the D7 posting guard is not applied (the night run is never stopped by the limit, SF-CONTRACT §7.3). Lines already posted stay where they are.
-                var bundled = x.GstTreatment == "bundled";
-                var line = bundled
+                var line = bundledPlan
                     ? new NewCharge(x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now, ExplicitFolio: true, MealPlan: MealPlanLine.Bundled)
                     : new NewCharge(x.PrimaryFolioId ?? x.FolioId, ChargeKind.Service, date, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, ctx.PrincipalId, Now, MealPlan: MealPlanLine.Separate);
                 var chargeId = await billing.InsertChargeAsync(tx, line, c).ConfigureAwait(false);

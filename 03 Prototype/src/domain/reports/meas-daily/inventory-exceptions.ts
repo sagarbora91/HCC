@@ -7,7 +7,7 @@ import type {RptColumn,RptRow} from '../types';
 import {registerReport} from '../catalogue';
 import {registerMeasReport} from '../../streams/measure';
 import {nights,addDays} from '../../money';
-import {csCoversAny,csRecordOn,isCompNight} from '../../streams/comp-stay'; // SF3-C1
+import {isCompNight} from '../../streams/comp-stay'; // SF3-C1
 import {guestNameOf,rangeGuard,userLabel} from '../guests/shared';
 import {T,D,I,M,EXC,inRange} from './shared';
 
@@ -32,8 +32,9 @@ export function inventoryRows(s:State,from:string,to:string):RptRow[]{
     // SF3-C1 (DEC-266): the explicit complimentary record (approver, reason) when the stay has one; the untyped marker of the first MEAS build is still read.
     let info:{approver?:string;reason?:string}|undefined;
     if(b.complimentaryLog?.length){
-      if(!csCoversAny(b,from,to))continue;
-      let rec;for(let d=b.arrival>from?b.arrival:from;d<b.departure&&d<=to&&!rec;d=addDays(d,1))rec=csRecordOn(b,d);
+      // fix S5: a stay is listed when it has a POSTED free night (the server reads bill.charge_memo), with the approver and reason of its last approved 'set' record
+      if(!b.lines.some(l=>isCompNight(b,l)))continue;
+      const rec=[...b.complimentaryLog].reverse().find(r=>r.kind==='set');
       info={approver:rec?.approvedBy,reason:rec?.reason};
     }else{
       const c=(b as unknown as {complimentary?:{approver?:string;reason?:string}|true}).complimentary;
