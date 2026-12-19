@@ -213,7 +213,7 @@ export async function register({test,M:_M,assert}){
     assert.match(UIM.cards(withAddr(base(true)),'owner'),/No cards yet/);
     const s=open();const html=UIM.cards(s,'manager');
     assert.equal((html.match(/class="qs-card"/g)||[]).length,s.rooms.length);assert.match(html,/<svg[^>]*aria-label="QR code"/);assert.match(html,new RegExp('hcc-hotel.test:5443/#/survey/'+tokenOf(s,'105')));
-    assert.match(html,/stays <strong>open<\/strong>/);assert.match(UIM.cards(withCards(base(false)),'owner'),/stays <strong>closed<\/strong>/);
+    assert.match(html.replace(/<!-- -->/g,''),/guest page is <strong>open<\/strong>/);assert.match(UIM.cards(withCards(base(false)),'owner').replace(/<!-- -->/g,''),/guest page is <strong>closed<\/strong>/);
   });
   test(T+'sync: MEAS_SURVEY_CARDS_ISSUE maps to MeasSurveyCardsIssue; the loader turns surveyCards into surveyTokens; the guest page has no staff mapper',async()=>{
     const calls=[];const api={command:async(t,b)=>{calls.push([t,b]);}};
@@ -224,6 +224,26 @@ export async function register({test,M:_M,assert}){
     assert.equal(M.measXFromServer({}).surveyTokens,undefined,'other roles get none');
   });
 
+  // ── screens pass (stage D, findings F3, F6, F7) ──
+  test(T+'SCREENS F3: the guest page has no control under 48 px and no text under 16 px (the consent box is a 48 px target)',()=>{
+    const css=readFileSync('src/styles/v22-fixes.css','utf8');
+    const rule=sel=>{const i=css.indexOf(sel+'{');assert.ok(i>=0,sel);return css.slice(i,css.indexOf('}',i));};
+    const chk=rule('.qs-form label.check input');assert.match(chk,/width:48px/);assert.match(chk,/height:48px/);
+    assert.match(css,/\.qs-form label\.check\{align-items:center;min-height:48px\}/);
+    const page=css.slice(css.indexOf('.qs-page{'),css.indexOf('.qs-cards{'));
+    for(const m of page.matchAll(/font-size:(\d+)px/g))assert.ok(+m[1]>=16,'guest page rule below 16 px: '+m[0]);
+    assert.match(rule('.qs-form .btn,.qs-send'),/min-height:48px/);
+  });
+  test(T+'SCREENS F6: the card sheet intro follows the switch (open: says it is open; closed: says it waits for the Owner)',()=>{
+    const strip=h=>h.replace(/<!-- -->/g,'');
+    const off=strip(UIM.cards(withCards(base(false)),'owner')),on=strip(UIM.cards(withCards(base(true)),'owner'));
+    assert.match(off,/guest page is <strong>closed<\/strong> until the Owner switches/);assert.doesNotMatch(off,/guest page is <strong>open/);
+    assert.match(on,/guest page is <strong>open<\/strong>: guests can answer without signing in/);assert.doesNotMatch(on,/until the Owner switches/);assert.doesNotMatch(on,/stays open/);
+  });
+  test(T+'SCREENS F7: no Master configuration help text starts with a project or lane code',()=>{
+    const src=readFileSync('src/domain/streams/measure.ts','utf8');
+    for(const m of src.matchAll(/help:'([^']|\\')*'/g))assert.doesNotMatch(m[0],/help:'(SF\d|[A-D]\d\b|D-\d|DEC-|lane\b)|\(D-4\)|owner answer|contract §/,m[0].slice(0,60));
+  });
   // ── fix round 2 (re-check N1) ──
   test(T+'ROUND2 N1: in server mode the card sheet shows the day figures the server sent (7 accepted, 2 dropped), not 0',()=>{
     const s=open();const v=M.measXFromServer({surveyCards:[{room:'105',roomType:'Deluxe',token:tokenOf(s,'105'),acceptedToday:7,refusedToday:2}]});
