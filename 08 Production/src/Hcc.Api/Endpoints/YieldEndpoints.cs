@@ -17,7 +17,7 @@ public static class YieldEndpoints
 {
     public static IServiceCollection AddYieldModule(this IServiceCollection services)
     {
-        services.AddSingleton<IYieldStore>(sp => new SqlYieldStore(sp.GetRequiredService<SqlPlatform>().Connections));
+        services.AddSingleton<IYieldStore>(sp => new SqlYieldStore(sp.GetRequiredService<SqlPlatform>().Connections, sp.GetService<IYieldRealCurve>())); // SF3-YIELDTEST: real curve (null port = today's inputs)
         services.AddSingleton<IRatePublicationPort>(sp => new SqlRatePublicationPort(sp.GetRequiredService<SqlPlatform>().Connections));
         services.AddSingleton<Hcc.Application.Configuration.ISettingsProvider>(YieldSettings.Provider); // yld.proposalHours in Master configuration
         services.AddSingleton<YieldService>();
