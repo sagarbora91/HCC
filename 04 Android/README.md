@@ -19,6 +19,8 @@ $env:JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=`"$ts`" -Djavax.net.ssl.trust
 ```
   (Recreate it with `keytool -importcert` of the "Norton Web/Mail Shield Root" certificate exported from the Windows certificate store if `.build` is missing. Once all dependencies are cached in `%USERPROFILE%\.gradle`, `--offline` builds work without it.)
 
+- **Check before applying the Norton workaround (20 Dec 2026):** the machine-wide `JAVA_HOME` is Android Studio's JBR (Java 25), which this Gradle setup rejects: always set JDK 21 first (above). With JDK 21 and **no** trust store, Java reached `repo.maven.apache.org` normally (real Let's Encrypt chain, no Norton re-signing) and `gradlew assembleDebug` built online in about a minute; `.build\hcc-cacerts.jks` is git-ignored and per worktree, so it is absent in a fresh worktree, and Windows' root stores then held no Norton Web/Mail Shield root to rebuild it from. Use the workaround only if `PKIX path building failed` really appears. The Gradle home is `GRADLE_USER_HOME=E:\Cache\gradle`; its `--offline` cache can lack newer artifacts (for example `kotlin-daemon-embeddable-2.2.20`, needed by `capacitor-filesystem:compileDebugKotlin`): run **one online build** (no `--offline`) to refill it, then `--offline` works again.
+
 ## Build
 ```powershell
 cd "V:\Codex\Hotel Control Centre\03 Prototype"; npm run build
