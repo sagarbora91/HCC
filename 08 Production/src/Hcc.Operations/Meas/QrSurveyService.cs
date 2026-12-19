@@ -32,6 +32,9 @@ public enum QrOutcomeKind { Thanks, Closed, Limited }
 /// <summary>What the HTTP layer needs: the kind, the retry-after of a limit.</summary>
 public sealed record QrOutcome(QrOutcomeKind Kind, TimeSpan RetryAfter = default);
 
+/// <summary>The property resolver of the web-booking site (<c>IWebBookingStore.PublicPropertyAsync</c>): the one property the public routes serve; null when none exists.</summary>
+public delegate Task<(int PropertyId, string Name)?> PublicProperty(CancellationToken ct);
+
 public sealed class QrSurveyService(IMeasSurveyTokenStore tokens, IMeasGuestStore guest, IMeasCaptureCommon common, ICommandRunner runner, IMeasurementGate gate,
     ISettingsReader settings, PublicRateLimiter limiter, TimeProvider clock)
 {
@@ -63,21 +66,21 @@ public sealed class QrSurveyService(IMeasSurveyTokenStore tokens, IMeasGuestStor
     // ═════ public ═════
 
     /// <summary>GET status: the page asks whether it may show the form. Rate limited per address; no token, no hotel data.</summary>
-    public async Task<(QrOutcome Gate, bool Open)> StatusAsync(IWebBookingStore property, System.Net.IPAddress? client, CancellationToken ct = default)
+    public async Task<(QrOutcome Gate, bool Open)> StatusAsync(PublicProperty property, System.Net.IPAddress? client, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(property);
         if (!limiter.TryAcquire("qrsurvey-ip", client, GuestRules.QrIpMax, Window, out var retry)) return (new QrOutcome(QrOutcomeKind.Limited, retry), false);
-        var site = await property.PublicPropertyAsync(ct).ConfigureAwait(false);
+        var site = await property(ct).ConfigureAwait(false);
         var open = site is { } s && await IsOpenAsync(s.PropertyId, ct).ConfigureAwait(false);
         return (new QrOutcome(open ? QrOutcomeKind.Thanks : QrOutcomeKind.Closed), open);
     }
 
-    public async Task<QrOutcome> SubmitAsync(IWebBookingStore property, System.Net.IPAddress? client, string? idempotencyKey, PublicSurveyRequest body, CancellationToken ct = default)
+    public async Task<QrOutcome> SubmitAsync(PublicProperty property, System.Net.IPAddress? client, string? idempotencyKey, PublicSurveyRequest body, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(body);
         if (!limiter.TryAcquire("qrsurvey-ip", client, GuestRules.QrIpMax, Window, out var retry)) return new QrOutcome(QrOutcomeKind.Limited, retry);
-        var site = await property.PublicPropertyAsync(ct).ConfigureAwait(false);
+        var site = await property(ct).ConfigureAwait(false);
         if (site is not { } s || !await IsOpenAsync(s.PropertyId, ct).ConfigureAwait(false)) return new QrOutcome(QrOutcomeKind.Closed);
 
         // The token bucket counts every presented value (valid or not) under a hash of it: same limit, same refusal, no hint whether the token exists.

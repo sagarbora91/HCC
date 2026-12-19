@@ -45,14 +45,14 @@ public static class QrSurveyEndpoints
         pub.MapGet("/status", async (HttpContext http, QrSurveyService svc, IWebBookingStore property, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
-            var (gate, open) = await svc.StatusAsync(property, http.Connection.RemoteIpAddress, ct).ConfigureAwait(false);
+            var (gate, open) = await svc.StatusAsync(property.PublicPropertyAsync, http.Connection.RemoteIpAddress, ct).ConfigureAwait(false);
             return gate.Kind == QrOutcomeKind.Limited ? Refuse(http, gate) : Results.Ok(new PublicSurveyStatus(open));
         });
         pub.MapPost(string.Empty, async (HttpContext http, PublicSurveyRequest body, QrSurveyService svc, IWebBookingStore property, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             var key = http.Request.Headers[ApiConventions.IdempotencyKeyHeader].ToString();
-            var o = await svc.SubmitAsync(property, http.Connection.RemoteIpAddress, key, body, ct).ConfigureAwait(false);
+            var o = await svc.SubmitAsync(property.PublicPropertyAsync, http.Connection.RemoteIpAddress, key, body, ct).ConfigureAwait(false);
             return o.Kind == QrOutcomeKind.Thanks ? Results.Ok(new PublicSurveyReceipt(true, GuestRules.PublicThanks)) : Refuse(http, o);
         });
 
