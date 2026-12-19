@@ -65,10 +65,15 @@ public sealed class LcoUpgLedgerTests(AccountingDb db) : IClassFixture<Accountin
         await db.ProjectAsync();
         var service = (await db.Queries.DayAsync(db.As("ACC"), D, Ct)).Vouchers.Where(v => v.Sub == "service").Single(v => v.Entries.Any(e => e.Account == "4100" && e.CreditPaise == 100_000));
         Assert.Equal([("1100", 118_000L, 0L), ("4100", 0L, 100_000L), ("2110", 0L, 9_000L), ("2120", 0L, 9_000L)], service.Entries.Select(e => (e.Account, e.DebitPaise, e.CreditPaise)));
-        // the late check-out belongs to the night actually departed (the business date is 24 Oct: night 23 Oct, posted at the same Rs 8,000 = 18 %): it books the same way
+        // the stay runs 23-26 Oct, so the late check-out belongs to its LAST night, 25 Oct (departure - 1); that night is posted first (an unposted night with no agreed rate is refused),
+        // at the same Rs 8,000 = 18 %, so the late check-out books the same way on the 25th
+        var next = D.AddDays(1);
+        await db.SetBusinessDateAsync(next);
+        await db.Billing.PostRoomNightAsync(db.As("OWN"), Key(), new PostRoomNightRequest(f, next), Ct);
         await PostUpsellAsync(f, "LCO2", 100_000);
         await db.ProjectAsync();
         var vouchers = (await db.Queries.DayAsync(db.As("ACC"), D, Ct)).Vouchers.Where(v => v.Sub == "service" && v.Entries.Any(e => e.Account == "4100" && e.CreditPaise == 100_000)).ToList();
+        vouchers.AddRange((await db.Queries.DayAsync(db.As("ACC"), next, Ct)).Vouchers.Where(v => v.Sub == "service" && v.Entries.Any(e => e.Account == "4100" && e.CreditPaise == 100_000)));
         Assert.Equal(2, vouchers.Count);
         Assert.All(vouchers, v => Assert.Equal([("1100", 118_000L, 0L), ("4100", 0L, 100_000L), ("2110", 0L, 9_000L), ("2120", 0L, 9_000L)], v.Entries.Select(e => (e.Account, e.DebitPaise, e.CreditPaise))));
     }
