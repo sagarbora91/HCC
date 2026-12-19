@@ -9,7 +9,7 @@
     {
      "key": "main",
      "title": null,
-     "columns": ["room","kind","from","to","beneficiary","approver","reason","workOrder","exception"],
+     "columns": ["room","kind","from","to","beneficiary","approver","reason","workOrder","nights","memo","exception"],
      "rows": []
     }
    ]

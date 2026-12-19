@@ -82,7 +82,8 @@ public sealed partial class SqlCustomerReadStore(SqlConnectionFactory connection
     private const string ChargeColumns = """
         f.reservation_id, c.kind, c.amount_paise, c.tax_bps,
                CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL
-                     AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id AND x.reverses_charge_id IS NOT NULL) THEN (CASE WHEN c.night_rest_of_charge_id IS NULL THEN 1 ELSE 2 END) ELSE 0 END -- SF2B-CAP: 2 = the guest's rest line of a capped night (adds money, not a night)
+                     AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id AND x.reverses_charge_id IS NOT NULL)
+                     AND NOT EXISTS (SELECT 1 FROM bill.charge_memo cm WHERE cm.charge_id = c.charge_id) THEN (CASE WHEN c.night_rest_of_charge_id IS NULL THEN 1 ELSE 2 END) ELSE 0 END -- SF3-C1: a complimentary night (Rs 0 with a memo) is not a night of the average rate -- SF2B-CAP: 2 = the guest's rest line of a capped night (adds money, not a night)
         """;
 
     private const string GuestColumns = "guest_id, full_name, phone, email, preferences, notes";

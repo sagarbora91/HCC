@@ -21,7 +21,7 @@ public static class LegacyZero
             if (!Slept(s)) continue;
             billOf.TryGetValue(s.Id, out var b); var zeroBill = b is not null && b.RoomChargePaise == 0; var zeroRate = s.RatePaise == 0 && !(rcs is not null && s.Legacy);
             if (!(s.Complimentary || zeroBill || zeroRate)) continue;
-            var exp = s.RatePaise * NightsOf(s);
+            var exp = s.Complimentary && s.CompMemoPaise is { } memo ? memo : s.RatePaise * NightsOf(s); // SF3-C1: a complimentary stay's expected charge is its memo value
             evs.Add(new Ev(s, b, s.Complimentary ? "Complimentary" : zeroBill ? "Zero room charge" : "Zero rate", b?.Date ?? s.To, exp, b is not null ? Math.Max(0, exp - b.RoomChargePaise) : 0));
         }
         var kept = evs.ToDictionary(e => e.Stay.Id, e => e); var seen = new HashSet<string>(kept.Keys); // SF3-A2 fix round: one stay row and one expected charge per stay; a further "-> 0" note only adds to the Zero rate count

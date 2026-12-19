@@ -31,6 +31,13 @@ public static class SplitFolioEndpoints
         services.AddSingleton<PaymentTypeCorrectionService>();
         services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<PaymentTypeCorrectionService>());
         // /SF3-PAYCORRECT
+        // SF3-C1 (DEC-266, owner 19 Dec 2026): the complimentary stay. PART 1: no HTTP route is mapped (the store, the night-posting helper and the service are registered so DecideApproval reaches its
+        // 'stay-complimentary' approvals and the folio read returns the log); PART 2 maps MarkStayComplimentary / RevokeStayComplimentary here and hooks PostRoomNightAsync (see ComplimentaryNightPosting).
+        services.AddSingleton<Hcc.Application.Stays.IStayComplimentaryStore>(sp => new Hcc.Infrastructure.SqlServer.Stays.SqlStayComplimentaryStore(sp.GetRequiredService<SqlPlatform>().Connections));
+        services.AddSingleton<Hcc.Application.Stays.ComplimentaryNightPosting>();
+        services.AddSingleton<Hcc.Application.Stays.StayComplimentaryService>();
+        services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<Hcc.Application.Stays.StayComplimentaryService>());
+        // /SF3-C1
         return services;
     }
 

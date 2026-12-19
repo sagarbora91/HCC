@@ -1,5 +1,6 @@
 // F12-RPT-DAILY · rpt.guests.manager-flash (catalogue 1.1, meas.daily.flash, core). One row per KPI; money / percent / count KPIs fill the matching
 // column group. Exception: any KPI that has a target (occupancy, ADR, RevPAR) more than 10 % below it. Server twin: Reports/MeasDaily/ManagerFlashReport.cs.
+import {csNightOn} from '../../streams/comp-stay'; // SF3-C1
 import type {State} from '../../types';
 import type {RptColumn,RptRow,RptCell} from '../types';
 import {registerReport} from '../catalogue';
@@ -40,7 +41,7 @@ export function flashKpis(s:State,date:string):FlashKpi[]{
   const arrivals=(d:string)=>s.bookings.filter(b=>live(b)&&b.arrival===d).length;
   const departures=(d:string)=>s.bookings.filter(b=>(b.status==='Departed'||b.status==='In house')&&b.departure===d).length;
   const noShows=(d:string)=>s.bookings.filter(b=>b.status==='No show'&&b.arrival===d).length;
-  const comps=(d:string)=>reportStaysOn(s,d).filter(b=>(b as unknown as {complimentary?:unknown}).complimentary).length; // pending DEC-266
+  const comps=(d:string)=>reportStaysOn(s,d).filter(b=>csNightOn(b,d)||(!b.complimentaryLog?.length&&(b as unknown as {complimentary?:unknown}).complimentary)).length; // SF3-C1 (DEC-266): rooms slept free that night (explicit record; the untyped marker of the first MEAS build still counts). The KPI label stays: the manager-flash golden pins it (see DONE: label rename is for the orchestrator)
   const ooo=(d:string)=>s.rooms.filter(r=>rmsOooDuring(r,d,addDays(d,1))).length;
   const out:FlashKpi[]=[
     {kpi:'Occupancy %',unit:'pct',actual:f.occ,target:tOcc??null,last:ly.occ},

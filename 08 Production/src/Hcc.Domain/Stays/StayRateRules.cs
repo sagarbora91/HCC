@@ -33,6 +33,7 @@ public static class StayRateRules
         if (!StayRateScopes.Values.Contains(c.Scope)) return "Choose when the change applies: next day, tonight and later, or every open night.";
         if (string.IsNullOrWhiteSpace(c.Reason)) return "A reason is required.";
         if (c.Rate.Value < 0) return "Enter the new rate in whole paise (0 or more).";
+        if (c.Rate.Value == 0 && c.Rate != oldRate) return StayComplimentaryRules.UseComplimentaryText; // SF3-C1: a free stay is the approved complimentary record, never a rate of 0
         if (c.People is < 1 or > 4) return "Choose 1–4 guests.";
         if (c.Children is < 0 or > 3) return "Children must be between 0 and 3.";
         if (c.Rate == oldRate && c.People == oldPeople && c.Children == oldChildren) return "Nothing changes: give a new rate or a new number of guests.";

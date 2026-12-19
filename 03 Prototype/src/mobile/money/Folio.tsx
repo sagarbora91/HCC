@@ -14,6 +14,7 @@ import {mmBalanceHero} from './logic';
 // F8-SF-UI
 import {sfIsSplit,sfView,sfIssueInvoiceDue,sfMoveNote,sfMoveRefusal} from '../../services/mock';
 import {SfSwitcher,SfFolioBar} from '../../features/folio/Split';
+import {CompStayNote} from '../../features/folio/CompStay'; // SF3-C1
 import {sfCurrent,sfOpen} from '../../features/folio/SplitLogic';
 // F8-SF-UI end
 
@@ -70,6 +71,7 @@ export function MmFolioSheet({id}:{id?:string}){
       <p className={'mm-meta '+(n.posted<n.agreed?'mm-warn-text':'')}>Nights posted {n.posted} of {n.agreed} agreed</p>
       {b.company&&<p className="mm-meta"><Building2 size={14}/> {b.company.name}</p>}</div>
     <SfSwitcher b={b0} value={fol} onChange={setChosen} mobile/>{/* F8-SF-UI */}
+    <CompStayNote b={b0}/>{/* SF3-C1 */}
     <SfFolioBar b={b0} folio={fol} mobile/>{/* F8-SF-UI */}
     <section className={'mm-hero mm-hero-'+h.state} aria-label="Folio balance">
       <div className="mm-hero-main"><span>{h.label}</span><strong className="number">{money(Math.abs(h.balance))}</strong></div>

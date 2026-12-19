@@ -1,0 +1,40 @@
+// SF3-C1 · the complimentary stay on screen (DEC-266; owner 19 Dec 2026): the 'comp-stay' dialog (Make complimentary / Stop complimentary) and the note under the stay header
+// ("Complimentary" pill, memo value, room changes). UI only: the commands are STAY_COMPLIMENTARY / STAY_COMPLIMENTARY_REVOKE (handlers/comp-stay.ts; server Mark/RevokeStayComplimentary).
+// PART-2 SEAM: the button that opens this dialog is NOT shown yet (the pending-approval path for Reception needs handlers/folio.ts, which lane B2 edits until it is merged).
+import React,{useState} from 'react';
+import {Info,ShieldCheck} from 'lucide-react';
+import {money,STR_SCOPES,STR_SCOPE_LABEL,csMemoText,csNightsOf,stayRoomChanges,roomChangeLabel,CS_MIN_REASON,CS_MAX_REASON,CS_TEXT} from '../../services/mock';
+import type {Booking} from '../../domain/types';
+import {useHcc} from '../../app/context';
+import {Empty,Pill} from '../../components/ui';
+
+export function CompStayModal({id}:{id?:string}){
+  const {s,run,busy,booking,modal,user}=useHcc();
+  const b=s.bookings.find(x=>x.id===id);
+  const [reason,setReason]=useState(''),[scope,setScope]=useState<string>('today-next');
+  if(!b)return <Empty title="This record is unavailable"/>;
+  const revoke=!!b.complimentary,approves=user.role==='Owner'||user.role==='Manager';
+  const bad=reason.trim().length<CS_MIN_REASON?CS_TEXT.COMP_REASON:'';
+  const rest=Math.max(0,Math.round((Date.parse(b.departure)-Date.parse(b.status==='In house'?s.date:b.arrival))/86400000));
+  return <><div className="modal-heading"><div className="eyebrow">{b.id} · {b.guest}</div><h2>{revoke?'Stop complimentary stay':'Make complimentary'}</h2>
+      <p>{revoke?'The nights from the date below are charged at the agreed rate again.':`The room nights from the date below post at ₹0 with no GST; the value not charged (${money(b.rate)} a night) is kept as a memo.`} Meals and extras are charged as usual.</p></div>
+    <form className="form" onSubmit={e=>{e.preventDefault();if(bad)return;void run({type:revoke?'STAY_COMPLIMENTARY_REVOKE':'STAY_COMPLIMENTARY',id:b.id,reason:reason.trim(),scope,key:`${modal?.key??'comp-stay'}:${b.id}:${b.version}`},revoke?'Complimentary stay stopped':'Complimentary stay approved');}}>
+      <label>Reason ({CS_MIN_REASON} to {CS_MAX_REASON} characters)<input value={reason} maxLength={CS_MAX_REASON} onChange={e=>setReason(e.target.value)} required/></label>
+      <label>Applies from<select value={scope} onChange={e=>setScope(e.target.value)}>{STR_SCOPES.map(v=><option key={v} value={v}>{STR_SCOPE_LABEL[v]}</option>)}</select></label>
+      <div className="info-note"><Info size={16}/>{csMemoText(revoke?csNightsOf(b).nights:rest,revoke?csNightsOf(b).memo:rest*b.rate)}. Nights on a closed day keep what was charged.</div>
+      <div className="info-note"><ShieldCheck size={16}/>{approves?'You are a Manager or the Owner: this is approved in this step and logged with your name.':'A Manager or the Owner approves a complimentary stay.'}</div>
+      {bad&&<small className="muted" role="status">{bad}</small>}
+      <div className="modal-actions"><button type="button" className="btn" onClick={()=>booking(b.id)}>Back to folio</button><button className="btn primary" disabled={busy||!!bad||!approves}>{revoke?'Stop complimentary':'Make complimentary'}</button></div>
+    </form></>;
+}
+/** The note under the stay header: the pill with the approver's record and the memo value, and the room-change lines ("Room 201 → 205 on 2 Dec"). Nothing renders for an ordinary stay. */
+export function CompStayNote({b}:{b:Booking}){
+  const {s}=useHcc();
+  const c=b.complimentary,changes=stayRoomChanges(b),n=csNightsOf(b);
+  if(!c&&!changes.length&&!n.nights)return null;
+  const who=(u:string)=>s.users.find(x=>x.id===u)?.name.split(' · ')[0]??u;
+  return <div className="cs-note">
+    {(c||n.nights>0)&&<p><Pill tone="orange">Complimentary</Pill> {c?`approved by ${who(c.approvedBy)} · ${c.reason}`:'stopped'} · {csMemoText(n.nights,n.memo)}</p>}
+    {changes.map(ch=><p key={ch.date+ch.to}>{roomChangeLabel(ch)}{ch.by?` · by ${who(ch.by)}`:''}</p>)}
+  </div>;
+}

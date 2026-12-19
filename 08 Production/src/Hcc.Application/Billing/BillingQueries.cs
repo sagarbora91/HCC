@@ -10,7 +10,7 @@ using Hcc.Domain.Payments;
 namespace Hcc.Application.Billing;
 
 /// <summary>GetFolio (PERM-FOL-001), GetShift (PERM-SHF-001, own-shift scope), collections (PERM-RPT-002, the Cashier's own-shift cell included).</summary>
-public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, TimeProvider clock)
+public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, TimeProvider clock, Hcc.Application.Stays.IStayComplimentaryStore? complimentary = null) // SF3-C1: the memo value of a complimentary night and the stay's log
 {
     // ETP-REUSE: folio / sample invoice / credit note PDF and Excel via ETP exporters (Hcc.Reporting) when V:\ETP is available.
     public async Task<FolioView> GetFolioAsync(Caller caller, long folioId, CancellationToken ct = default)
@@ -22,6 +22,7 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
         var now = clock.GetUtcNow().UtcDateTime;
         var figures = FolioStatement.Compute(snap.Lines, snap.Receipts);
         var moves = await store.ChargeMovesAsync(folioId, ct).ConfigureAwait(false); // SF2B-MOVE
+        var memos = complimentary is null ? null : await complimentary.MemosForFolioAsync(folioId, ct).ConfigureAwait(false); // SF3-C1
         string By(ChargeMoveLink m) => m.ApprovedByName is { Length: > 0 } n ? " · approved by " + n : "";
         var lines = snap.Lines.Select(l =>
         {
@@ -37,7 +38,7 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
                 : asReversal is not null ? $"Reversal of the move to folio {asReversal.ToLetter}{By(asReversal)}"
                 : asNew is not null ? $"Moved from folio {asNew.FromLetter}{By(asNew)}" : null;
             return new FolioLineView(l.ChargeId, BillingCodes.Code(l.Kind), l.ServiceDate, l.Label, l.Amount.Value, l.TaxBps, l.Tax.Value,
-                l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId), movedTo, movedFrom, note, m?.ApprovedBy, l.AdjustsChargeId, l.NightRestOfChargeId); // SF2B-MEALS20: the link; SF2B-CAP: the cap line a rest line belongs to
+                l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId), movedTo, movedFrom, note, m?.ApprovedBy, l.AdjustsChargeId, l.NightRestOfChargeId, memos is not null && memos.TryGetValue(l.ChargeId, out var memo) ? memo : null); // SF3-C1: memo; SF2B-MEALS20: the link; SF2B-CAP: the cap line a rest line belongs to
         }).ToList();
         var methodChanges = await store.ReceiptMethodChangesAsync(folioId, ct).ConfigureAwait(false); // SF3-B1
         var receipts = snap.Receipts.Select(r =>
@@ -53,7 +54,15 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
         var approvals = snap.Approvals.Select(a => ToView(a, now) with { ToFolioLetter = moveTargets.TryGetValue(a.ApprovalId, out var tl) ? tl : null }).ToList();
         var h = snap.Header;
         return new FolioView(h.FolioId, h.ReservationId, h.ReservationStatus, h.BusinessDate, h.Version, lines, receipts, approvals,
-            new FolioTotalsView(figures.Net.Value, figures.Tax.Value, figures.Total.Value, figures.Paid.Value, figures.Deposit.Value, figures.CompanyCredit.Value, figures.Balance.Value));
+            new FolioTotalsView(figures.Net.Value, figures.Tax.Value, figures.Total.Value, figures.Paid.Value, figures.Deposit.Value, figures.CompanyCredit.Value, figures.Balance.Value),
+            complimentary is null ? null : await ComplimentaryLogAsync(complimentary, h.ReservationId, ct).ConfigureAwait(false)); // SF3-C1
+    }
+
+    /// <summary>SF3-C1: the stay's complimentary log, or null for an ordinary stay (no record: nothing on the wire).</summary>
+    private static async Task<IReadOnlyList<Hcc.Contracts.Stays.StayComplimentaryView>?> ComplimentaryLogAsync(Hcc.Application.Stays.IStayComplimentaryStore store, long reservationId, CancellationToken ct)
+    {
+        var log = await store.LogAsync(reservationId, ct).ConfigureAwait(false);
+        return log.Count == 0 ? null : log;
     }
 
     public async Task<ShiftView> GetShiftAsync(Caller caller, long shiftId, CancellationToken ct = default)

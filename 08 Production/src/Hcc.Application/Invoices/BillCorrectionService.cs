@@ -66,7 +66,7 @@ public interface IBillCorrectionStore
 /// </summary>
 public sealed class BillCorrectionService(ICommandRunner runner, IAccessPolicy policy, IBillCorrectionStore store, IInvoiceStore invoicesStore, InvoiceService invoices,
     IBillingStore billing, IGstRateResolver gst, IGstChargeSnapshots snapshots, TimeProvider clock,
-    Hcc.Application.Billing.ISplitFolioStore? split = null) : ILfApprovalHandler // F8-INT: split = SF_SPLIT_BILL_CORRECTION (SFQ-11)
+    Hcc.Application.Billing.ISplitFolioStore? split = null, Hcc.Application.Stays.IStayComplimentaryStore? complimentary = null) : ILfApprovalHandler // F8-INT: split = SF_SPLIT_BILL_CORRECTION (SFQ-11); SF3-C1: complimentary = the memo rows of free nights
 {
     public const string OpRequest = "RequestBillCorrection";
     public const string PermRequest = "PERM-FOL-010";
@@ -225,6 +225,10 @@ public sealed class BillCorrectionService(ICommandRunner runner, IAccessPolicy p
             if (ch is BillChange.RoomRate capCheck && inv.Lines.FirstOrDefault(l => l.Kind == "room" && l.ServiceDate == capCheck.Night && l.SourceLineId is not null) is { SourceLineId: { } srcId }
                 && await billing.FindNightPartnerAsync(tx, srcId, ct).ConfigureAwait(false) is not null)
                 throw Hcc.Domain.Billing.SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Billing.SplitFolioRules.CapBillCorrection, Hcc.Domain.Billing.SplitFolioRules.CapBillCorrectionText);
+            // SF3-C1 (DEC-266, owner 19 Dec 2026): a room rate cannot be corrected on a night that was complimentary (its approval is the record: revoke first, or raise a credit note)
+            if (ch is BillChange.RoomRate freeCheck && complimentary is not null && inv.Lines.FirstOrDefault(l => l.Kind == "room" && l.ServiceDate == freeCheck.Night && l.SourceLineId is not null) is { SourceLineId: { } freeId }
+                && await complimentary.HasMemoAsync(tx, freeId, ct).ConfigureAwait(false))
+                throw Hcc.Domain.Stays.StayComplimentaryRules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Stays.StayComplimentaryRules.BillCorrection, Hcc.Domain.Stays.StayComplimentaryRules.BillCorrectionText);
             if (ch is BillChange.RoomRate r && r.NewRate.Value >= 0)
                 roomBps[(r.Night, r.NewRate.Value)] = (await gst.RoomNightAsync(tx, propertyId, r.Night, r.NewRate, ct).ConfigureAwait(false)).Bps;
             if (ch is BillChange.AddLine a)

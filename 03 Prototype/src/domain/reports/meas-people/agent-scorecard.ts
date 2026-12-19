@@ -38,7 +38,7 @@ export function scorecardFigures(s:State,from:string,to:string):Map<string,Score
     const d=(a.decidedAt??'').slice(0,10);if(!d||!inRange(d))continue;
     if(a.status!=='Approved'&&a.status!=='Executed')continue;const u=uidOf(a.actor);if(!u)continue;
     if(a.kind===undefined){const f=get(u);f.discountCount++;f.discountAmount+=a.amount;if(String(a.reason??'').trim())f.withReason++;}
-    else if(a.kind==='comp'||a.kind==='complimentary')get(u).comps++;
+    else if(a.kind==='comp'||a.kind==='complimentary'||a.kind==='stay-complimentary')get(u).comps++;
   }
   for(const [d,c] of Object.entries(s.closings??{})){
     if(!inRange(d))continue;const u=uidOf(c.cash?.countedBy);if(u)get(u).cashVariance+=Math.abs(c.cash.difference||0);

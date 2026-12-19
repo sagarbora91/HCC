@@ -7167,6 +7167,20 @@
     "computed": null
    },
    {
+    "key": "nights",
+    "type": "int",
+    "money": false,
+    "mask": null,
+    "computed": null
+   },
+   {
+    "key": "memo",
+    "type": "money",
+    "money": true,
+    "mask": null,
+    "computed": null
+   },
+   {
     "key": "exception",
     "type": "text",
     "money": false,
@@ -7641,6 +7655,13 @@
    },
    {
     "key": "nights",
+    "type": "int",
+    "money": false,
+    "mask": null,
+    "computed": null
+   },
+   {
+    "key": "compNights",
     "type": "int",
     "money": false,
     "mask": null,

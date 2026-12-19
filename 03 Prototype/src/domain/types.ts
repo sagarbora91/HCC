@@ -74,6 +74,8 @@ export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'
   planCode?:string;
   /** SF2B-MEALS20: true on the plan line of a `bundled` plan (CP): one composite supply with its night, so it stays on the night's folio (SFQ-3); absent = a separate plan (routed as extras). */
   planBundled?:boolean;
+  /** SF3-C1: set only on the Rs 0 room line of a complimentary night = the value that was NOT charged (agreed rate, paise). A memo, never a ledger entry; absent on every other line. */
+  memo?:number;
   /** Discount reason code (CAT_DISCOUNT); absent on a free-text reason. */
   discountReason?:string;
   // F8
@@ -133,6 +135,12 @@ export type Booking={id:string;guest:string;email:string;people:number;room:stri
   // SF3-B1 (owner 2 Dec 2026, RPQ-3): corrections of a receipt's payment type. The receipt row is never edited; each correction is one record here (append-only).
   methodChanges?:MethodChange[];
   // /SF3-B1
+  // SF3-C1 (DEC-266, owner 19 Dec 2026): the complimentary stay. `complimentary` = the record in force NOW (absent = an ordinary stay); `complimentaryLog` = every set and revoke, oldest first (append-only).
+  complimentary?:CompRecord;
+  complimentaryLog?:CompRecord[];
+  /** SF3-C1: room changes of the stay (a shift is a room change, never a free night); appended by MOVE. The segments say WHERE and WHEN, this says who and why. */
+  roomChanges?:RoomChange[];
+  // /SF3-C1
   /** Hold expiry (simulated clock value). A Held booking blocks inventory only while s.clock < holdUntil (DEC-038). */
   holdUntil?:string;
   /** Contact phone (fictional). Required in the booking form; optional in BOOK for backward compatibility. */
@@ -270,6 +278,10 @@ export type Expense={id:string;vendor:string;category:string;amount:number;metho
 export type MethodChange={id:string;receiptId:string;from:string;to:string;amount:number;kind:'payment'|'deposit';receiptDate:string;date:string;reason:string;reference?:string;folio?:string;
   requestedBy:string;approvedBy:string;requestedAt:string;approvedAt:string;approvalId:string};
 // /SF3-B1
+// SF3-C1: one approved set / revoke of a complimentary stay (append-only; the stay's `complimentary` is the last `set` with no later `revoke`).
+export type CompRecord={id:string;kind:'set'|'revoke';from:string;to?:string;reason:string;requestedBy:string;approvedBy:string;requestedAt:string;approvedAt:string;approvalId:string;memoPaise?:number};
+export type RoomChange={date:string;from:string;to:string;by:string;reason:string};
+// /SF3-C1
 export type Approval={id:string;booking:string;amount:number;reason:string;status:'Pending'|'Approved'|'Rejected'|'Expired'|'Invalidated'|'Executed';actor:string;version:number;
   /** Request kind; undefined = discount (M1). Streams add e.g. 'refund','company-credit','cash-difference','expense','policy'. */
   kind?:string;

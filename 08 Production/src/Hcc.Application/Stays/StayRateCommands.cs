@@ -106,7 +106,7 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
             var input = new StayRateChangeInput(new Paise(req.RatePaise ?? oldRate), req.People ?? s.Adults, req.Children ?? s.Children, req.Scope ?? "", reason);
             var (capacity, extra) = await rates.RoomTypeAsync(tx, s.RoomTypeId, c).ConfigureAwait(false);
             var refusal = StayRateRules.Refusal(s.StayStatus == "InHouse", bd, s.Departure, new Paise(oldRate), s.Adults, s.Children, input, capacity);
-            if (refusal is not null) throw HccException.Validation(refusal);
+            if (refusal is not null) throw refusal == StayComplimentaryRules.UseComplimentaryText ? StayComplimentaryRules.UseComplimentaryRefusal() : HccException.Validation(refusal); // SF3-C1: the typed COMP_USE_COMPLIMENTARY
 
             var auth = await rates.AuthorityAsync(tx, ctx.PrincipalId, c).ConfigureAwait(false);
             var tariff = new Paise(await rates.TariffAsync(tx, s.RoomTypeId, bd, c).ConfigureAwait(false));
@@ -174,7 +174,7 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
         var (capacity, _) = await rates.RoomTypeAsync(tx, s.RoomTypeId, ct).ConfigureAwait(false);
         var input = new StayRateChangeInput(new Paise(meta.NewRatePaise), meta.NewPeople, meta.NewChildren, meta.Scope, a.Reason);
         var refusal = StayRateRules.Refusal(s.StayStatus == "InHouse", bd, s.Departure, new Paise(current), s.Adults, s.Children, input, capacity);
-        if (refusal is not null) throw HccException.Validation(refusal);
+        if (refusal is not null) throw refusal == StayComplimentaryRules.UseComplimentaryText ? StayComplimentaryRules.UseComplimentaryRefusal() : HccException.Validation(refusal); // SF3-C1: the typed COMP_USE_COMPLIMENTARY
 
         var applied = await ApplyAsync(tx, caller.PropertyId, a.RequestedBy, s, bd, current, input, a.ApprovalId, caller.PrincipalId, new RateControl(tariff, agreed, threshold, auth.Owner), ct).ConfigureAwait(false);
         var newVersion = await billing.UpdateApprovalAsync(tx, a.ApprovalId, a.Version,

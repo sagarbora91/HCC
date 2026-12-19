@@ -1,5 +1,6 @@
 // Stream C · Folio dialogs: booking/folio (SCR-08), payment with mixed tenders (SCR-09), charge/discount, checkout with
 // company credit (SCR-10), sample invoice, refund request, correction request and credit note.
+import {CompStayNote} from './CompStay'; // SF3-C1
 import {PrintTitle,PrintNotes} from '../exports/PrintNotes';
 import {DocPrintButton} from '../reports/documents/DocButton'; // F7-R7
 import {printDocument} from '../../app/native';
@@ -80,6 +81,7 @@ export function BookingModal({id}:{id:string}){
       <div className="inline">{(()=>{const st=resStatus(s,b);return <Pill tone={st==='In house'?'green':st==='Confirmed'?'blue':st==='Held'?'orange':'neutral'}>{st}</Pill>;})()}<span>{shortDate(b.arrival)} — {shortDate(b.departure)} · {plural(nights(b.arrival,b.departure),'night')} · {plural(b.people,'guest')}</span>
         <span className={'folio-nights '+(n.posted<n.agreed?'short':'')} title="Room nights are posted by the nightly audit">Nights posted {n.posted} of {n.agreed} agreed</span></div>
       {b.company&&<p className="folio-company"><Building2 size={14}/>{b.company.name}{b.company.gstin?` · ${process.env.HCC_BUILD==='production'?'GSTIN':'GSTIN (placeholder)'} ${b.company.gstin}`:''}</p>}</div>
+    <CompStayNote b={b}/>{/* SF3-C1 */}
     <SfSwitcher b={b} value={fol} onChange={setChosen}/>{/* F8-SF-UI */}
     <SfFolioBar b={b} folio={fol}/>{/* F8-SF-UI */}
     <div className="booking-actions">

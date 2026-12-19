@@ -6,17 +6,18 @@ import type {State} from '../../types';
 import type {RptColumn,RptRow} from '../types';
 import {registerReport} from '../catalogue';
 import {registerMeasReport} from '../../streams/measure';
-import {nights} from '../../money';
+import {nights,addDays} from '../../money';
+import {csCoversAny,csRecordOn,isCompNight} from '../../streams/comp-stay'; // SF3-C1
 import {guestNameOf,rangeGuard,userLabel} from '../guests/shared';
-import {T,D,EXC,inRange} from './shared';
+import {T,D,I,M,EXC,inRange} from './shared';
 
-export const INVENTORY_COLS:RptColumn[]=[T('room','Room'),T('kind','Kind'),D('from','From'),D('to','To / expected return'),T('beneficiary','Beneficiary'),T('approver','Approver'),T('reason','Reason'),T('workOrder','Work order'),EXC()];
+export const INVENTORY_COLS:RptColumn[]=[T('room','Room'),T('kind','Kind'),D('from','From'),D('to','To / expected return'),T('beneficiary','Beneficiary'),T('approver','Approver'),T('reason','Reason'),T('workOrder','Work order'),I('nights','Nights'),M('memo','Memo value'),EXC()];
 export const INVENTORY_KEY='meas.daily.inventory';
 export const OOO_DAYS_LIMIT=7;
 const KIND:Record<string,string>={OOO:'OOO',OOS:'OOS','house-use':'house use',renovation:'OOO'};
 
 export function inventoryRows(s:State,from:string,to:string):RptRow[]{
-  const out:{room:string;kind:string;from:string;to:string;ben:string;approver:string;reason:string;wo:string;why:string}[]=[];
+  const out:{room:string;kind:string;from:string;to:string;ben:string;approver:string;reason:string;wo:string;why:string;nights:number|null;memo:number|null}[]=[];
   for(const r of s.rooms){
     const off=s.measX?.offline?.[r.id];
     if(!r.ooo&&!off)continue;
@@ -24,16 +25,25 @@ export function inventoryRows(s:State,from:string,to:string):RptRow[]{
     if(r.ooo&&!(f<=to&&(r.ooo.to??'9999-12-31')>=from))continue;
     const kind=off?KIND[off.reason]??'OOO':'OOO',wo=off?.workOrder??'';
     const days=f?nights(f,t||s.date):0;
-    out.push({room:r.id,kind,from:f,to:t,ben:'',approver:'',reason:r.ooo?.reason??off?.note??'',wo,why:kind==='OOO'&&days>OOO_DAYS_LIMIT&&!wo?`Out of order more than ${OOO_DAYS_LIMIT} days without a work order`:''});
+    out.push({room:r.id,kind,from:f,to:t,ben:'',approver:'',reason:r.ooo?.reason??off?.note??'',wo,why:kind==='OOO'&&days>OOO_DAYS_LIMIT&&!wo?`Out of order more than ${OOO_DAYS_LIMIT} days without a work order`:'',nights:null,memo:null});
   }
   for(const b of s.bookings){
-    const c=(b as unknown as {complimentary?:{approver?:string;reason?:string}|true}).complimentary;
-    if(!c||!(b.status==='In house'||b.status==='Departed')||!(b.arrival<=to&&b.departure>from))continue;
-    const info=c===true?{}:c;
-    out.push({room:b.room,kind:'complimentary',from:b.arrival,to:b.departure,ben:guestNameOf(s,b),approver:userLabel(s,info.approver),reason:info.reason??'',wo:'',why:info.approver?'':'Complimentary without an approver'});
+    if(!(b.status==='In house'||b.status==='Departed')||!(b.arrival<=to&&b.departure>from))continue;
+    // SF3-C1 (DEC-266): the explicit complimentary record (approver, reason) when the stay has one; the untyped marker of the first MEAS build is still read.
+    let info:{approver?:string;reason?:string}|undefined;
+    if(b.complimentaryLog?.length){
+      if(!csCoversAny(b,from,to))continue;
+      let rec;for(let d=b.arrival>from?b.arrival:from;d<b.departure&&d<=to&&!rec;d=addDays(d,1))rec=csRecordOn(b,d);
+      info={approver:rec?.approvedBy,reason:rec?.reason};
+    }else{
+      const c=(b as unknown as {complimentary?:{approver?:string;reason?:string}|true}).complimentary;
+      if(!c)continue;info=c===true?{}:c;
+    }
+    const live=b.lines.filter(l=>isCompNight(b,l));
+    out.push({room:b.room,kind:'complimentary',from:b.arrival,to:b.departure,ben:guestNameOf(s,b),approver:userLabel(s,info.approver),reason:info.reason??'',wo:'',why:info.approver?'':'Complimentary without an approver',nights:live.length,memo:live.reduce((a,l)=>a+(l.memo??0),0)}); // SF3-C1: the live Rs 0 nights and the value not charged
   }
   return out.filter(x=>!x.from||inRange(x.from,undefined,to)).sort((a,b)=>a.room.localeCompare(b.room)||a.kind.localeCompare(b.kind)||a.from.localeCompare(b.from))
-    .map(x=>({kind:'row' as const,cells:{room:x.room,kind:x.kind,from:x.from||null,to:x.to||null,beneficiary:x.ben,approver:x.approver,reason:x.reason,workOrder:x.wo,exception:x.why}}));
+    .map(x=>({kind:'row' as const,cells:{room:x.room,kind:x.kind,from:x.from||null,to:x.to||null,beneficiary:x.ben,approver:x.approver,reason:x.reason,workOrder:x.wo,nights:x.nights,memo:x.memo,exception:x.why}}));
 }
 registerMeasReport('rpt.rooms.inventory-exceptions',INVENTORY_KEY);
 export const inventoryExceptions=registerReport({

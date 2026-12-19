@@ -30,6 +30,8 @@ public enum AdjustmentAction
     LineMove,
     /// <summary>SF3 paycorrect (4972, RPQ-3): the payment type of a receipt is corrected (a Manager or the Owner decides); folio-bound, target_kind 'receipt'.</summary>
     PaymentType,
+    /// <summary>SF3 compstay (4982, DEC-266): a stay is made complimentary (or stops being) - a Manager or the Owner decides; folio-bound, target_kind 'folio'.</summary>
+    StayComplimentary,
 }
 
 /// <summary>Approval states (prototype <c>Approval.status</c>).</summary>
@@ -69,6 +71,7 @@ public static class BillingCodes
         AdjustmentAction.CounterCredit => "counter-credit",
         AdjustmentAction.LineMove => "line-move",
         AdjustmentAction.PaymentType => "payment-type", // SF3-B1
+        AdjustmentAction.StayComplimentary => "stay-complimentary", // SF3-C1
         _ => throw new ArgumentOutOfRangeException(nameof(a), a, "Unknown action."),
     };
 
@@ -87,6 +90,7 @@ public static class BillingCodes
         "counter-credit" => AdjustmentAction.CounterCredit,
         "line-move" => AdjustmentAction.LineMove,
         "payment-type" => AdjustmentAction.PaymentType, // SF3-B1
+        "stay-complimentary" => AdjustmentAction.StayComplimentary, // SF3-C1
         _ => throw HccException.Validation("Action must be discount, refund, credit or correction."),
     };
 
@@ -131,7 +135,7 @@ public static class ApprovalRules
 
     /// <summary>LF-money actions decided by their own module (<c>ILfApprovalDecisions</c>), not by the folio adjustment switch.</summary>
     public static bool IsLfMoney(AdjustmentAction action) => action is AdjustmentAction.RateChange or AdjustmentAction.BillCorrection
-        or AdjustmentAction.GuestCredit or AdjustmentAction.CounterCredit or AdjustmentAction.LineMove or AdjustmentAction.PaymentType;
+        or AdjustmentAction.GuestCredit or AdjustmentAction.CounterCredit or AdjustmentAction.LineMove or AdjustmentAction.PaymentType or AdjustmentAction.StayComplimentary; // SF3-C1
 
     /// <summary>
     /// DEC-073: a bank deposit or a till transfer waits until it is decided. The cash has already left the drawer, so the request never
