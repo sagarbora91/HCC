@@ -130,7 +130,7 @@ export function MeasSurveyCards({}:ModalProps){
     {renew&&<RenewConfirm room={renew} busy={busy} onYes={()=>{const r=renew;setRenew(undefined);void issue([r]);}} onNo={()=>setRenew(undefined)}/>}
     {made===0?<Empty title="No cards yet" body="Make the cards first."/>:
       <div className="qs-cards" data-print-title="Room survey cards">{rooms.filter(r=>tokens[r.id]).map(r=>{
-        const url=problem?'':surveyCardUrl(base,tokens[r.id]);const i=info[r.id];const today=i&&i.day===day;
+        const url=problem?'':surveyCardUrl(base,tokens[r.id]);const i=info[r.id];const today=i&&(i.day===undefined||i.day===day);
         return <section key={r.id} className="qs-card" aria-label={`Room ${r.id}`}>
           <h3>Room {r.id}</h3>
           {!problem&&url.length<=QR_MAX_BYTES?<div className="qs-qr" dangerouslySetInnerHTML={{__html:qrSvg(url,168)}}/>:<p className="qs-note">{problem?'No address yet.':'The address is too long for the QR code. Use a shorter server name.'}</p>}
@@ -138,7 +138,7 @@ export function MeasSurveyCards({}:ModalProps){
           <p className="qs-url">{url}</p>
           <dl className="qs-stats">
             <dt>Made</dt><dd>{when(i?.made)}</dd><dt>Renewed</dt><dd>{when(i?.renewed)}</dd><dt>Last used</dt><dd>{when(i?.last)}</dd>
-            <dt>Today</dt><dd>{today?i!.accepted:0} accepted · {today?i!.refused:0} dropped over the daily cap</dd>
+            <dt>Today (server day, new day at 05:30 hotel time)</dt><dd>{today?i!.accepted:0} accepted · {today?i!.refused:0} dropped over the daily cap</dd>
             <dt>Old card tried</dt><dd>{i?.retiredAttempts??0} times since the renewal</dd>
           </dl>
           <button type="button" className="btn qs-renew" disabled={busy} onClick={()=>setRenew(r.id)}>Renew this card</button>

@@ -224,6 +224,13 @@ export async function register({test,M:_M,assert}){
     assert.equal(M.measXFromServer({}).surveyTokens,undefined,'other roles get none');
   });
 
+  // ── fix round 2 (re-check N1) ──
+  test(T+'ROUND2 N1: in server mode the card sheet shows the day figures the server sent (7 accepted, 2 dropped), not 0',()=>{
+    const s=open();const v=M.measXFromServer({surveyCards:[{room:'105',roomType:'Deluxe',token:tokenOf(s,'105'),acceptedToday:7,refusedToday:2}]});
+    assert.equal(v.surveyInfo['105'].day,undefined,'the server sends no day: its figures are already today\'s');
+    const html=UIM.cards({...s,measX:{...s.measX,surveyTokens:v.surveyTokens,surveyInfo:v.surveyInfo}},'owner').replace(/<!-- -->/g,'');
+    assert.match(html,/7 accepted · 2 dropped over the daily cap/);
+  });
   // ── fix round 1 (audit findings 1-5, notes 8 and 11) ──
   const PHONE='call me on 98765 43210',MAIL='mail asha.rao@example.com please';
   test(T+'FIX1: a reused key (same or other answers), an over-limit card and a retired card all end in the same thanks as an unknown token',()=>{

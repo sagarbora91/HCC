@@ -207,3 +207,15 @@ Server (`Hcc.Meas.Tests`, `Sf3QrSurvey*`): key-length check moved after the look
 | `git diff --stat` vs `--ignore-cr-at-eol` against base `8e3e957b` | identical |
 
 Not run: `Hcc.Configuration.Tests` (the unrelated CRM route failure belongs to another lane), full solution, gate, emulator. **Still not verified:** the QR scan on a phone, the built app opened at `#/survey/<token>` in a browser, the card sheet's confirmation and figures rendered in a browser (they are covered by markup and source tests), the print layout, and the timing equality of valid and unknown tokens.
+
+## Fix round 2 (re-check `50fff16a`, PASS WITH NOTES, one new should-fix)
+
+**N1 (should fix) — fixed.** In server mode the card sheet showed "Today: 0 accepted · 0 dropped" because the loader sends no `day` and the sheet only counted figures whose `day` equalled the clock date. The server already filters `acceptedToday` / `refusedToday` to today, so the sheet now treats figures without a `day` as today's (`QrSurvey.tsx`: `i.day===undefined||i.day===day`). The demo handler still stamps `day`, so a stale demo figure from an earlier day still reads 0. Test `[SF3-QRSURVEY] ROUND2 N1` runs `measXFromServer` with `acceptedToday: 7, refusedToday: 2` and renders the sheet from that output: it must show "7 accepted · 2 dropped over the daily cap". Mutation: putting the old comparison back makes exactly that test fail (81/82); restored, nothing committed from it.
+
+**N2 (note) — done, one line.** The sheet's label now reads "Today (server day, new day at 05:30 hotel time)". The cap and the figures still follow the server's UTC day; moving them to the hotel day is not done.
+
+**N3 (note) — left as listed.** The retired-attempt counter stays a bare `UPDATE` with no audit line. It counts only old-card tries and exposes no data.
+
+**Not verified in this round:** no server code changed, so `dotnet build` and the server test projects were not re-run; the sheet was rendered as markup only, not in a browser; the QR was not scanned.
+
+**Counts run in round 2 (all through `tools\Invoke-Serialized.ps1`):** `npx tsc --noEmit` clean; `npm test` 3635/3635 (was 3634; +1 is the new N1 test); `npm run build` exit 0. Server projects unchanged since round 1 (Meas 215, Integration 115, Platform 84).
