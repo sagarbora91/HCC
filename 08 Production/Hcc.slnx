@@ -411,6 +411,7 @@
     <!-- /SF3-SMALLFIX -->
     <!-- SF3-QRSURVEY -->
     <File Path="database/migrations/4988_meas_survey_token.sql" />
+    <File Path="database/migrations/4989_meas_survey_token_stats.sql" />
     <!-- /SF3-QRSURVEY -->
   </Folder>
 </Solution>

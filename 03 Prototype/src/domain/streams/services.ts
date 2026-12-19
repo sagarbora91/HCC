@@ -203,7 +203,7 @@ import {guestLooksLikeIdNumber} from './guests';
 
 /** Item switches this lane's captures answer to (contract §1.2). */
 export const GSV_MEAS_KEYS={survey:'meas.guest.survey',reputation:'meas.guest.reputation',recovery:'meas.guest.recovery',repeat:'meas.guest.repeat'} as const;
-export const GSV_MEAS_REASONS=['MEAS_OFF','MEAS_VALIDATION','MEAS_RATE_LIMIT','MEAS_NO_CONSENT','MEAS_ID_DATA'] as const;
+export const GSV_MEAS_REASONS=['MEAS_OFF','MEAS_VALIDATION','MEAS_RATE_LIMIT','MEAS_NO_CONSENT','MEAS_ID_DATA','MEAS_ADDRESS'] as const;
 export type GsvMeasReason=typeof GSV_MEAS_REASONS[number];
 /** Typed refusal: shared code plus the MEAS reason (the server sends the same pair). MEAS_OFF is a VALIDATION-class refusal until errors.ts lists it (integrator). */
 export class GsvMeasError extends HccError{constructor(public readonly reason:GsvMeasReason,message:string,code:ErrorCode='VALIDATION'){super(code,message);this.name='GsvMeasError';}}
@@ -258,13 +258,44 @@ export function gsvPublicSurveyProblem(cmd:Record<string,unknown>):{reason:GsvMe
   for(const k of Object.keys(cmd))if(!(GSV_PUBLIC_FIELDS as readonly string[]).includes(k)&&cmd[k]!==undefined)
     return {reason:'MEAS_ID_DATA',message:`A survey never stores personal data or guest identity (${k}). Leave it out.`};
   if(typeof cmd.comment==='string'&&cmd.comment.trim().length>GSV_PUBLIC_COMMENT_MAX)return {reason:'MEAS_VALIDATION',message:`The comment is at most ${GSV_PUBLIC_COMMENT_MAX} characters.`};
-  return gsvSurveyProblem({...cmd,via:'qr',comment:typeof cmd.comment==='string'&&cmd.comment.trim()?cmd.comment.trim():undefined});
+  const bad=gsvSurveyProblem({...cmd,via:'qr',comment:typeof cmd.comment==='string'&&cmd.comment.trim()?cmd.comment.trim():undefined});
+  if(bad)return bad;
+  if(typeof cmd.comment==='string'&&gsvLooksLikeContact(cmd.comment.trim()))return {reason:'MEAS_ID_DATA',message:GSV_CONTACT_IN_COMMENT};
+  return undefined;
 }
 /** Answers from this token inside the window (the presented value, valid or not, is counted under its hash). */
 export function gsvTokenRateLimited(hits:{k:string;at:string}[]|undefined,tokenHash:string,clock:string):boolean{
   const from=addMinutes(clock,-GSV_QR_TOKEN_LIMIT.windowMinutes);
   return (hits??[]).filter(h=>h.k===tokenHash&&h.at>from).length>=GSV_QR_TOKEN_LIMIT.max;
 }
+// SF3-C2 fix round 1 (audit findings 2-4, note 11). Twins of GuestRules.cs (same words).
+export const GSV_QR_DAILY_CAP_KEY='meas.survey.qrDailyCap';
+export const GSV_QR_DAILY_CAP_DEFAULT=20;
+export const GSV_GUEST_ADDRESS_KEY='meas.survey.guestAddress';
+export const GSV_ADDRESS_MISSING='Set the guest-facing address of the hotel server (for example https://hcc-hotel:5443) in Master configuration › Measurement reports before the survey cards are made or printed.';
+export const GSV_ADDRESS_SCHEME='The guest-facing address must start with https:// or http://.';
+export const GSV_ADDRESS_LOCAL="The guest-facing address is this device itself (localhost); guests cannot reach it. Use the hotel server's network name.";
+export const GSV_CONTACT_IN_COMMENT='The comment looks like a phone number or an e-mail address. A survey never stores personal data.';
+/** The Owner's daily cap per room card (1 to 500; the default when unset). */
+export function gsvDailyCap(s:State):number{const v=s.configX?.values?.[GSV_QR_DAILY_CAP_KEY];return typeof v==='number'&&Number.isFinite(v)?Math.min(500,Math.max(1,Math.trunc(v))):GSV_QR_DAILY_CAP_DEFAULT;}
+/** An e-mail address, or a run of digits (spaces, dashes, dots, brackets allowed) holding 10 or more digits. */
+export function gsvLooksLikeContact(text:string):boolean{
+  if(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(text))return true;
+  for(const m of text.matchAll(/\+?[0-9][0-9 ()\-.]{7,}[0-9]/g))if((m[0].match(/[0-9]/g)||[]).length>=10)return true;
+  return false;
+}
+/** undefined = the address can go on a guest card (a reachable http(s) address, not this device). */
+export function gsvGuestAddressProblem(address:unknown):string|undefined{
+  const a=typeof address==='string'?address.trim():'';
+  if(!a)return GSV_ADDRESS_MISSING;
+  let u:URL;try{u=new URL(a);}catch{return GSV_ADDRESS_SCHEME;}
+  if(u.protocol!=='http:'&&u.protocol!=='https:')return GSV_ADDRESS_SCHEME;
+  const h=u.hostname.toLowerCase();
+  if(h==='localhost'||h==='0.0.0.0'||h==='[::1]'||h==='::1'||h.endsWith('.localhost')||h.startsWith('127.'))return GSV_ADDRESS_LOCAL;
+  return undefined;
+}
+/** The address a card's QR code opens: the configured address without path, query or fragment, plus a slash. */
+export const gsvGuestBase=(address:string)=>new URL(address.trim()).origin+'/';
 // /SF3-C2
 
 const score=(v:unknown,lo:number,hi:number)=>typeof v==='number'&&Number.isInteger(v)&&v>=lo&&v<=hi;

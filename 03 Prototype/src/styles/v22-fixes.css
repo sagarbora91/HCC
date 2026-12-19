@@ -116,3 +116,10 @@ button.pill.cfg-switch:focus-visible{outline:3px solid var(--primary);outline-of
 .qs-qr svg{display:block}
 @media print{.qs-renew{display:none}.qs-cards{grid-template-columns:repeat(2,1fr)}}
 /* /SF3-QRSURVEY */
+/* SF3-QRSURVEY (fix round 1): renew confirmation and per-card figures. Tokens only. */
+.qs-confirm{border:2px solid var(--primary);border-radius:10px;padding:12px;margin:12px 0;background:var(--surface)}
+.qs-stats{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;margin:0;font-size:12px;text-align:left;width:100%}
+.qs-stats dt{color:var(--muted)}
+.qs-stats dd{margin:0;overflow-wrap:anywhere}
+@media print{.qs-confirm,.qs-stats{display:none}}
+/* /SF3-QRSURVEY */

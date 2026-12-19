@@ -24,6 +24,13 @@ public static class GuestRules
     public const int PublicCommentMax = 300;
     public const int QrTokenMax = 5;
     public const int QrIpMax = 30;
+    public const string QrDailyCapKey = "meas.survey.qrDailyCap";
+    public const int QrDailyCapDefault = 20;
+    public const string GuestAddressKey = "meas.survey.guestAddress";
+    public const string AddressMissing = "Set the guest-facing address of the hotel server (for example https://hcc-hotel:5443) in Master configuration › Measurement reports before the survey cards are made or printed.";
+    public const string AddressScheme = "The guest-facing address must start with https:// or http://.";
+    public const string AddressLocal = "The guest-facing address is this device itself (localhost); guests cannot reach it. Use the hotel server's network name.";
+    public const string ContactInComment = "The comment looks like a phone number or an e-mail address. A survey never stores personal data.";
     public const string PublicClosedMessage = "The survey is closed.";
     public const string PublicThanks = "Thank you. Your answers were received.";
     // /SF3-C2
@@ -58,7 +65,29 @@ public static class GuestRules
     public static (string Reason, string Message)? PublicSurveyProblem(SurveyInput s)
     {
         if (s.Comment is { } c && c.Length > PublicCommentMax) return ("MEAS_VALIDATION", $"The comment is at most {PublicCommentMax} characters.");
-        return s.Via == "qr" ? SurveyProblem(s) : ("MEAS_VALIDATION", "Channel must be qr.");
+        if (s.Via != "qr") return ("MEAS_VALIDATION", "Channel must be qr.");
+        if (SurveyProblem(s) is { } p) return p;
+        return s.Comment is { } text && LooksLikeContact(text) ? ("MEAS_ID_DATA", ContactInComment) : null;
+    }
+
+    /// <summary>An e-mail address, or a run of digits (spaces, dashes, dots and brackets allowed) holding 10 or more digits. Twin of the prototype's gsvLooksLikeContact.</summary>
+    public static bool LooksLikeContact(string text)
+    {
+        if (System.Text.RegularExpressions.Regex.IsMatch(text, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")) return true;
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, "\\+?[0-9][0-9 ()\\-.]{7,}[0-9]"))
+            if (m.Value.Count(ch => ch is >= '0' and <= '9') >= 10) return true;
+        return false;
+    }
+
+    /// <summary>Null = the address can go on a guest card. The Master configuration value must be a reachable http(s) address, not this device. Twin of the prototype's gsvGuestAddressProblem.</summary>
+    public static string? GuestAddressProblem(string? address)
+    {
+        var a = (address ?? string.Empty).Trim();
+        if (a.Length == 0) return AddressMissing;
+        if (!Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) return AddressScheme;
+        var h = u.Host.ToLowerInvariant();
+        if (h is "localhost" or "0.0.0.0" or "::1" or "[::1]" || h.EndsWith(".localhost", StringComparison.Ordinal) || h.StartsWith("127.", StringComparison.Ordinal)) return AddressLocal;
+        return null;
     }
     // /SF3-C2
 

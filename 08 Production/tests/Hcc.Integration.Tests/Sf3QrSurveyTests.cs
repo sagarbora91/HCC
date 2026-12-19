@@ -86,6 +86,30 @@ public sealed class Sf3QrSurveyTests
         return res.Version;
     }
 
+    private const string GoodAddress = "https://hcc-hotel.test:5443";
+
+    private static async Task<string?> SetTextAsync(HttpClient owner, string key, string value, string? version = null)
+    {
+        using var r = await Wire.PostAsync(owner, "/commands/SetSetting", new SetSettingRequest(key, JsonSerializer.SerializeToElement(value), ExpectedVersion: version), Wire.NewKey("set"), Ct);
+        var text = await r.Content.ReadAsStringAsync(Ct);
+        Assert.True(r.IsSuccessStatusCode, key + ": " + text);
+        return JsonSerializer.Deserialize<SetSettingResult>(text, HccServer.Json)!.Version;
+    }
+
+    private static async Task<string?> SetNumberAsync(HttpClient owner, string key, long value, string? version = null)
+    {
+        using var r = await Wire.PostAsync(owner, "/commands/SetSetting", new SetSettingRequest(key, JsonSerializer.SerializeToElement(value), ExpectedVersion: version), Wire.NewKey("set"), Ct);
+        var text = await r.Content.ReadAsStringAsync(Ct);
+        Assert.True(r.IsSuccessStatusCode, key + ": " + text);
+        return JsonSerializer.Deserialize<SetSettingResult>(text, HccServer.Json)!.Version;
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body)> PostKeyAsync(HttpClient anon, object body, string key)
+    {
+        var r = await PostAsync(anon, body, key);
+        return (r.Status, r.Body);
+    }
+
     [Fact]
     public async Task SF3_QRSURVEY_off_by_default_then_on_the_full_public_path_the_limits_and_the_cards()
     {
@@ -93,7 +117,8 @@ public sealed class Sf3QrSurveyTests
         using var staff = await EndToEndTests.SignInStaffAsync(s);
         using var anon = Phone(s, "192.168.7.10");
 
-        // ── the cards: Owner / Manager only; the tokens are read through GET /meas/captures by the same two roles only ──
+        // ── the cards: refused until the guest-facing address is a reachable one (fix 3), Owner / Manager only; tokens read through GET /meas/captures by the same two roles only ──
+        await SetTextAsync(staff.Owner, "meas.survey.guestAddress", GoodAddress);
         await Wire.CommandFailsAsync(staff.Reception, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), HttpStatusCode.Forbidden, "FORBIDDEN", Ct);
         await Wire.CommandFailsAsync(staff.Housekeeper, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), HttpStatusCode.Forbidden, "FORBIDDEN", Ct);
         var made = await Wire.CommandAsync<MeasCaptureResult>(staff.Owner, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), Ct);
@@ -221,6 +246,7 @@ public sealed class Sf3QrSurveyTests
     {
         await using var s = await ServerAsync();
         using var staff = await EndToEndTests.SignInStaffAsync(s);
+        await SetTextAsync(staff.Owner, "meas.survey.guestAddress", GoodAddress);
         using var guesser = Phone(s, "192.168.9.20");
         using var other = Phone(s, "192.168.9.21");
         await Wire.CommandAsync<MeasCaptureResult>(staff.Owner, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), Ct);
@@ -240,4 +266,114 @@ public sealed class Sf3QrSurveyTests
         Assert.Equal(1, await s.CountAsync("SELECT COUNT(*) FROM meas.survey", Ct));
         Assert.False(await OpenAsync(other, Ct));
     }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_FIX1_valid_and_unknown_tokens_get_the_same_status_and_body_for_every_check_that_can_refuse()
+    {
+        await using var s = await ServerAsync();
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        await SetTextAsync(staff.Owner, "meas.survey.guestAddress", GoodAddress);
+        await Wire.CommandAsync<MeasCaptureResult>(staff.Owner, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), Ct);
+        var t = (await Wire.GetAsync<MeasCapturesView>(staff.Owner, "/meas/captures", Ct)).SurveyCards!.Select(c => c.Token).ToArray();
+        await SetAsync(staff.Owner, "meas.survey.qrPublic", true);
+        using var phone = Phone(s, "192.168.20.1");
+        string U(int i) => "Nobody-" + i.ToString("D15", System.Globalization.CultureInfo.InvariantCulture);
+        var rows = await s.CountAsync("SELECT COUNT(*) FROM meas.survey", Ct);
+
+        // 1 normal
+        var v1 = await PostKeyAsync(phone, Answers(t[0]), "k-normal-v");
+        var u1 = await PostKeyAsync(phone, Answers(U(1)), "k-normal-u");
+        Assert.Equal(v1, u1);
+        Assert.Equal(HttpStatusCode.OK, v1.Status);
+        // 2 an Idempotency-Key over 80 characters
+        var longKey = new string('k', 81);
+        var v2 = await PostKeyAsync(phone, Answers(t[1]), longKey);
+        var u2 = await PostKeyAsync(phone, Answers(U(2)), longKey);
+        Assert.Equal(v2, u2);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, v2.Status);
+        // 3 the same key reused with DIFFERENT answers (a valid token used to get 409 IDEMPOTENCY_MISMATCH here)
+        var v3a = await PostKeyAsync(phone, Answers(t[2]), "reused");
+        var v3b = await PostKeyAsync(phone, Answers(t[2], null, ("overall", 1)), "reused");
+        var u3a = await PostKeyAsync(phone, Answers(U(3)), "reused");
+        var u3b = await PostKeyAsync(phone, Answers(U(3), null, ("overall", 1)), "reused");
+        Assert.Equal((v3a, v3b), (u3a, u3b));
+        Assert.Equal(HttpStatusCode.OK, v3b.Status);
+        Assert.Equal(1, await s.CountAsync("SELECT COUNT(*) FROM meas.survey WHERE client_id = 'qr-reused'", Ct));   // the second answer of the reused key was not stored
+        // 4 over-long comment, 5 an extra member, 6 a phone number in the comment
+        foreach (var (name, make) in new (string, Func<string, object>)[]
+        {
+            ("long comment", tok => Answers(tok, new string('a', 301))),
+            ("extra member", tok => Answers(tok, null, ("name", "x"))),
+            ("phone in comment", tok => Answers(tok, "call me on 98765 43210")),
+        })
+        {
+            var i = name.Length;
+            var v = await PostKeyAsync(phone, make(t[3 + (name == "long comment" ? 0 : name == "extra member" ? 1 : 2)]), "k-" + name);
+            var u = await PostKeyAsync(phone, make(U(10 + i)), "k-" + name);
+            Assert.Equal(v, u);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, v.Status);
+        }
+
+        Assert.Equal(rows + 2, await s.CountAsync("SELECT COUNT(*) FROM meas.survey", Ct));   // normal + the first of the reused key
+    }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_FIX2_3_4_5_address_cards_counters_daily_cap_and_the_body_limit()
+    {
+        await using var s = await ServerAsync();
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+
+        // 3: no cards while the guest-facing address is empty or only a local one
+        var empty = await Wire.CommandFailsAsync(staff.Owner, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), HttpStatusCode.UnprocessableEntity, "VALIDATION", Ct);
+        Assert.Equal("MEAS_ADDRESS", ReasonOfError(empty));
+        var v = await SetTextAsync(staff.Owner, "meas.survey.guestAddress", "http://localhost:4173/");
+        var local = await Wire.CommandFailsAsync(staff.Owner, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), HttpStatusCode.UnprocessableEntity, "VALIDATION", Ct);
+        Assert.Contains("localhost", local.Message, StringComparison.Ordinal);
+        await SetTextAsync(staff.Owner, "meas.survey.guestAddress", GoodAddress, v);
+        await Wire.CommandAsync<MeasCaptureResult>(staff.Owner, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest(null), Ct);
+        async Task<List<MeasSurveyCardView>> Cards() => [.. (await Wire.GetAsync<MeasCapturesView>(staff.Owner, "/meas/captures", Ct)).SurveyCards!];
+        var cards = await Cards();
+        Assert.All(cards, c => { Assert.NotNull(c.MadeUtc); Assert.Null(c.RenewedUtc); Assert.Null(c.LastUsedUtc); Assert.Equal((0, 0, 0), (c.AcceptedToday, c.RefusedToday, c.RetiredAttempts)); });
+        await SetAsync(staff.Owner, "meas.survey.qrPublic", true);
+
+        // 4: the daily cap (Master configuration) is counted from stored data; over it the guest still sees the same thanks
+        await SetNumberAsync(staff.Owner, "meas.survey.qrDailyCap", 2);
+        using var phone = Phone(s, "192.168.21.1");
+        var first = await PostAsync(phone, Answers(cards[0].Token));
+        var bodies = new List<string> { first.Body };
+        for (var i = 0; i < 2; i++) bodies.Add((await PostAsync(phone, Answers(cards[0].Token))).Body);
+        Assert.All(bodies, b => Assert.Equal(first.Body, b));
+        Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM meas.survey WHERE via = 'qr'", Ct));
+        var c0 = (await Cards())[0];
+        Assert.Equal((2, 1), (c0.AcceptedToday, c0.RefusedToday));
+        Assert.NotNull(c0.LastUsedUtc);
+        Assert.Equal(2, await s.CountAsync("SELECT accepted FROM meas.survey_token_day", Ct));   // stored, not in memory
+
+        // 2: renewing retires the printed card: the old one still gets the thanks, is counted, and staff see made / renewed / last used / attempts
+        await Wire.CommandAsync<MeasCaptureResult>(staff.Owner, "MeasSurveyCardsIssue", new MeasSurveyCardsIssueRequest([cards[0].Room]), Ct);
+        var renewed = (await Cards())[0];
+        Assert.NotEqual(cards[0].Token, renewed.Token);
+        Assert.NotNull(renewed.RenewedUtc);
+        Assert.Equal(0, renewed.RetiredAttempts);
+        var old = await PostAsync(phone, Answers(cards[0].Token));
+        Assert.Equal((HttpStatusCode.OK, first.Body), (old.Status, old.Body));
+        await PostAsync(phone, Answers("Nobody-000000000000001"));   // an unknown value is not counted
+        Assert.Equal(1, (await Cards())[0].RetiredAttempts);
+        Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM meas.survey WHERE via = 'qr'", Ct));
+        Assert.Null((await Wire.GetAsync<MeasCapturesView>(staff.Reception, "/meas/captures", Ct)).SurveyCards);   // the counters are Owner / Manager only
+
+        // 5: the address limit runs before the body is read, and the body is capped
+        using var big = Phone(s, "192.168.21.2");
+        var huge = new string('x', 200_000);
+        var one = await PostAsync(big, Answers(cards[1].Token, huge));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, one.Status);
+        Assert.Contains("could not be read", one.Body, StringComparison.Ordinal);   // refused as too big, NOT parsed and judged as a 200,000-character comment
+        for (var i = 1; i < GuestRulesIpMax; i++) await PostAsync(big, Answers(cards[1].Token, huge));
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await PostAsync(big, Answers(cards[1].Token, huge))).Status);
+        Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM meas.survey WHERE via = 'qr'", Ct));
+    }
+
+    private const int GuestRulesIpMax = 30;   // GuestRules.QrIpMax (pinned by the unit test literals)
+
+    private static string? ReasonOfError(ErrorResponse e) => e.Details is { } d && d.TryGetValue("reason", out var v) ? v.GetString() : null;
 }

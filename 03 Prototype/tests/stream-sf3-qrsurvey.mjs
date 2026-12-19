@@ -12,14 +12,16 @@ export {csvSafe} from '../../src/domain/csv';
 export {measGuest} from '../../src/clients/sync/meas-guest';
 export {measXFromServer} from '../../src/clients/sync/meas-captures';
 export {surveyTokenFromHash,surveyCardUrl} from '../../src/features/services/QrSurvey';
+export {gsvLooksLikeContact,gsvGuestAddressProblem,gsvGuestBase,gsvDailyCap} from '../../src/domain/streams/services';
 `;
 const UI=`
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {HccContext} from '../../src/app/context';
 import {can,metrics} from '../../src/services/mock';
-import {GuestSurveyView,MeasSurveyCards} from '../../src/features/services/QrSurvey';
+import {GuestSurveyView,MeasSurveyCards,RenewConfirm} from '../../src/features/services/QrSurvey';
 export const view=(phase:string,message?:string)=>renderToStaticMarkup(<GuestSurveyView phase={phase as any} message={message} onSubmit={()=>{}}/>);
+export const confirm=(room:string)=>renderToStaticMarkup(<RenewConfirm room={room} busy={false} onYes={()=>{}} onNo={()=>{}}/>);
 export function cards(s:any,uid:string){
   const noop=()=>{};const user=s.users.find((u:any)=>u.id===uid);
   const ctx:any={s,uid,user,m:metrics(s),page:'home',go:noop,modal:null,open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>true,toast:noop,
@@ -41,7 +43,9 @@ export async function register({test,M:_M,assert}){
   const err=fn=>{try{fn();}catch(e){return {code:e instanceof HccError?e.code:'UNTYPED:'+e.message,reason:e.reason,message:e.message};}return {code:'NO_ERROR'};};
   const KEY='meas.survey.qrPublic';
   const base=(on=false)=>{let s=seed();s.guests??=[];if(on)s=execute(s,'owner',{type:'SETTING_SET',setting:KEY,value:true});return s;};
-  const withCards=s=>execute(s,'owner',{type:'MEAS_SURVEY_CARDS_ISSUE'});
+  const ADDR='https://hcc-hotel.test:5443';
+  const withAddr=s=>execute(s,'owner',{type:'SETTING_SET',setting:'meas.survey.guestAddress',value:ADDR});
+  const withCards=s=>execute(withAddr(s),'owner',{type:'MEAS_SURVEY_CARDS_ISSUE'});
   const tokenOf=(s,room)=>s.measX.surveyTokens[room];
   const ans=(o={})=>({type:'MEAS_SURVEY_PUBLIC',overall:5,cleanliness:4,staff:5,value:4,recommend:9,consent:true,...o});
   const open=()=>withCards(base(true));
@@ -89,7 +93,7 @@ export async function register({test,M:_M,assert}){
 
   // ── the cards (one token per room) ──
   test(T+'cards: one 22-character token per room, only the Owner / Manager make them, repeat makes none, renew replaces one',()=>{
-    let s=base(true);
+    let s=withAddr(base(true));
     for(const uid of ['reception','housekeeper','supervisor','cashier'])assert.equal(err(()=>execute(s,uid,{type:'MEAS_SURVEY_CARDS_ISSUE'})).code,'FORBIDDEN',uid);
     s=execute(s,'manager',{type:'MEAS_SURVEY_CARDS_ISSUE'});
     const ids=s.rooms.map(r=>r.id),toks=ids.map(id=>tokenOf(s,id));
@@ -206,9 +210,9 @@ export async function register({test,M:_M,assert}){
     assert.match(sf,/flexWrap:'wrap'/,'11 buttons wrap at 360 px instead of scrolling');
   });
   test(T+'staff card sheet: the Owner / Manager see one card per room with an inline QR image and the address; no cards yet = an empty state',()=>{
-    assert.match(UIM.cards(base(true),'owner'),/No cards yet/);
+    assert.match(UIM.cards(withAddr(base(true)),'owner'),/No cards yet/);
     const s=open();const html=UIM.cards(s,'manager');
-    assert.equal((html.match(/class="qs-card"/g)||[]).length,s.rooms.length);assert.match(html,/<svg[^>]*aria-label="QR code"/);assert.match(html,new RegExp('#/survey/'+tokenOf(s,'105')));
+    assert.equal((html.match(/class="qs-card"/g)||[]).length,s.rooms.length);assert.match(html,/<svg[^>]*aria-label="QR code"/);assert.match(html,new RegExp('hcc-hotel.test:5443/#/survey/'+tokenOf(s,'105')));
     assert.match(html,/stays <strong>open<\/strong>/);assert.match(UIM.cards(withCards(base(false)),'owner'),/stays <strong>closed<\/strong>/);
   });
   test(T+'sync: MEAS_SURVEY_CARDS_ISSUE maps to MeasSurveyCardsIssue; the loader turns surveyCards into surveyTokens; the guest page has no staff mapper',async()=>{
@@ -218,6 +222,70 @@ export async function register({test,M:_M,assert}){
     assert.ok(M.measGuest.unmapped.MEAS_SURVEY_PUBLIC);assert.ok(!M.measGuest.commands.some(c=>c.type==='MEAS_SURVEY_PUBLIC'));
     const v=M.measXFromServer({surveyCards:[{room:'105',roomType:'Deluxe',token:'T1'}]});assert.deepEqual(v.surveyTokens,{'105':'T1'});
     assert.equal(M.measXFromServer({}).surveyTokens,undefined,'other roles get none');
+  });
+
+  // ── fix round 1 (audit findings 1-5, notes 8 and 11) ──
+  const PHONE='call me on 98765 43210',MAIL='mail asha.rao@example.com please';
+  test(T+'FIX1: a reused key (same or other answers), an over-limit card and a retired card all end in the same thanks as an unknown token',()=>{
+    let s=open();const good=tokenOf(s,'105'),bogus='Zz9_-aaaaaaaaaaaaaaaaaa';
+    const a=execute(s,'owner',ans({token:good,id:'K'}));const again=execute(a,'owner',ans({token:good,id:'K',overall:1}));
+    assert.equal(again.measX.surveys.length,1,'the reused key stored no second answer');
+    assert.equal(again.measX.surveys.at(-1).overall,5);
+    for(const t of [good,bogus])assert.equal(err(()=>execute(a,'owner',ans({token:t,id:'K',overall:1}))).code,'NO_ERROR');
+    assert.equal(err(()=>execute(s,'owner',ans({token:bogus,id:'K',overall:1,name:'x'}))).reason,err(()=>execute(s,'owner',ans({token:good,id:'K2',overall:1,name:'x'}))).reason);
+  });
+  test(T+'FIX2: renewing retires the old card (counted for staff, same thanks, nothing stored); made / renewed / last used / attempts are kept per card; a confirmation precedes the renewal',()=>{
+    let s=open();const old=tokenOf(s,'105');
+    assert.ok(s.measX.surveyInfo['105'].made);assert.equal(s.measX.surveyInfo['105'].renewed,undefined);
+    s=execute(s,'owner',ans({token:old,id:'F1'}));assert.equal(s.measX.surveyInfo['105'].last,M.gsvAddMinutes(s.clock,-1),'last used = the clock of that command');
+    s=execute(s,'manager',{type:'MEAS_SURVEY_CARDS_ISSUE',rotate:['105']});
+    const i=s.measX.surveyInfo['105'];assert.ok(i.renewed);assert.equal(i.retiredAttempts,0);assert.equal(s.measX.surveyRetired[old],'105');
+    const n=s.measX.surveys.length;
+    s=execute(s,'owner',ans({token:old,id:'F2'}));s=execute(s,'owner',ans({token:old,id:'F3'}));
+    assert.equal(s.measX.surveyInfo['105'].retiredAttempts,2);assert.equal(s.measX.surveys.length,n,'nothing stored for the retired card');
+    s=execute(s,'owner',ans({token:'Zz9_-aaaaaaaaaaaaaaaaaa',id:'F4'}));assert.equal(s.measX.surveyInfo['105'].retiredAttempts,2,'an unknown value is not counted');
+    const html=UIM.cards(s,'owner');assert.match(html,/Old card tried/);assert.match(html,/2 times since the renewal/);assert.match(html,/accepted/);
+    const c=UIM.confirm('105');assert.match(c,/Renew the card of room 105\?/);assert.match(c,/stops working at once/);assert.match(c,/Print the new card and put it in the room/);assert.match(c,/Yes, renew room 105/);assert.match(c,/No, keep it/);
+    const src=readFileSync('src/features/services/QrSurvey.tsx','utf8');
+    assert.match(src,/className="btn qs-renew"[^>]*onClick=\{\(\)=>setRenew\(r\.id\)\}/,'the card button only asks');
+    assert.equal((src.match(/issue\(\[r\]\)/g)||[]).length,1,'the only renewal call is the confirmed one');assert.doesNotMatch(src,/issue\(\[r\.id\]\)/);
+  });
+  test(T+'FIX3: no cards while the guest-facing address is empty, localhost, a capacitor / file origin or not http(s); the sheet uses the configured address, not the browser address',()=>{
+    const table=[['',M.GSV_ADDRESS_MISSING],['  ',M.GSV_ADDRESS_MISSING],['hcc-hotel:5443',M.GSV_ADDRESS_SCHEME],['capacitor://localhost',M.GSV_ADDRESS_SCHEME],['file:///E:/x.html',M.GSV_ADDRESS_SCHEME],
+      ['http://localhost:4173/',M.GSV_ADDRESS_LOCAL],['https://127.0.0.1:5443',M.GSV_ADDRESS_LOCAL],['https://[::1]:5443',M.GSV_ADDRESS_LOCAL],['https://x.localhost',M.GSV_ADDRESS_LOCAL]];
+    for(const [a,w] of table){assert.equal(M.gsvGuestAddressProblem(a),w,a);
+      const s=a.trim()?execute(base(true),'owner',{type:'SETTING_SET',setting:'meas.survey.guestAddress',value:a}):base(true);
+      const e=err(()=>execute(s,'owner',{type:'MEAS_SURVEY_CARDS_ISSUE'}));assert.deepEqual([e.code,e.reason,e.message],['VALIDATION','MEAS_ADDRESS',w],a);}
+    for(const a of ['https://hcc-hotel:5443','http://192.168.1.20:5000/','https://hotel.example/app?x=1#h'])assert.equal(M.gsvGuestAddressProblem(a),undefined,a);
+    assert.equal(M.gsvGuestBase('https://hotel.example/app?x=1#h'),'https://hotel.example/');
+    const empty=UIM.cards(base(true),'owner');assert.match(empty,/Set the guest-facing address/);assert.match(empty,/<button[^>]*disabled[^>]*>Make the missing cards/);
+    const src=readFileSync('src/features/services/QrSurvey.tsx','utf8').replace(/\/\/.*$/gm,'');assert.doesNotMatch(src.slice(src.indexOf('export function MeasSurveyCards')),/location\./,'the sheet never reads the browser address');
+    const s=open();assert.match(UIM.cards(s,'owner'),/Guests will open <strong>https:\/\/hcc-hotel\.test:5443\/<\/strong>/);
+  });
+  test(T+'FIX4: a daily cap per card (default 20, Owner setting) counted in the saved state; over it the guest gets the same thanks, nothing is stored, the dropped answer is counted; a new day starts again',()=>{
+    assert.equal(M.gsvDailyCap(seed()),20);
+    let s=execute(open(),'owner',{type:'SETTING_SET',setting:'meas.survey.qrDailyCap',value:3});assert.equal(M.gsvDailyCap(s),3);
+    const a=tokenOf(s,'105'),b=tokenOf(s,'106');
+    for(let i=0;i<4;i++)s=execute(s,'owner',ans({token:a,id:'D'+i}));
+    assert.equal(s.measX.surveys.length,3);const i0=s.measX.surveyInfo['105'];assert.deepEqual([i0.accepted,i0.refused],[3,1]);
+    s=execute(s,'owner',ans({token:b,id:'E1'}));assert.equal(s.measX.surveys.length,4,'another card has its own count');
+    assert.equal(err(()=>execute(s,'owner',{type:'SETTING_SET',setting:'meas.survey.qrDailyCap',value:0})).code,'VALIDATION');
+    s.clock=M.gsvAddMinutes(s.clock,25*60);s=execute(s,'owner',ans({token:a,id:'D9'}));assert.equal(s.measX.surveys.length,5,'tomorrow the card counts from zero');
+    assert.deepEqual([s.measX.surveyInfo['105'].accepted,s.measX.surveyInfo['105'].refused],[1,0]);
+    const html=UIM.cards(s,'owner');assert.match(html,/1 accepted · 0 dropped over the daily cap/);
+  });
+  test(T+'NOTE 8: a malformed % escape in the address is not a token and does not throw (the page opens closed)',()=>{
+    for(const h of ['#/survey/%E0','#/survey/%','#/survey/%ZZ%E0%A4'])assert.equal(M.surveyTokenFromHash(h),'',h);
+  });
+  test(T+'NOTE 11: a phone number or an e-mail in the comment is refused (MEAS_ID_DATA, the server\'s words); ordinary numbers pass',()=>{
+    const s=open();const tok=tokenOf(s,'105');
+    for(const c of [PHONE,MAIL,'0987654321','my number +91 98765-43210 thanks','(022) 2345 6789']){
+      const e=err(()=>execute(s,'owner',ans({token:tok,comment:c})));assert.deepEqual([e.code,e.reason,e.message],['VALIDATION','MEAS_ID_DATA',M.GSV_CONTACT_IN_COMMENT],c);
+      assert.equal(err(()=>execute(s,'owner',ans({token:'Zz9_-aaaaaaaaaaaaaaaaaa',comment:c}))).reason,'MEAS_ID_DATA','the same for an unknown token');}
+    for(const c of ['Room 105 was great in 2026','Breakfast 7 to 10, 4 stars','Paid 1,250 for 2 nights','only 123456789 here'])assert.equal(M.gsvLooksLikeContact(c),false,c);
+    const cs=readFileSync(new URL('../../08 Production/src/Hcc.Operations/Meas/GuestRules.cs',import.meta.url),'utf8');
+    for(const lit of [M.GSV_CONTACT_IN_COMMENT,M.GSV_ADDRESS_MISSING,M.GSV_ADDRESS_SCHEME,M.GSV_ADDRESS_LOCAL])assert.ok(cs.includes(lit),lit.slice(0,40));
+    assert.match(cs,new RegExp(`QrDailyCapDefault = ${M.GSV_QR_DAILY_CAP_DEFAULT}\\b`));assert.ok(cs.includes(`QrDailyCapKey = "${M.GSV_QR_DAILY_CAP_KEY}"`));assert.ok(cs.includes(`GuestAddressKey = "${M.GSV_GUEST_ADDRESS_KEY}"`));
   });
 
   // ── the QR code ──

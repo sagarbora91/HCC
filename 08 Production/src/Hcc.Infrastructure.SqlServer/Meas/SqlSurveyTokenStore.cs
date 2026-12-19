@@ -6,36 +6,79 @@ using Hcc.Application.Meas;
 using Hcc.Contracts.Meas;
 using Hcc.Infrastructure.SqlServer.Connection;
 using Hcc.Infrastructure.SqlServer.Stays;
+using Microsoft.Data.SqlClient;
 
 namespace Hcc.Infrastructure.SqlServer.Meas;
 
 public sealed class SqlSurveyTokenStore(SqlConnectionFactory connections) : IMeasSurveyTokenStore
 {
-    public async Task<string?> RoomTypeOfTokenAsync(int propertyId, string token, CancellationToken ct = default)
+    public async Task<SurveyTokenHit?> FindAsync(int propertyId, string token, CancellationToken ct = default)
     {
         await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = connections.Command("""
-            SELECT rt.code FROM meas.survey_token t
+            SELECT t.room_id, rt.code FROM meas.survey_token t
               JOIN inv.room r ON r.room_id = t.room_id JOIN inv.room_type rt ON rt.room_type_id = r.room_type_id
              WHERE t.property_id = @p AND t.token = @t;
             """, conn);
         cmd.Add("@p", SqlDbType.Int, propertyId); cmd.Add("@t", SqlDbType.VarChar, token, 32);
-        var v = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return v is null or DBNull ? null : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture)!.TrimEnd();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? new SurveyTokenHit(rd.GetInt32(0), rd.GetString(1).TrimEnd()) : null;
     }
 
-    public async Task<IReadOnlyList<MeasSurveyCardView>> CardsAsync(int propertyId, CancellationToken ct = default)
+    public async Task NoteRetiredAttemptAsync(int propertyId, string token, CancellationToken ct = default)
     {
         await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = connections.Command("""
-            SELECT r.room_no, rt.code, t.token FROM meas.survey_token t
+            UPDATE t SET retired_attempts = retired_attempts + 1 FROM meas.survey_token t
+              JOIN meas.survey_token_retired x ON x.property_id = t.property_id AND x.room_id = t.room_id
+             WHERE x.property_id = @p AND x.token = @t;
+            """, conn);
+        cmd.Add("@p", SqlDbType.Int, propertyId); cmd.Add("@t", SqlDbType.VarChar, token, 32);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> TakeDaySlotAsync(ICommandTransaction tx, int roomId, DateOnly day, int cap, DateTime nowUtc, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(tx);
+        await using var cmd = P3Sql.Sql(tx).Command("""
+            DECLARE @a INT = 0;
+            SELECT @a = accepted FROM meas.survey_token_day WITH (UPDLOCK, HOLDLOCK) WHERE property_id = @p AND room_id = @r AND day = @d;
+            IF @@ROWCOUNT = 0 INSERT meas.survey_token_day(property_id, room_id, day, accepted, refused) VALUES (@p, @r, @d, 0, 0);
+            IF @a < @cap
+            BEGIN
+              UPDATE meas.survey_token_day SET accepted = accepted + 1 WHERE property_id = @p AND room_id = @r AND day = @d;
+              UPDATE meas.survey_token SET last_used_utc = @now WHERE property_id = @p AND room_id = @r;
+              SELECT 1;
+            END
+            ELSE
+            BEGIN
+              UPDATE meas.survey_token_day SET refused = refused + 1 WHERE property_id = @p AND room_id = @r AND day = @d;
+              SELECT 0;
+            END
+            """);
+        cmd.Add("@p", SqlDbType.Int, tx.Context.PropertyId); cmd.Add("@r", SqlDbType.Int, roomId); cmd.Add("@d", SqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+        cmd.Add("@cap", SqlDbType.Int, cap); cmd.Add("@now", SqlDbType.DateTime2, nowUtc);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
+    }
+
+    private static string? Utc(SqlDataReader rd, int i) =>
+        rd.IsDBNull(i) ? null : DateTime.SpecifyKind(rd.GetDateTime(i), DateTimeKind.Utc).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+
+    public async Task<IReadOnlyList<MeasSurveyCardView>> CardsAsync(int propertyId, DateOnly today, CancellationToken ct = default)
+    {
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = connections.Command("""
+            SELECT r.room_no, rt.code, t.token, t.made_utc, t.renewed_utc, t.last_used_utc, ISNULL(d.accepted, 0), ISNULL(d.refused, 0), t.retired_attempts
+              FROM meas.survey_token t
               JOIN inv.room r ON r.room_id = t.room_id JOIN inv.room_type rt ON rt.room_type_id = r.room_type_id
+              LEFT JOIN meas.survey_token_day d ON d.property_id = t.property_id AND d.room_id = t.room_id AND d.day = @d
              WHERE t.property_id = @p ORDER BY r.room_no;
             """, conn);
-        cmd.Add("@p", SqlDbType.Int, propertyId);
+        cmd.Add("@p", SqlDbType.Int, propertyId); cmd.Add("@d", SqlDbType.Date, today.ToDateTime(TimeOnly.MinValue));
         var list = new List<MeasSurveyCardView>();
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(new MeasSurveyCardView(rd.GetString(0).TrimEnd(), rd.GetString(1).TrimEnd(), rd.GetString(2).TrimEnd()));
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(new MeasSurveyCardView(rd.GetString(0).TrimEnd(), rd.GetString(1).TrimEnd(), rd.GetString(2).TrimEnd(), Utc(rd, 3), Utc(rd, 4), Utc(rd, 5), rd.GetInt32(6), rd.GetInt32(7), rd.GetInt32(8)));
         return list;
     }
 
@@ -63,10 +106,11 @@ public sealed class SqlSurveyTokenStore(SqlConnectionFactory connections) : IMea
         {
             var rot = has && wanted.Contains(no);
             if (has && !rot) continue;
-            await using var cmd = sql.Command("""
-                MERGE meas.survey_token AS t USING (SELECT @p AS property_id, @r AS room_id) AS s ON t.property_id = s.property_id AND t.room_id = s.room_id
-                WHEN MATCHED THEN UPDATE SET token = @t, issued_utc = SYSUTCDATETIME(), issued_by = @by
-                WHEN NOT MATCHED THEN INSERT (property_id, room_id, token, issued_by) VALUES (@p, @r, @t, @by);
+            await using var cmd = sql.Command(rot ? """
+                INSERT meas.survey_token_retired(property_id, token, room_id) SELECT property_id, token, room_id FROM meas.survey_token WHERE property_id = @p AND room_id = @r;
+                UPDATE meas.survey_token SET token = @t, issued_utc = SYSUTCDATETIME(), issued_by = @by, renewed_utc = SYSUTCDATETIME(), retired_attempts = 0 WHERE property_id = @p AND room_id = @r;
+                """ : """
+                INSERT meas.survey_token(property_id, room_id, token, issued_by, made_utc) VALUES (@p, @r, @t, @by, SYSUTCDATETIME());
                 """);
             cmd.Add("@p", SqlDbType.Int, tx.Context.PropertyId); cmd.Add("@r", SqlDbType.Int, id); cmd.Add("@t", SqlDbType.VarChar, newToken(), 32); cmd.Add("@by", SqlDbType.Int, by);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

@@ -16,7 +16,7 @@ namespace Hcc.Meas.Tests.Capture;
 public sealed class Sf3QrSurveyServiceTests
 {
     private const int Owner = 1, Reception = 2, Manager = 3;
-    private const string Good = "AbC-_9xyzAbC-_9xyz1234", Good2 = "ZyX-_9abcZyX-_9abc5678", Unknown = "Zz9_-aaaaaaaaaaaaaaaaaa";
+    private const string Good = "AbC-_9xyzAbC-_9xyz1234", Good2 = "ZyX-_9abcZyX-_9abc5678", Old = "OldCard-_9OldCard-_9ab", Unknown = "Zz9_-aaaaaaaaaaaaaaaaaa";
 
     private sealed class Clock : TimeProvider
     {
@@ -25,12 +25,18 @@ public sealed class Sf3QrSurveyServiceTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    /// <summary>Switch default OFF (like Master configuration); every other flag default ON (measurement items).</summary>
+    /// <summary>Switch default OFF (like Master configuration); every other flag default ON (measurement items); daily cap 20; guest address a good one unless a test sets it.</summary>
     private sealed class Settings : ISettingsReader
     {
         public Dictionary<string, bool> Values { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, long> Numbers { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> Texts { get; } = new(StringComparer.Ordinal) { [GuestRules.GuestAddressKey] = "https://hcc-hotel:5443" };
 
-        private ConfigValue Get(string key) => ConfigValue.Of(Values.TryGetValue(key, out var v) ? v : key != GuestRules.QrPublicSwitch);
+        private ConfigValue Get(string key) =>
+            Numbers.TryGetValue(key, out var n) ? ConfigValue.Of(n)
+            : Texts.TryGetValue(key, out var t) ? ConfigValue.Of(t)
+            : key == GuestRules.QrDailyCapKey ? ConfigValue.Of(20L)
+            : ConfigValue.Of(Values.TryGetValue(key, out var v) ? v : key != GuestRules.QrPublicSwitch);
 
         public Task<ConfigValue> GetAsync(int propertyId, string key, DateOnly? on = null, CancellationToken ct = default) => Task.FromResult(Get(key));
 
@@ -39,17 +45,34 @@ public sealed class Sf3QrSurveyServiceTests
 
     private sealed class Tokens : IMeasSurveyTokenStore
     {
-        public Dictionary<string, string> RoomTypeByToken { get; } = new(StringComparer.Ordinal) { [Good] = "Deluxe", [Good2] = "Suite" };
+        public Dictionary<string, (int RoomId, string Type)> Current { get; } = new(StringComparer.Ordinal) { [Good] = (105, "Deluxe"), [Good2] = (106, "Suite") };
+        public Dictionary<string, int> Retired { get; } = new(StringComparer.Ordinal) { [Old] = 105 };
+        public Dictionary<int, int> RetiredAttempts { get; } = [];
+        public Dictionary<int, (int Accepted, int Refused)> Day { get; } = [];
         public int Lookups { get; private set; }
 
-        public Task<string?> RoomTypeOfTokenAsync(int propertyId, string token, CancellationToken ct = default)
+        public Task<SurveyTokenHit?> FindAsync(int propertyId, string token, CancellationToken ct = default)
         {
             Lookups++;
-            return Task.FromResult(RoomTypeByToken.TryGetValue(token, out var t) ? t : null);
+            return Task.FromResult(Current.TryGetValue(token, out var t) ? new SurveyTokenHit(t.RoomId, t.Type) : null);
         }
 
-        public Task<IReadOnlyList<MeasSurveyCardView>> CardsAsync(int propertyId, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<MeasSurveyCardView>>([.. RoomTypeByToken.Select((kv, i) => new MeasSurveyCardView("10" + (5 + i), kv.Value, kv.Key))]);
+        public Task NoteRetiredAttemptAsync(int propertyId, string token, CancellationToken ct = default)
+        {
+            if (Retired.TryGetValue(token, out var room)) RetiredAttempts[room] = RetiredAttempts.GetValueOrDefault(room) + 1;
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> TakeDaySlotAsync(ICommandTransaction tx, int roomId, DateOnly day, int cap, DateTime nowUtc, CancellationToken ct = default)
+        {
+            var d = Day.GetValueOrDefault(roomId);
+            if (d.Accepted < cap) { Day[roomId] = (d.Accepted + 1, d.Refused); return Task.FromResult(true); }
+            Day[roomId] = (d.Accepted, d.Refused + 1);
+            return Task.FromResult(false);
+        }
+
+        public Task<IReadOnlyList<MeasSurveyCardView>> CardsAsync(int propertyId, DateOnly today, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<MeasSurveyCardView>>([.. Current.Select(kv => new MeasSurveyCardView(kv.Value.RoomId.ToString(System.Globalization.CultureInfo.InvariantCulture), kv.Value.Type, kv.Key))]);
 
         public Task<(int Created, int Rotated, IReadOnlyList<string> Unknown)> IssueAsync(ICommandTransaction tx, IReadOnlyList<string> rotate, Func<string> newToken, int by, CancellationToken ct = default) =>
             Task.FromResult<(int, int, IReadOnlyList<string>)>((1, rotate.Count(r => r is "105"), [.. rotate.Where(r => r is not ("105" or "106"))]));
@@ -100,7 +123,10 @@ public sealed class Sf3QrSurveyServiceTests
 
     private static PublicSurveyRequest Body(string? token = Good, string? comment = null, bool consent = true) => new(token, 5, 4, 5, 4, 4, 9, comment, consent);
 
-    private Task<QrOutcome> Send(PublicSurveyRequest b, System.Net.IPAddress? ip = null, string? key = null) => _svc.SubmitAsync(Property, ip ?? Ip1, key ?? Guid.NewGuid().ToString("N"), b, Ct);
+    private int _bodyReads;
+
+    private Task<QrOutcome> Send(PublicSurveyRequest b, System.Net.IPAddress? ip = null, string? key = null) =>
+        _svc.SubmitAsync(Property, ip ?? Ip1, key ?? Guid.NewGuid().ToString("N"), _ => { _bodyReads++; return Task.FromResult(b); }, Ct);
 
     private static async Task<HccException> Refused(Task<QrOutcome> t) => await Assert.ThrowsAsync<HccException>(() => t);
 
@@ -132,7 +158,7 @@ public sealed class Sf3QrSurveyServiceTests
         Assert.Empty(_guest.Rows);
         Assert.Equal(QrOutcomeKind.Thanks, (await Send(Body())).Kind);
         Assert.Single(_guest.Rows);
-        Assert.Equal(QrOutcomeKind.Closed, (await _svc.SubmitAsync(_ => Task.FromResult<(int, string)?>(null), Ip1, "k", Body(), Ct)).Kind);   // no property: closed
+        Assert.Equal(QrOutcomeKind.Closed, (await _svc.SubmitAsync(_ => Task.FromResult<(int, string)?>(null), Ip1, "k", _ => Task.FromResult(Body()), Ct)).Kind);   // no property: closed
     }
 
     [Fact]
@@ -245,7 +271,8 @@ public sealed class Sf3QrSurveyServiceTests
         SwitchOn();
         await Send(Body());
         var sql = await File.ReadAllTextAsync(Path.Combine(RepoRoot(), "src", "Hcc.Infrastructure.SqlServer", "Meas", "SqlSurveyTokenStore.cs"), Ct);
-        var lookup = sql[sql.IndexOf("RoomTypeOfTokenAsync", StringComparison.Ordinal)..sql.IndexOf("CardsAsync", StringComparison.Ordinal)];
+        // FindAsync, NoteRetiredAttemptAsync, TakeDaySlotAsync: every SQL the public path runs
+        var lookup = sql[sql.IndexOf("FindAsync", StringComparison.Ordinal)..sql.IndexOf("private static string? Utc", StringComparison.Ordinal)];
         Assert.DoesNotMatch("(?i)reservation|stay|guest|folio|bill\\.|charge|customer|booking", lookup);
         Assert.Contains("meas.survey_token", lookup, StringComparison.Ordinal);
         var svc = await File.ReadAllTextAsync(Path.Combine(RepoRoot(), "src", "Hcc.Operations", "Meas", "QrSurveyService.cs"), Ct);
@@ -304,5 +331,126 @@ public sealed class Sf3QrSurveyServiceTests
         Assert.Equal("Thank you. Your answers were received.", GuestRules.PublicThanks);
         var def = MeasurementCatalogue.Definitions().Single(d => d.Key == GuestRules.QrPublicSwitch);
         Assert.Equal((SettingApprover.Owner, false), (def.Approver, def.Default.Flag));
+    }
+
+    // ───────────── fix round 1 (audit findings 1-5 and notes) ─────────────
+
+    private static async Task<(string What, string? Reason)> Outcome(Task<QrOutcome> t)
+    {
+        try { return ((await t).Kind.ToString(), null); }
+        catch (HccException e) { return (e.Code + ":" + e.Message, Reason(e)); }
+    }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_FIX1_a_valid_and_an_unknown_token_get_identical_results_for_every_check_that_can_refuse()
+    {
+        SwitchOn();
+        var longKey = new string('k', 81);
+        static string U(int i) => "Nobody-" + i.ToString("D15", System.Globalization.CultureInfo.InvariantCulture);   // one unknown token per scenario: the token limit counts every attempt
+        // normal
+        Assert.Equal(await Outcome(Send(Body(Good), Ip1)), await Outcome(Send(Body(U(1)), Ip2)));
+        // over-long Idempotency-Key: the same refusal, decided before the token is looked up
+        var a = await Outcome(Send(Body(Good2), Ip1, longKey));
+        var b = await Outcome(Send(Body(U(2)), Ip2, longKey));
+        Assert.Equal(a, b);
+        Assert.StartsWith("VALIDATION:", a.What, StringComparison.Ordinal);
+        // a key reused with DIFFERENT answers: both end in the same thanks (never IDEMPOTENCY_MISMATCH)
+        var other = Body(Good) with { Overall = 1 };
+        Assert.Equal(await Outcome(Send(Body(Good), Ip1, "same-key")), await Outcome(Send(Body(U(3)), Ip2, "same-key")));
+        Assert.Equal(await Outcome(Send(other, Ip1, "same-key")), await Outcome(Send(other with { Token = U(3) }, Ip2, "same-key")));
+        Assert.Equal(1, _guest.Rows.Count(r => r.ClientId.StartsWith("qr-same-key", StringComparison.Ordinal)));   // the second answer of the reused key was not stored
+        // over-long comment and an extra member: the same refusal for both
+        Assert.Equal(await Outcome(Send(Body(Good2, new string('a', 301)), Ip1)), await Outcome(Send(Body(U(4), new string('a', 301)), Ip2)));
+        var extra = new PublicSurveyRequest(Good2, 5, 4, 5, 4, null, 9, null, true) { Extra = new() { ["phone"] = JsonSerializer.SerializeToElement("x") } };
+        Assert.Equal(await Outcome(Send(extra, Ip1)), await Outcome(Send(extra with { Token = U(5) }, Ip2)));
+    }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_FIX2_an_attempt_with_a_retired_card_is_counted_for_staff_and_gets_the_same_thanks()
+    {
+        SwitchOn();
+        var valid = await Send(Body(Good));
+        var retired = await Send(Body(Old), Ip2);
+        var unknown = await Send(Body(Unknown), Ip2);
+        Assert.Equal(valid, retired);
+        Assert.Equal(valid, unknown);
+        Assert.Equal(1, _tokens.RetiredAttempts[105]);   // only the retired card is counted
+        Assert.Single(_guest.Rows);                       // nothing stored for it
+    }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_FIX3_cards_are_refused_until_the_guest_address_is_a_reachable_one()
+    {
+        var req = new MeasSurveyCardsIssueRequest(null);
+        foreach (var (addr, expected) in new[]
+        {
+            ("", GuestRules.AddressMissing), ("   ", GuestRules.AddressMissing), ("hcc-hotel:5443", GuestRules.AddressScheme), ("capacitor://localhost", GuestRules.AddressScheme),
+            ("file:///E:/x.html", GuestRules.AddressScheme), ("http://localhost:4173/", GuestRules.AddressLocal), ("https://127.0.0.1:5443", GuestRules.AddressLocal),
+            ("https://[::1]:5443", GuestRules.AddressLocal), ("https://x.localhost", GuestRules.AddressLocal),
+        })
+        {
+            _settings.Texts[GuestRules.GuestAddressKey] = addr;
+            var e = await Assert.ThrowsAsync<HccException>(() => _svc.IssueCardsAsync(new CommandContext(1, Owner, "x", "k-" + addr.Length), req, Ct));
+            Assert.Equal(("MEAS_ADDRESS", expected), (Reason(e), e.Message));
+        }
+
+        foreach (var good in new[] { "https://hcc-hotel:5443", "http://192.168.1.20:5000/", "https://hotel.example/app?x=1" })
+        {
+            _settings.Texts[GuestRules.GuestAddressKey] = good;
+            Assert.Null(GuestRules.GuestAddressProblem(good));
+            await _svc.IssueCardsAsync(new CommandContext(1, Owner, "x", "g-" + good.Length), req, Ct);
+        }
+    }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_FIX4_a_daily_cap_per_card_is_counted_from_stored_data_over_it_the_guest_still_sees_the_thanks()
+    {
+        SwitchOn();
+        _settings.Numbers[GuestRules.QrDailyCapKey] = 3;
+        var results = new List<QrOutcome>();
+        for (var i = 0; i < 4; i++) results.Add(await Send(Body(Good)));
+        Assert.All(results, r => Assert.Equal(QrOutcomeKind.Thanks, r.Kind));   // the 4th looks the same to the guest
+        Assert.Equal(3, _guest.Rows.Count);
+        Assert.Equal((3, 1), _tokens.Day[105]);                                   // accepted 3, dropped 1: what staff see next to the card
+        Assert.Equal(QrOutcomeKind.Thanks, (await Send(Body(Good2))).Kind);       // another card has its own count
+        Assert.Equal(4, _guest.Rows.Count);
+        Assert.Equal(3, await _svc.DailyCapAsync(1, Ct));
+        _settings.Numbers.Remove(GuestRules.QrDailyCapKey);
+        Assert.Equal(20, await _svc.DailyCapAsync(1, Ct));
+        _settings.Numbers[GuestRules.QrDailyCapKey] = 100000;
+        Assert.Equal(500, await _svc.DailyCapAsync(1, Ct));
+        Assert.Equal(20, GuestRules.QrDailyCapDefault);
+    }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_FIX5_a_closed_or_limited_route_never_reads_the_body()
+    {
+        Assert.Equal(QrOutcomeKind.Closed, (await Send(Body())).Kind);
+        Assert.Equal(0, _bodyReads);
+        SwitchOn();
+        for (var i = 0; i < GuestRules.QrIpMax; i++) await Send(Body("Guess-" + i.ToString("D16", System.Globalization.CultureInfo.InvariantCulture)));
+        var reads = _bodyReads;
+        Assert.Equal(QrOutcomeKind.Limited, (await Send(Body(Good))).Kind);
+        Assert.Equal(reads, _bodyReads);   // the address limit ran before the body was read
+    }
+
+    [Fact]
+    public async Task SF3_QRSURVEY_NOTE11_a_phone_number_or_an_e_mail_in_the_comment_is_refused_with_the_same_words()
+    {
+        SwitchOn();
+        var n = 0;
+        string Fresh() => "Probe-" + (++n).ToString("D16", System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var bad in new[] { "call me 98765 43210", "my number +91 98765-43210 thanks", "0987654321", "mail asha.rao@example.com please", "(022) 2345 6789" })
+        {
+            var e = await Refused(Send(Body(Fresh(), bad), Ip2));
+            Assert.Equal(("MEAS_ID_DATA", GuestRules.ContactInComment), (Reason(e), e.Message));
+            Assert.True(GuestRules.LooksLikeContact(bad), bad);
+        }
+
+        foreach (var ok in new[] { "Room 105 was great in 2026", "Breakfast 7 to 10, 4 stars", "Paid 1,250 for 2 nights", "only 123456789 here" })
+        {
+            Assert.False(GuestRules.LooksLikeContact(ok), ok);
+            Assert.Equal(QrOutcomeKind.Thanks, (await Send(Body(Fresh(), ok), Ip2)).Kind);
+        }
     }
 }

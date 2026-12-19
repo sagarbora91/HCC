@@ -22,5 +22,6 @@ public sealed record PublicSurveyReceipt(bool Ok, string Message);
 
 public sealed record MeasSurveyCardsIssueRequest(IReadOnlyList<string>? RotateRooms);
 
-/// <summary>One QR card: the room number, its type and its token. The card URL is the hotel's own address + <c>/#/survey/&lt;token&gt;</c>.</summary>
-public sealed record MeasSurveyCardView(string Room, string RoomType, string Token);
+/// <summary>One QR card: the room number, its type and its token, when it was made / renewed / last used, today's accepted and dropped answers (UTC day), and the attempts made with a retired card since the renewal. The card URL is the hotel's own address + <c>/#/survey/&lt;token&gt;</c>.</summary>
+public sealed record MeasSurveyCardView(string Room, string RoomType, string Token, string? MadeUtc = null, string? RenewedUtc = null, string? LastUsedUtc = null,
+    int AcceptedToday = 0, int RefusedToday = 0, int RetiredAttempts = 0);
