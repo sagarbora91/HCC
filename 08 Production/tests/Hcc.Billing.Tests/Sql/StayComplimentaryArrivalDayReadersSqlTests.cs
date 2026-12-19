@@ -62,6 +62,7 @@ public class StayComplimentaryArrivalDayReadersSqlTests(BillingDb db) : IClassFi
         }
 
         var before = await ReadAsync();
+        Assert.Null(await Hcc.Reporting.Reports.MeasDigest.MeasReportDigestSource.CompMemoRowAsync(platform, db.PropertyId, D24, Ct)); // marked, not posted: no line
         Assert.DoesNotContain("104", before.Rooms);   // marked, nothing posted yet: not in the exceptions report
         Assert.False(before.InStudy);                  // and not in the study
         await billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid, D24), Ct);   // the night run posts the free night through the real service
@@ -69,5 +70,10 @@ public class StayComplimentaryArrivalDayReadersSqlTests(BillingDb db) : IClassFi
         Assert.Equal(before.Comps + 1, after.Comps);   // Comps +1 the moment the night posts
         Assert.Contains("104", after.Rooms);
         Assert.True(after.InStudy);
+        // S6 (D-3): the Owner digest's one memo line for the business day = the free nights POSTED that day and their memo value (nothing before the night posts)
+        Assert.Null(await Hcc.Reporting.Reports.MeasDigest.MeasReportDigestSource.CompMemoRowAsync(platform, db.PropertyId, D24.AddDays(-1), Ct));
+        var line = await Hcc.Reporting.Reports.MeasDigest.MeasReportDigestSource.CompMemoRowAsync(platform, db.PropertyId, D24, Ct);
+        Assert.NotNull(line);
+        Assert.Equal(("meas.daily.inventory", "rpt.rooms.inventory-exceptions", "info", "Complimentary nights posted: 1 · memo value ₹3,000"), (line!.Key, line.ReportId, line.Severity, line.Text));
     }
 }

@@ -3,7 +3,15 @@
 // nights 1-3 post 0.00 / tax 0.00 / memo 3,000.00 each, stay total 590.00 (net 500.00 + tax 90.00); control stay K (Rs 2,000.00, 5 %, no mark) keeps ADR at 2,000.00.
 // PART 1: a Manager / Owner (the PERM-APR-001 cell) requests and approves in one step; the pending-approval decision for other roles is part 2 (a seam in handlers/folio.ts).
 // Fictional data. Money is integer paise and every figure is checked to the paisa.
+import {build} from 'esbuild';
+import {mkdir,writeFile} from 'node:fs/promises';
+
 export async function register({test,M,assert}){
+  // the digest module and its wiring (the generic provider of the inventory item) are not in the mock index: bundled here on their own, as stream-meas-digest.mjs does
+  await mkdir('tests/.generated',{recursive:true});
+  await writeFile('tests/.generated/sf3-cs-digest-entry.ts',"export * from '../../src/domain/streams/measure-digest';\nimport '../../src/domain/reports/meas-digest-wiring';\nimport '../../src/domain/reports/meas-daily/inventory-exceptions';\n");
+  await build({entryPoints:['tests/.generated/sf3-cs-digest-entry.ts'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/sf3-cs-digest.mjs',logLevel:'error'});
+  const D=await import('./.generated/sf3-cs-digest.mjs?'+Date.now());
   const {seed,execute,totals}=M;
   const T='[SF3-COMPSTAY] ';
   const addDays=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
@@ -391,5 +399,46 @@ export async function register({test,M,assert}){
     assert.equal(reason(()=>execute(st,'owner',{type:'STAY_RATE_CHANGE',id,rate:0,people:1,scope:'today-next',reason:'make it free'})),'COMP_USE_COMPLIMENTARY');
     assert.equal(reason(()=>execute(st,'owner',{type:'MOVE',id,room:'105',departure:bk(st,id).departure,reason:'noise',rate:0})),'COMP_USE_COMPLIMENTARY');
     assert.equal(reason(()=>execute(st,'owner',{type:'MOVE',id,room:'107',departure:addDays(bk(st,id).departure,1),reason:'one more night',rate:0})),'COMP_USE_COMPLIMENTARY');
+  });
+
+  // ───────── fix round 2 ─────────
+  test(T+'[R1] a bundled meal plan does not raise the GST slab of a paid late check-out on a FREE night not yet posted (room alone 5 %, room + plan would be 18 %); the ordinary night keeps the bundle (control)',()=>{
+    const one=comp=>{
+      let s=seed();
+      s=execute(s,'owner',{type:'BOOK',guest:'Plan Slab Guest',room:'106',arrival:s.date,departure:addDays(s.date,2),people:1,plan:'CP'});
+      const id=s.bookings.at(-1).id;s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+      s={...s,bookings:s.bookings.map(b=>b.id===id?{...b,rate:745000}:b)}; // Rs 7,450.00: the room alone is under Rs 7,500.00; with the bundled CP add-on it is above
+      if(comp)s=execute(s,'manager',MARK(id));
+      s=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,bookedType:'Deluxe'});
+      return {s,id};
+    };
+    const slab=comp=>{const {s,id}=one(comp);
+      assert.equal(bk(s,id).lines.filter(l=>l.kind==='room').length,0,'the last night is not posted yet');
+      const d=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:00',amount:100000});
+      return bk(d,id).lines.at(-1).taxBps;};
+    assert.equal(slab(false),1800,'control: an ordinary unposted night takes room + bundled plan = above Rs 7,500.00: 18 %');
+    assert.equal(slab(true),500,'a free night: the plan is a stand-alone food line, so the room alone (5 %) decides');
+  });
+
+  test(T+'[S6] the Owner digest carries ONE informational line for the business day: the complimentary nights posted and their memo value (literal words, same as the server); nothing when there are none; it is not counted as an exception',()=>{
+    const ctl=stay(seed(),'107',200000,3,'Digest Control');
+    const none=D.measDigestBlock(ctl.s,ctl.s.date);
+    assert.ok(!(none?.rows??[]).some(r=>r.severity==='info'),'no complimentary night: no line');
+    let {s,id}=stay(seed(),'106',300000);
+    s=execute(s,'manager',MARK(id));
+    assert.ok(!(D.measDigestBlock(s,s.date)?.rows??[]).some(r=>r.severity==='info'),'marked but nothing posted yet: no line (the posted free nights are the source)');
+    s=execute(s,'owner',{type:'NIGHT_POST'});
+    const b=D.measDigestBlock(s,s.date);
+    const info=b.rows.filter(r=>r.severity==='info');
+    assert.equal(info.length,1);
+    assert.deepEqual([info[0].key,info[0].reportId,info[0].text],['meas.daily.inventory','rpt.rooms.inventory-exceptions','Complimentary nights posted: 1 · memo value ₹3,000']);
+    assert.equal(D.measCompMemoText(2,650000),'Complimentary nights posted: 2 · memo value ₹6,500');
+    const mail=D.measDigestEmailLines(b);
+    assert.equal(mail[0],'Measurement exceptions: '+b.rows.filter(r=>r.severity!=='info').length,'the info line is not an exception');
+    assert.ok(mail.includes('  [rpt.rooms.inventory-exceptions] Complimentary nights posted: 1 · memo value ₹3,000'));
+    assert.ok(!D.measDigestWhatsAppLines(b).join(' ').includes('Complimentary'),'WhatsApp carries a count only, no money');
+    // a second free stay the same day adds to the same line
+    const c=stay(s,'107',200000);const s2=execute(execute(c.s,'manager',MARK(c.id)),'owner',{type:'NIGHT_POST'});
+    assert.equal(D.measDigestBlock(s2,s2.date).rows.find(r=>r.severity==='info').text,'Complimentary nights posted: 2 · memo value ₹5,000');
   });
 }

@@ -67,7 +67,12 @@ public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
 
     private sealed record Rig(StayComplimentaryService Svc, ComplimentaryNightPosting Posting, BillingService Billing, SqlBillingStore Store, SplitFolioService Folios, SqlStayComplimentaryStore Comp, BillingQueries Queries);
 
-    private Rig NewRig(IAccessPolicy? policy = null, IAccountingDayHooks? hooks = null)
+    private sealed class FakeBundle(long addOn) : IRoomNightBundle
+    {
+        public Task<Paise> BundledAddOnAsync(ICommandTransaction tx, long folioId, DateOnly serviceDate, CancellationToken ct = default) => Task.FromResult(new Paise(addOn));
+    }
+
+    private Rig NewRig(IAccessPolicy? policy = null, IAccountingDayHooks? hooks = null, long bundle = 0)
     {
         var cf = new SqlConnectionFactory(db.Options);
         var billingStore = new SqlBillingStore(cf);
@@ -79,7 +84,7 @@ public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
         var resolver = new Hcc.Application.Tax.GstRateResolver(gst);
         var pol = policy ?? db.Policy;
         var svc = new StayComplimentaryService(db.Runner, pol, billingStore, comp, posting, resolver, db.Clock, gst, dayHooks: hooks, split: split);
-        var billing = new BillingService(db.Runner, billingStore, pol, db.Stays, resolver, db.Clock, gst, lf: new LfApprovalDecisions([svc]), split: split, credit: guard, complimentary: posting); // PART 2: PostRoomNightAsync calls the posting helper
+        var billing = new BillingService(db.Runner, billingStore, pol, db.Stays, resolver, db.Clock, gst, lf: new LfApprovalDecisions([svc]), split: split, credit: guard, bundles: bundle > 0 ? new FakeBundle(bundle) : null, complimentary: posting); // PART 2: PostRoomNightAsync calls the posting helper
         return new Rig(svc, posting, billing, billingStore, new SplitFolioService(db.Runner, pol, split, db.Clock), comp, new BillingQueries(billingStore, pol, db.Clock, comp));
     }
 
@@ -663,5 +668,25 @@ public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
         await using var rd = await cmd.ExecuteReaderAsync(Ct);
         while (await rd.ReadAsync(Ct)) list.Add(rd.GetString(0));
         return [.. list];
+    }
+
+    [Fact]
+    public async Task SF3_COMPSTAY_fix_R1_a_bundled_plan_does_not_raise_the_GST_slab_of_a_paid_late_checkout_on_a_free_night_not_yet_posted_the_ordinary_night_keeps_the_bundle()
+    {
+        // room Rs 7,450.00 alone is under Rs 7,500.00 (5 %); with the bundled plan add-on of Rs 300.00 it would be above (18 %). The night is not posted yet (the late check-out of the last night).
+        var rig = NewRig(bundle: 30_000);
+        var (free, _) = await StayAsync(745_000, 1);
+        await rig.Svc.MarkAsync(Ctx(StayComplimentaryService.OpMark, Who.Manager), Mark(free), Ct);
+        Assert.Empty(await LiveRoomAsync(free)); // nothing posted yet
+        Assert.Equal((500, 745_000L), await SlabAsync(rig, free)); // a free night: the plan is a food line, the room alone decides
+
+        var (paid, _) = await StayAsync(745_000, 1);
+        Assert.Equal((1800, 745_000L), await SlabAsync(rig, paid)); // control: the slab is judged on room + bundled add-on (Rs 7,750.00), the tariff reported is the room rate
+    }
+
+    private async Task<(int Bps, long Tariff)> SlabAsync(Rig rig, long rid)
+    {
+        var p = await UpsellAsync(rig, rid, "LCO1", 100_000);
+        return (p.TaxBps, p.TariffPaise);
     }
 }
