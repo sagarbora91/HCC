@@ -603,7 +603,8 @@
             "yield",
             "meas-events",
             "meas-rateshop",
-            "meas-displacement"
+            "meas-displacement",
+            "yield-backtest"
           ],
           "prefixes": [
             "YLD_",
