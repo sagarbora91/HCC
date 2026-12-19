@@ -71,7 +71,7 @@ export async function register({test,assert}){
     assert.deepEqual(srv.commands('AddMeasPulse')[0].body,{departmentId:'HK',workload:4,respect:5,tools:3,payFairness:3,recommend:8});
     assert.ok(after>=before+11,`measX reloaded after each command (${before} → ${after})`);
     const meas=S.AREAS.flatMap(a=>a.commands).filter(c=>c.type.startsWith('MEAS_')&&!['MEAS_PACK_SET','MEAS_ITEM_SET'].includes(c.type));
-    assert.equal(meas.length,23,meas.map(c=>c.type).join(','));
+    assert.equal(meas.length,24,meas.map(c=>c.type).join(',')); // SF3-C2: + MEAS_SURVEY_CARDS_ISSUE
     for(const c of meas)assert.ok(c.reload.includes('measX'),c.type);
     const gaps=S.AREAS.flatMap(a=>Object.keys(a.unmapped??{})).filter(t=>/^MEAS_(OFFLINE|METER|READING|ASSETLIFE|DISCARD|EVENT|OTB|COMPETITOR|RATESHOP)/.test(t));
     assert.deepEqual(gaps,[],'no MEAS capture left unmapped');

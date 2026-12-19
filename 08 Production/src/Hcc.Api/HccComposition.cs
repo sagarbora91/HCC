@@ -490,6 +490,7 @@ public static class HccComposition
         // F12-SETTINGS
         // F12-SETTINGS end
         // F12-CAP-DESK
+        api.MapQrSurveyEndpoints();      // SF3-C2 qrsurvey: public survey route (off by default) + the card command
         api.MapMeasCaptureEndpoints();   // F12 f12-int-cap: POST /commands/<MEAS capture> (RequireHccMeasurement) + GET /meas/captures
         // F12-CAP-DESK end
         // F12-CAP-HK

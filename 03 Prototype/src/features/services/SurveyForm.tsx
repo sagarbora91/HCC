@@ -7,9 +7,10 @@ import type {ModalProps} from '../../app/registry';
 import {measOn,gsvSurveyChannelOn,GSV_MEAS_KEYS,GSV_SURVEY_COMMENT_MAX} from '../../services/mock';
 import {Empty,submit} from '../../components/ui';
 
-const SCORES=[['overall','Overall stay'],['cleanliness','Cleanliness'],['staff','Staff and service'],['value','Value for money']] as const;
+/** The four scored questions and the Scale control: shared with the guest QR page (QrSurvey.tsx), so the page never invents questions of its own (SF3-C2). */
+export const SCORES=[['overall','Overall stay'],['cleanliness','Cleanliness'],['staff','Staff and service'],['value','Value for money']] as const;
 
-function Scale({name,label,max=5,min=1,value,onChange}:{name:string;label:string;max?:number;min?:number;value?:number;onChange:(n:number)=>void}){
+export function Scale({name,label,max=5,min=1,value,onChange}:{name:string;label:string;max?:number;min?:number;value?:number;onChange:(n:number)=>void}){
   const n=Array.from({length:max-min+1},(_,i)=>min+i);
   return <fieldset className="meas-scale" aria-label={label}><legend>{label}</legend>
     <div role="radiogroup" style={{display:'flex',flexWrap:'wrap',gap:8}}>{n.map(v=>

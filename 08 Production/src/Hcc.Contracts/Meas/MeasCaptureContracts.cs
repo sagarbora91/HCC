@@ -88,4 +88,5 @@ public sealed record MeasCapturesView(
     IReadOnlyList<MeasSurveyView> Surveys, IReadOnlyList<MeasReviewView> Reviews, IReadOnlyList<MeasRootCauseView> RootCauseList, IReadOnlyList<MeasRootCauseSetView> RootCause,
     IReadOnlyList<MeasTrainingView> Training, IReadOnlyList<MeasExitView> Exit, IReadOnlyList<MeasPulseView> Pulse,
     IReadOnlyList<MeasEventView> Events, IReadOnlyList<MeasOtbView> Otb, IReadOnlyList<MeasCompetitorView> Competitors, IReadOnlyList<MeasRateShopView> Rateshop,
-    IReadOnlyList<MeasRestrictionView> Restrictions);
+    IReadOnlyList<MeasRestrictionView> Restrictions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MeasSurveyCardView>? SurveyCards = null);   // SF3-C2: Owner / Manager only (QrSurveyContracts.cs)

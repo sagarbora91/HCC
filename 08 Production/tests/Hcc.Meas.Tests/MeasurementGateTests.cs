@@ -123,7 +123,7 @@ public sealed class MeasurementGateTests
         var defs = MeasurementCatalogue.Definitions();
         Assert.All(defs, d => Assert.True(d.Money == true && d.Approver == SettingApprover.Owner, d.Key));
         Assert.All(defs, d => Assert.Matches("^[a-z][a-zA-Z0-9._-]{1,79}$", d.Key == "yld.overbook.*" ? "yld.overbook.X" : d.Key)); // F12-MEAS2-C: the one key family
-        Assert.Equal(6 + 56 + 14 + 6 + 1, defs.Count); // F12-MEAS2-C: + upsell target, + yld.overbook.* family; SF3-YIELDTEST: + yld.useRealCurve (MEAS owner answer 4)
+        Assert.Equal(6 + 56 + 14 + 6 + 1 + 3, defs.Count); // SF3-C2: + meas.survey.qrPublic, qrDailyCap, guestAddress; F12-MEAS2-C: + upsell target, + yld.overbook.* family; SF3-YIELDTEST: + yld.useRealCurve (MEAS owner answer 4)
     }
 
     [Fact]

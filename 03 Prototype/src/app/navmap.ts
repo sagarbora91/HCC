@@ -218,6 +218,7 @@ export const SEARCH_ACTIONS:{id:string;label:string;page:string;modal:{type:stri
   {id:'act-meas-offline',label:'Room offline reason',page:'housekeeping',modal:{type:'meas-offline'},needs:'housekeeping',keywords:['out of order','ooo','out of service','oos','offline','renovation','house use'],meas:'meas.hk.ooo',roles:['Owner','Manager','Supervisor']},
   {id:'act-meas-discard',label:'Linen discard',page:'housekeeping',modal:{type:'meas-discard'},needs:'housekeeping',keywords:['linen','discard','torn','stained','lost linen'],meas:'meas.hk.linen',roles:['Owner','Manager','Supervisor']},
   {id:'act-meas-survey',label:'Guest survey (desk entry)',page:'guest-services',modal:{type:'meas-survey-new'},needs:'reservations',keywords:['survey','feedback','nps','satisfaction','rating'],meas:'meas.guest.survey',roles:['Owner','Manager','Reception']},
+  {id:'act-meas-survey-cards',label:'Room survey cards (QR)',page:'guest-services',modal:{type:'meas-survey-cards'},keywords:['survey','qr','card','room card','feedback','scan'],meas:'meas.guest.survey',roles:['Owner','Manager']}, // SF3-C2 qrsurvey
   {id:'act-meas-training',label:'Training record',page:'staff',modal:{type:'meas-training'},needs:'approve',keywords:['training','course','certificate','fssai','fire drill'],meas:'meas.people.training',roles:['Owner','Manager']},
   {id:'act-meas-pulse',label:'Staff pulse (anonymous)',page:'my-hr',modal:{type:'meas-pulse'},keywords:['pulse','staff survey','anonymous','enps','morale'],meas:'meas.people.pulse'},
 ];

@@ -148,6 +148,18 @@ public static class MeasurementCatalogue
             Default = ConfigValue.Of("monthly"), Options = [ConfigValue.Of("off"), ConfigValue.Of("monthly"), ConfigValue.Of("quarterly")], Approver = SettingApprover.Owner, Money = true,
         });
         list.Add(Flag("meas.daily.blockClose", "Day close waits for open measurement exceptions", false));
+        list.Add(Flag("meas.survey.qrPublic", "Guest QR survey page accepts answers without a sign-in", false)); // SF3-C2 qrsurvey (owner decision D-4): default OFF
+        // SF3-C2 qrsurvey fix round 1 (audit findings 3 and 4): the address guests open and the daily cap per room card.
+        list.Add(new SettingDefinition("meas.survey.qrDailyCap", "Guest QR survey: answers a day per room card", SettingType.Integer)
+        {
+            Default = ConfigValue.Of(20L), Min = 1, Max = 500, Suffix = "a day", Approver = SettingApprover.Owner, Money = true, Effective = EffectiveMode.Immediate,
+            Help = "Over this, a card's answers are dropped (the guest still sees the thanks) and counted next to the card. Renew the card to stop a flood.",
+        });
+        list.Add(new SettingDefinition("meas.survey.guestAddress", "Guest QR survey: address guests open", SettingType.Text)
+        {
+            Default = ConfigValue.Of(string.Empty), MaxLength = 120, Unit = "text, ≤ 120 chars", Approver = SettingApprover.Owner, Money = true, Effective = EffectiveMode.Immediate,
+            Help = "The hotel server's network name guests can reach on the hotel Wi-Fi, e.g. https://hcc-hotel:5443. Cards are not made or printed while it is empty or a local address.",
+        });
         list.Add(Flag("meas.regrets.mandatory", "Turn-away reason is mandatory", false));
         list.Add(Flag("yld.restrictionsEnforce", "Enforce yield restrictions (min stay / CTA)", false));
         list.Add(Flag("yld.useRealCurve", "Suggest rates from the real demand curve", false)); // SF3-YIELDTEST: default OFF, the Owner flips it after the before / after report
