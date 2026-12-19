@@ -114,7 +114,7 @@ Server (`dotnet test tests/Hcc.Meas.Tests --filter Sf3QrSurveyServiceTests|Measu
 | `dotnet test tests/Hcc.Integration.Tests` | **113/113** (start 111, +2 `Sf3QrSurveyTests`, real composition on `.\SQLEXPRESS`, 16 min 45 s) |
 | also run: `Hcc.Platform.Tests` (migration lock) / `Hcc.Architecture.Tests` | 84/84 / 3/3 |
 | also run: `Hcc.Configuration.Tests` | **46/47: 1 failure that is NOT this lane's**: `FeatureGateHttpTests.Gated_command_routes_are_exactly_the_listed_ones…` expects the list `…ProposeCustomerMerge…` but the server now also has `DismissCustomerMergePair` (lane A3 `smallfix`, `CustomerCommands.OpDismiss`, in the base `8e3e957b`). My routes are not module-gated, so they do not appear in that list. The stage-A merge check ran ten projects and did not include this one. **Orchestrator: fix in the lane that owns it or in a small follow-up; I did not touch it.** |
-| `git diff --stat 8e3e957b HEAD` vs `--ignore-cr-at-eol` | identical (33 files, 1599 insertions, 15 deletions). An earlier head had changed 9 line endings in `HccComposition.cs` (my edit tool); restored byte for byte, one added line only. |
+| `git diff --stat 8e3e957b HEAD` vs `--ignore-cr-at-eol` | identical (34 files incl. this file, 1599+ insertions, 15 deletions; the figures in this line were taken before this file was added). An earlier head had changed 9 line endings in `HccComposition.cs` (my edit tool); restored byte for byte, one added line only. |
 
 Not run, by the instructions: `dotnet test Hcc.slnx`, any gate, any emulator, installers.
 
