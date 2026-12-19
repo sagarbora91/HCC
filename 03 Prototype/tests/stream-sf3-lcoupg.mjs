@@ -75,6 +75,10 @@ export async function register({test,M,assert}){
     s=execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:800000,scope:'all',reason:'Rate fixed higher'});
     const b=bk(s,id);assert.deepEqual(live(b).map(l=>l.amount),[800000]);
     assert.equal(last(execute(s,'reception',LCO(id,100000)),id).taxBps,1800);
+    // the other way: Rs 8,000 re-posted at Rs 7,000: the reversed Rs 8,000 line must not be added to the live Rs 7,000 one (that would read 15,000 = 18 %)
+    let d=stay({rate:800000,nights:1});d.s=execute(d.s,'owner',{type:'STAY_RATE_CHANGE',booking:d.id,rate:700000,scope:'all',reason:'Rate fixed lower'});
+    assert.deepEqual(live(bk(d.s,d.id)).map(l=>l.amount),[700000]);
+    assert.equal(last(execute(d.s,'reception',LCO(d.id,100000)),d.id).taxBps,500);
   });
 
   // ───────── capped night, split folio routing, D7 ─────────
