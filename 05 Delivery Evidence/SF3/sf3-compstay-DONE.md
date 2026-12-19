@@ -158,3 +158,21 @@ Merged `origin/claude/sf3` `bff8295a` first (one B2 test-file fix; no conflict).
 - Prototype: `npx tsc --noEmit` clean; `npm test` **3736/3736** (round 1 was 3734: +2, the R1 and S6 tests); `npm run build` OK.
 - Server: `dotnet build Hcc.slnx` 0 warnings, 0 errors. Whole projects, all green: Billing 181/181, Meas 227/227, Reporting 267/267, Closing 120/120, Integration 130/130.
 - Not run: Invoices, Accounting, Stays, Catalogue and the other projects (untouched this round; they were green in round 1 and nothing they cover changed), any browser or emulator look, a gate.
+
+---
+
+# C1 fix round 3 (screens pass `sf3-screens-pass.md`, 20 Dec 2026)
+
+Branch `claude/sf3-compstay`, after merging `origin/claude/sf3` (`267ee1d7`). Prototype only; no server file, no migration, no new permission.
+
+**S2 (F1) fixed.** The "Make complimentary" / "Stop complimentary stay" dialog (`CompStayModal`) never closed on success, so it turned into the stop dialog with the reason still filled. It now closes (`run(..., {close:true})`) and the toast shows. The note under the stay header and the stop dialog counted only POSTED nights ("Nights covered: 0 · value not charged: ₹0" until the night audit). New `csCoveredNights(b)` (`domain/streams/comp-stay.ts`): the posted free nights when there are any, otherwise every night of the stay the record in force covers (`csNightOn`) at the agreed rate; the note adds "posted by the night audit" when none is posted yet. Desktop and phone share the component. Test `[SF3-COMPSTAY] [screens F1] a fresh approval on a stay whose nights are not posted yet shows the covered nights and the memo value…` (3 nights at Rs 3,000.00 → "Nights covered: 3 · value not charged: ₹9,000"; nothing covered after a stop). The dialog-close fix has no unit test (the test set-up has no renderer); it was checked in the browser (below). Mutation: `csCoveredNights` returning the posted figure only fails the new test.
+
+**S3 / S4 (F4) fixed for C1's own buttons.** "Make complimentary" / "Stop complimentary stay" now use `btn small-btn` (as "Record payment"). **Not changed, reported:** "Split bill" is the older `SfFolioBar` / `SfSwitcher` code (`features/folio`'s split-folio bar, not `CompStay.tsx`) and is still a bare `text-btn`; restyling it touches the F8 split-folio component, so it is left for the orchestrator.
+
+**F11 (Owner digest on the phone): not from C1.** The 550 px table is the "Digest figures" table in `features/digest/OwnerDigest.tsx`; C1's memo line is a list row in the Measurement block (`overview/DigestMeasurement.tsx`), not in that table, and `git diff 8e3e957b HEAD` shows no C1 change to either file. Left as is.
+
+**Browser walk** (built page from this branch, `serve.mjs` on a spare port, the app's built-in browser; demo data, fictional): 1) Owner, desktop: Make complimentary on a Confirmed stay → dialog closes, toast "Complimentary stay approved", folio note "Nights covered: 2 · value not charged: ₹6,000 · posted by the night audit"; Stop complimentary click-through: the stop dialog shows the covered nights, submit closes with "Complimentary stay stopped", the note goes away. 2) In-house stay marked: same note (₹4,000). 3) Phone width 360: same flow, dialog closes, note shows the covered nights. 4) Housekeeper (Ravi): no folio, reservations or cashier page in the search palette; Guests & Services shows only guest requests, no money, no complimentary action. Screenshots `05 Delivery Evidence/SF3/screens/c1r3-*.jpg` (8 files).
+
+**Not seen:** the Owner digest memo line "Complimentary nights posted: N · memo value ₹X" in a browser. It needs a CLOSED business day with free nights posted on it; the demo day cannot close without clearing arrivals, an expense, two POS checks and the cash count, so I only posted tonight's nights (8 of 8) and did not close the day. The line is covered by the `[S6]` test on both twins. A real-device or APK check was not done. Stop-complimentary on a stay with posted free nights (the reversal and re-post of tonight) was not clicked.
+
+**Counts** (through `Invoke-Serialized.ps1`): `npx tsc --noEmit` exit 0; `npm run build` exit 0; `npm test` **3737/3737** (3736 + the new test), 0 failed; `stream-sf3-compstay` 24/24 alone. No server project run (no server change).

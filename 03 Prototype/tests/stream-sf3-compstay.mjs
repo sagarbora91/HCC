@@ -34,6 +34,20 @@ export async function register({test,M,assert}){
   const roomLines=(b)=>b.lines.filter(l=>l.kind==='room');
   const live=(b,l)=>!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id);
 
+  test(T+'[screens F1] a fresh approval on a stay whose nights are not posted yet shows the covered nights and the memo value, not 0 nights / Rs 0',()=>{
+    let s=execute(seed(),'owner',{type:'BOOK',guest:'Comp Test Guest',room:'106',arrival:seed().date,departure:addDays(seed().date,3),people:1});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=300000;
+    s=execute(s,'manager',MARK(id));
+    const b=bk(s,id);
+    assert.equal(M.csNightsOf(b).nights,0,'nothing is posted before the night audit');
+    const c=M.csCoveredNights(b);
+    assert.equal(c.nights,3);assert.equal(c.memo,900000);assert.equal(c.posted,false);
+    assert.equal(M.csMemoText(c.nights,c.memo),'Nights covered: 3 · value not charged: '+M.money(900000));
+    // once the record is stopped nothing is covered
+    const r=bk(execute(s,'manager',REVOKE(id)),id);
+    assert.equal(M.csCoveredNights(r).nights,0);
+  });
+
   test(T+'golden: 3 nights at Rs 3,000.00 marked on night 1 by the Manager: Rs 0 nights, no GST, memo 3,000.00 each; laundry 500.00 + 90.00 = stay total 590.00',()=>{
     const {s:s0,id}=stay(seed(),'106',300000);
     let s=execute(s0,'manager',MARK(id));

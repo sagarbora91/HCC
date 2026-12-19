@@ -74,6 +74,14 @@ export function csNightsOf(b:Booking):{nights:number;memo:number}{
   return {nights,memo};
 }
 
+/** The nights the record in force covers on screen: the posted free nights, or (before the night audit has posted any) every night of the stay the record covers, valued at the agreed rate.
+ *  The note and the stop dialog use this so a fresh approval does not read "0 nights · Rs 0" (screens pass F1). */
+export function csCoveredNights(b:Booking):{nights:number;memo:number;posted:boolean}{
+  const p=csNightsOf(b);if(p.nights>0)return {...p,posted:true};
+  let nights=0;for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(csNightOn(b,d))nights++;
+  return {nights,memo:nights*b.rate,posted:false};
+}
+
 /** The one Rs 0 room line of a complimentary night: taxBps 0, memo = the agreed rate, on folio A whatever the room route says. */
 export const csNightLine=(b:Booking,date:string):Line=>({id:`night:${b.id}:${date}`,label:csNightLabel(date),amount:0,date,kind:'room',taxBps:0,memo:b.rate,folio:SF_PRIMARY});
 /** The meal-plan line of a complimentary night: charged normally; a BUNDLED plan has no priced room to be the principal supply, so it posts as a stand-alone
