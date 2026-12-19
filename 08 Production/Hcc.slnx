@@ -412,6 +412,7 @@
     <!-- SF3-PAYCORRECT -->
     <File Path="database/migrations/4972_receipt_method_change.sql" />
     <File Path="database/migrations/4973_receipt_books_view.sql" />
+    <File Path="database/migrations/4976_meas_extra_log_charge.sql" />
     <!-- /SF3-PAYCORRECT -->
   </Folder>
 </Solution>

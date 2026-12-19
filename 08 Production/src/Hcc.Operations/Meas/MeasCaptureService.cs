@@ -20,7 +20,7 @@ using Hcc.Domain.GuestIds;
 namespace Hcc.Operations.Meas;
 
 public sealed class MeasCaptureService(ICommandRunner runner, IAccessPolicy policy, IMeasurementGate gate, IMeasCaptureCommon common, IMeasDeskStore desk, IMeasGuestStore guest,
-    IMeasHkStore hk, IMeasPeopleStore people, IMeasRevenueStore revenue, IMeasCaptureReads reads, TimeProvider clock)
+    IMeasHkStore hk, IMeasPeopleStore people, IMeasRevenueStore revenue, IMeasCaptureReads reads, TimeProvider clock, IMeasUpsellCharges? upsell = null, Hcc.Application.Configuration.ISettingsReader? settings = null)
 {
     // Command names (POST /api/v1/commands/<name>) = the names the prototype sync mappers send.
     public const string OpTurnaway = "LogTurnaway", OpWalked = "LogWalkedGuest", OpAllowance = "SaveAllowanceReason", OpBookingExtra = "SetBookingExtra", OpPreference = "SetCustomerPreference";
@@ -176,6 +176,35 @@ public sealed class MeasCaptureService(ICommandRunner runner, IAccessPolicy poli
 
     private static int? UserId(string? v) => int.TryParse(Text(v), NumberStyles.None, Inv, out var id) && id > 0 ? id : null;
 
+    /// <summary>SF3-B2: the typed amount, else the Master default; an empty default with nothing typed is refused (never Rs 0). Same words as the prototype (MD_NO_FEE_*).</summary>
+    private async Task<long> FeeAsync(ICommandTransaction tx, CommandContext ctx, long? typed, string key, string noFee, string badFee, CancellationToken c)
+    {
+        if (typed is null)
+        {
+            var d = settings is null ? null : await settings.GetAsync(tx, ctx.PropertyId, key, null, c).ConfigureAwait(false);
+            if (d is { Kind: Hcc.Domain.Configuration.ConfigValueKind.Number, Number: > 0 } v) return v.Number;
+            throw HccException.Validation(noFee);
+        }
+        return typed.Value > 0 ? typed.Value : throw HccException.Validation(badFee);
+    }
+
+    private Task<UpsellPosted> PostUpsellAsync(ICommandTransaction tx, long resId, string item, string label, long amountPaise, CancellationToken c) =>
+        (upsell ?? throw new InvalidOperationException("Paid upgrade and late check-out posting is not configured (IMeasUpsellCharges).")).PostAsync(tx, resId, item, label, amountPaise, c);
+
+    private static string PostedNote(UpsellPosted p) =>
+        $"charge {p.ChargeId} posted · GST {p.TaxBps / 100m:0.##} % (room slab, night {Wire(p.Night)}, tariff {new Hcc.Domain.Money.Paise(p.TariffPaise)}) · tax {new Hcc.Domain.Money.Paise(p.TaxPaise)}";
+
+    private async Task<MeasCaptureResult> FinishExtraAsync(ICommandTransaction tx, CommandContext ctx, long resId, string? booked, string? upgrade, int? approver, string? item, bool waived, string? waiveReason,
+        long? chargeId, long? chargePaise, List<string> notes, CancellationToken c)
+    {
+        await desk.UpsertBookingExtraAsync(tx, resId, booked, upgrade, approver, c).ConfigureAwait(false);
+        await desk.InsertBookingExtraLogAsync(tx, ClientId(ctx.IdempotencyKey, 64), resId, item, waived, waiveReason, chargeId, chargePaise, c).ConfigureAwait(false);
+        var line = $"Booking {resId} · {string.Join(" · ", notes)}";
+        await tx.AuditAsync("MEAS_BOOKING_EXTRA_SET", Target("booking", Id(resId)), line, c).ConfigureAwait(false);
+        return R(Id(resId), line);
+    }
+
+
     public async Task<CommandResult<MeasCaptureResult>> SetBookingExtraAsync(CommandContext ctx, SetBookingExtraRequest r, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(ctx);
@@ -204,13 +233,23 @@ public sealed class MeasCaptureService(ICommandRunner runner, IAccessPolicy poli
 
             bool waived = false;
             string? waiveReason = null;
+            long? chargeId = null, chargePaise = null;
             if (item == DeskRules.ItemUpgrade)
             {
                 var kind = Opt(r.Upgrade);
                 if (kind is not ("paid" or "free")) throw HccException.Validation("Say whether the upgrade is paid or free.");
                 if (booked is null || assigned is null || booked == assigned) throw HccException.Validation("The assigned room type is the same as the booked type: nothing to upgrade.");
                 if (kind == "paid")
-                    throw Reasoned(HccErrorCode.VALIDATION, "MEAS_CHARGE_NOT_WIRED", "A paid upgrade is a folio charge: post item UPG on the folio (Add line). This form records free upgrades only on the server.");
+                {
+                    // SF3-B2: the amount is typed (paise before GST) or the Master default (empty in every seed); neither = refused, never posted as Rs 0
+                    var amount = await FeeAsync(tx, ctx, r.AmountPaise, MeasUpsellRules.UpgFeeKey, MeasUpsellRules.NoFeeUpgrade, MeasUpsellRules.BadFeeUpgrade, c).ConfigureAwait(false);
+                    var posted = await PostUpsellAsync(tx, resId, DeskRules.ItemUpgrade, $"UPG · Room upgrade {booked} to {assigned}", amount, c).ConfigureAwait(false);
+                    upgrade = "paid";
+                    chargeId = posted.ChargeId;
+                    chargePaise = amount;
+                    notes.Add(PostedNote(posted));
+                    return await FinishExtraAsync(tx, ctx, resId, booked, upgrade, approver, item, false, null, chargeId, chargePaise, notes, c).ConfigureAwait(false);
+                }
                 var ap = UserId(r.Approver);
                 var apRoles = ap is { } a ? await desk.ApproverRolesAsync(tx, a, UtcNow, c).ConfigureAwait(false) : null;
                 if (!DeskRules.FreeUpgradeApproved(roles, ctx.PrincipalId, ap, apRoles)) throw HccException.Validation("A free upgrade needs a Manager or the Owner as approver.");
@@ -224,18 +263,22 @@ public sealed class MeasCaptureService(ICommandRunner runner, IAccessPolicy poli
                 if (DeskRules.LateCheckoutItem(at) != item)
                     throw HccException.Validation(item == DeskRules.ItemLate1 ? "Late check-out item LCO1 applies from 14:00 up to 18:00." : "Late check-out item LCO2 applies from 18:00.");
                 if (r.Waive != true)
-                    throw Reasoned(HccErrorCode.VALIDATION, "MEAS_CHARGE_NOT_WIRED", $"A late check-out charge is a folio charge: post item {item} on the folio (Add line). Only a waiver is recorded here on the server.");
+                {
+                    var amount = await FeeAsync(tx, ctx, r.AmountPaise, MeasUpsellRules.LcoFeeKey, MeasUpsellRules.NoFeeLateCheckout, MeasUpsellRules.BadFeeLateCheckout, c).ConfigureAwait(false);
+                    var label = $"{item} · " + (item == DeskRules.ItemLate1 ? "Late check-out (after 14:00)" : "Late check-out (after 18:00)");
+                    var posted = await PostUpsellAsync(tx, resId, item, label, amount, c).ConfigureAwait(false);
+                    chargeId = posted.ChargeId;
+                    chargePaise = amount;
+                    notes.Add(PostedNote(posted));
+                    return await FinishExtraAsync(tx, ctx, resId, booked, upgrade, approver, item, false, null, chargeId, chargePaise, notes, c).ConfigureAwait(false);
+                }
                 if (DeskRules.ValidateWaiver(roles, r.Reason) is { } bad) throw HccException.Validation(bad);
                 waived = true;
                 waiveReason = Text(r.Reason);
                 notes.Add($"{item} waived: {waiveReason}");
             }
             if (notes.Count == 0) throw HccException.Validation("Nothing to record.");
-            await desk.UpsertBookingExtraAsync(tx, resId, booked, upgrade, approver, c).ConfigureAwait(false);
-            await desk.InsertBookingExtraLogAsync(tx, ClientId(ctx.IdempotencyKey, 64), resId, item, waived, waiveReason, c).ConfigureAwait(false);
-            var line = $"Booking {resId} · {string.Join(" · ", notes)}";
-            await tx.AuditAsync("MEAS_BOOKING_EXTRA_SET", Target("booking", Id(resId)), line, c).ConfigureAwait(false);
-            return R(Id(resId), line);
+            return await FinishExtraAsync(tx, ctx, resId, booked, upgrade, approver, item, waived, waiveReason, chargeId, chargePaise, notes, c).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 

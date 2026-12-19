@@ -176,11 +176,11 @@ export async function register({test,M,assert}){
     s=execute(s,'owner',{type:'PAYMENT',id,amount:totals(bk(s,id)).balance,method:'Cash'});
     s=execute(s,'owner',{type:'CHECKOUT',id});return {s,id};
   }
-  test(T+'tax invoice: the line is on the invoice at 5 %, SAC 999799 (as every service line; CA to confirm 996311), taxable 190476, CGST 4,762 + SGST 4,762; GSTR-1 shows it at 5 %, once',()=>{
+  test(T+'tax invoice: the line is on the invoice at 5 %, SAC 996311 accommodation (as the server: the line carries the room-slab snapshot; CA to confirm), taxable 190476, CGST 4,762 + SGST 4,762; GSTR-1 shows it at 5 %, once',()=>{
     const {s,id}=settled((s,id)=>execute(s,'reception',UPG(id,190476)));
     const day=s.date,docs=M.gstr1Documents(s,addDays(day,-1),addDays(day,3)).docs.filter(d=>d.meta.booking===id);
     assert.equal(docs.length,1);const ls=docs[0].lines.filter(l=>/^UPG/.test(l.label));
-    assert.equal(ls.length,1);assert.deepEqual([ls[0].sac,ls[0].bps,ls[0].taxable,ls[0].cgst,ls[0].sgst],['999799',500,190476,4762,4762]);
+    assert.equal(ls.length,1);assert.deepEqual([ls[0].sac,ls[0].bps,ls[0].taxable,ls[0].cgst,ls[0].sgst],['996311',500,190476,4762,4762]);
     const b=bk(s,id);assert.equal(totals(b).tax,M.lineTax(b.lines[0])+9524);
   });
   test(T+'bill correction after departure: a corrected bill keeps the line at its OWN snapshot (5 %) even when the room-rate correction moves the night to the 18 % slab; removing the line takes it out whole',()=>{

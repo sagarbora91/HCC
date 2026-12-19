@@ -31,7 +31,9 @@ export type Gstr1Note={no:string;supply:'B2C'|'B2B';lines:DocLine[];meta:Gstr1Me
 type Doc=Gstr1Document;type Note=Gstr1Note;
 
 /** SAC of a folio line: room nights, discounts and adjustments are the room supply; service lines by their category (as the server). */
-const sacOfLine=(l:Line)=>l.kind==='service'||l.kind==='food'?GSTR1_SAC[gstCategoryOfLabel(l.label)]!:GSTR1_SAC.room!; // ACC-2: a food line is a service line here (same SAC rule as the server)
+/** SF3-B2: a paid upgrade / late check-out (labels UPG · / LCO1 · / LCO2 ·) is accommodation at the room slab: SAC 996311, as the server (its line carries the room-slab snapshot, category room). */
+const isRoomSupplyLine=(l:Line)=>/^(UPG|LCO1|LCO2) ·/.test(l.label);
+const sacOfLine=(l:Line)=>(l.kind==='service'||l.kind==='food')&&!isRoomSupplyLine(l)?GSTR1_SAC[gstCategoryOfLabel(l.label)]!:GSTR1_SAC.room!; // ACC-2: a food line is a service line here (same SAC rule as the server)
 // SF2B-MEALS20 (SFQ-20): a discount / credit line that names its charge carries that charge's SAC (the server takes the charge's GST category), so a credit of a laundry line is a laundry-service credit
 const docLine=(l:Line,b?:Booking):DocLine=>{const tax=gstLineTax(l.amount,l.taxBps),x=gstSplit(tax),named=l.adjusts&&b?b.lines.find(o=>o.id===l.adjusts):undefined;return {sac:sacOfLine(named??l),bps:l.taxBps,taxable:l.amount,cgst:x.cgst,sgst:x.sgst,label:l.label};};
 /** Credit-note lines are posted on the folio as negative lines; the note credits their positive value. */
