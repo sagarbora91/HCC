@@ -32,7 +32,8 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
     IGstRateResolver gst, TimeProvider clock, IGstChargeSnapshots? gstSnapshots = null, Closing.IBusinessDayGuard? days = null,
     ICashOutDecisions? cashOut = null, Groups.ICompanyCreditGuard? credit = null, MoneyMasters.IPaymentMethodSource? methods = null,
     IRoomNightBundle? bundles = null, Accounting.CashGuardService? cashGuard = null, ILfApprovalDecisions? lf = null,
-    IGuestCreditReceivables? guestCredit = null, ISplitFolioStore? split = null, Reservations.IAgreedNightRateSource? agreed = null) // F8-INT: split = the stay's folios (receipt-folio rules, SF-CONTRACT §3)
+    IGuestCreditReceivables? guestCredit = null, ISplitFolioStore? split = null, Reservations.IAgreedNightRateSource? agreed = null,
+    Stays.ComplimentaryNightPosting? complimentary = null) // SF3-C1: the complimentary stay's night posting (DEC-266) // F8-INT: split = the stay's folios (receipt-folio rules, SF-CONTRACT §3)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -64,6 +65,9 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
 
             var rate = night.Rate.EnsureFieldRange();
             if (rate < Paise.Zero) throw HccException.Validation("The nightly rate cannot be negative.");
+            // SF3-C1 (DEC-266): a night covered by the stay's complimentary record posts Rs 0.00 / 0 % with its memo (the agreed rate), on folio A, BEFORE the bundle, the slab lookup and the cap cut
+            if (complimentary is not null && await complimentary.TryPostNightAsync(tx, caller, f, req.ServiceDate, rate, Now, ct2).ConfigureAwait(false) is { } freeNight)
+                return freeNight;
             // Per unit per night on the actual price; MA-11: a meal plan bundled with the room takes the slab of room + meals (composite supply,
             // illustrative - CA to confirm). The tax is still on the room amount; the plan line (PostMealPlanNights) uses the same slab.
             var bundled = bundles is null ? Paise.Zero : await bundles.BundledAddOnAsync(tx, f.FolioId, req.ServiceDate, ct2).ConfigureAwait(false);
@@ -171,7 +175,8 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
         var f = await RequireFolioAsync(tx, caller, folioId, ct).ConfigureAwait(false);
         if (!f.IsOpen) throw Invalid("This folio is no longer open.");
         var lines = new List<PostedLine>();
-        foreach (var id in await store.FolioIdsForReservationAsync(tx, reservationId, ct).ConfigureAwait(false))
+        var folioIds = await store.FolioIdsForReservationAsync(tx, reservationId, ct).ConfigureAwait(false);
+        foreach (var id in folioIds)
             lines.AddRange(await store.LinesAsync(tx, id, ct).ConfigureAwait(false));
         if (item != Meas.MeasUpsellRules.ItemUpgrade && Meas.MeasUpsellRules.HalfDayPosted(lines)) throw new HccException(HccErrorCode.INVALID_TRANSITION, Meas.MeasUpsellRules.HalfDayAlreadyPosted);
         var night = Meas.MeasUpsellRules.Night(item, f.BusinessDate, f.Arrival, f.Departure);
@@ -179,7 +184,15 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
         // PostRoomNightAsync would: the agreed rate of THAT night (the reservation's rate only when no per-night rate exists) plus the bundled add-on
         long tariff;
         GstRate g;
-        if (Meas.MeasUpsellRules.NightSlab(lines, night) is { } posted)
+        // SF3-C1 (DEC-266, owner default 3): on a complimentary night (Rs 0, 0 %) the charge stays chargeable at the slab the night's AGREED rate (its memo) falls in, never at the free line's 0 %
+        var freeTariff = complimentary is null ? null : await complimentary.MemoOfNightAsync(tx, folioIds, lines, night, ct).ConfigureAwait(false);
+        if (freeTariff is { } memoTariff)
+        {
+            tariff = memoTariff;
+            g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(tariff), ct).ConfigureAwait(false);
+            g = g with { Rule = $"Slab of the agreed rate of the complimentary night {night:yyyy-MM-dd}" };
+        }
+        else if (Meas.MeasUpsellRules.NightSlab(lines, night) is { } posted)
         {
             tariff = posted.TariffPaise;
             g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(tariff), ct).ConfigureAwait(false);

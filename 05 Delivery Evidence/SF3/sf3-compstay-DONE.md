@@ -62,3 +62,36 @@ DEC-320 to DEC-323: see `sf3-compstay-DESIGN.md` section 12.1 (unchanged). CA po
 - The live MOVE handler is `handlers/guests.ts` (it overrides `commands.ts case 'MOVE'`); there is no `STAY_ROOM_SHIFT` command: C1 adds the named read `stayRoomChanges` plus tests.
 - The field is `complimentary` (not `stayKind`).
 - Server requests are keyed by reservation (`ReservationId`), not stay.
+
+
+## Part 2 (B2 merged: `claude/sf3` ff652311 merged into this branch)
+
+Merge notes: conflicts only in `migrations.lock.json` (kept 4976, 4982-4985, 4988, 4989 in version order) and `v22-fixes.css` (both blocks kept). Migrations used: 4982-4985 only (4986-4987 unused).
+
+### What part 2 built (every part 1 seam closed except the owner-digest line and the lane `cap` readers)
+1. **Night posting (server):** `BillingService.PostRoomNightAsync` calls `ComplimentaryNightPosting.TryPostNightAsync` right after the negative-rate check (optional constructor parameter `complimentary`, DI already registered). A night covered by the record posts Rs 0.00 / 0 % with its memo on folio A, before the bundle, the slab lookup and the cap cut; a repeat run returns the same line.
+2. **Routes:** `POST /commands/MarkStayComplimentary` and `/commands/RevokeStayComplimentary` in `SplitFolioEndpoints.cs`; approvals decided through the existing `DecideApproval` (`stay-complimentary`).
+3. **Pending approval (prototype):** a requester without the `PERM-APR-001` cell files a 'stay-complimentary' approval (24 simulated hours); the APPROVAL branch in `handlers/folio.ts` calls `csDecide`, which checks the approval cell, runs every rule again and applies. Rejecting changes nothing. Kind and label registered in `domain/streams/folio.ts`. `CS_PENDING_WIRED=true`. RBAC matrix: Owner, Manager, Reception and Cashier may request (billing permission), as the server does.
+4. **Action visible:** the note under the stay header (desktop booking modal and phone folio) shows "Make complimentary" / "Stop complimentary stay" for anyone with the billing permission on an in-house or confirmed stay; hidden while a request waits (a line says so). The dialog now lets a non-approver send the request.
+5. **Sync:** both commands map to the server (body `{reservationId, reason, scope}`); the `stay-complimentary` approval keeps its kind in `approvalFromServer`; `APPROVAL` goes through `DecideApproval`.
+
+### Decision: slab of a paid late check-out / upgrade on a complimentary night
+The night's own posted line is Rs 0 / 0 %, so B2's rule (slab of the night's posted line) would charge the service at 0 %. Done (as suggested): the charge takes the slab of the night's **agreed rate before it was made complimentary** (the night's memo): Rs 8,000.00 agreed gives 18 %, Rs 3,000.00 gives 5 %, through the same dated GST master. The charge itself is real money (posted as a normal service line with no memo); the existing waiver still applies. Prototype: `mdNightSlab` in `domain/streams/turnaway.ts`; server: `ComplimentaryNightPosting.MemoOfNightAsync` used by `BillingService.PostUpsellChargeAsync`. A night is "complimentary" only when every live room line of that night is Rs 0 with a memo; a mixed night keeps B2's rule.
+
+### New tests (part 2)
+Prototype: authority part 2 (pending / cannot decide / Manager decides / reject / rules again / stop flow), narrowed-role test (request or deny cell cannot decide), slab on a free night with an ordinary-stay control; sync read tests from part 1 unchanged. Server: `PostRoomNightAsync` itself posts the free night once and an ordinary stay is untouched; paid upsell on a free night at 18 % and 5 % (theory) with a control; HTTP test `Sf3CompStayTests` (Housekeeping refused, short reason refused with `COMP_REASON`, Reception request pending, cannot self-decide, Owner approves, folio read carries the record and memo, `COMP_ALREADY`, revoke).
+
+### Mutation checks (part 2; each reverted)
+Server: posting hook off in `PostRoomNightAsync` (3 tests fail); memo slab off (`MemoOfNightAsync` returns null: 2 fail). Prototype: comp slab branch off (1 fails); everyone approves with no pending (1); one-pending rule not excluding the decided request (1); decision-time approver check off (1 fails in the narrowed-role test; it passed before that test existed, so the check had no test).
+
+### Counts actually run (part 2, after merging `claude/sf3` ff652311)
+- Prototype: `npx tsc --noEmit` clean; `npm test` **3728/3728** in four processes; `npm run build` OK.
+- Server: `dotnet build Hcc.slnx` 0 warnings, 0 errors. Full runs: Billing 176/176, Meas 227/227, Stays 116/116, Invoices 64/64, Closing 119/119. Integration: full run 129/130; the one failure was my own new HTTP test (it used a stay whose nights were all on closed days, then a room that is not in the seed, then an HTTP status I guessed); fixed and re-run alone: `Sf3CompStayTests` 1/1. The rest of Integration (129 tests) ran before that fix and passed; it was not re-run in full after the fix (only the test file changed).
+- Accounting: 330/331. The failure is **B2's own test** `LcoUpgLedgerTests.SF3_LCOUPG_the_upgrade_on_an_18_percent_night_books_CGST_SGST_of_9000_each_and_so_does_the_late_checkout_on_the_night_departed` (file untouched by this lane): its stay runs 23 to 26 Oct, a late check-out belongs to the last night (25 Oct), the test posts only nights 23 and 24, and the stay has no agreed rate for 25 Oct, so `PostUpsellChargeAsync` throws "This stay has no agreed rate for that night". The branch it throws from is B2's code, unchanged by C1 (my block only runs first and is skipped when the night has no memo). It fails the same way on its own. Needs a fixture fix (post night 25 Oct, or give the stay a departure of 25 Oct) by lane B2 / the orchestrator.
+- Not run: Reporting (not touched in part 2; part 1 run was 267/267, catalogue copies re-generated and equal), Configuration, Access, Platform, Customers, Groups, Architecture and the other projects, any real SQL Server beyond the test projects, any emulator or gate.
+
+### Not verified / left
+- Owner digest memo line (still not built); lane `cap` exposure readers (company-credit / group estimates counting a free night as 0) belong to lane `cap`.
+- The "Make complimentary" button was only checked through the unit/integration tests and the FIT guard, not looked at on a screen in a browser; the phone note shares the same component.
+- Flash KPI label in the prototype stays "Comps (pending DEC-266)" (golden-pinned); the server already says "Comps".
+- A decision for the owner / CA: a paid late check-out on a free night is taxed at the agreed rate's slab (see above); if the owner prefers 0 %, the change is two lines (`mdNightSlab`, `MemoOfNightAsync`).

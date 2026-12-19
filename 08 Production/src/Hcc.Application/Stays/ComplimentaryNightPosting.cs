@@ -38,6 +38,20 @@ public sealed class ComplimentaryNightPosting(IStayComplimentaryStore store, IBi
         return new ChargeResult(id.ChargeId, id.FolioId, "room", night, StayComplimentaryRules.NightLabel(night), 0, 0, 0, true, version);
     }
 
+    /// <summary>
+    /// SF3-C1 (owner default 3): when every live room line of <paramref name="night"/> is a complimentary night (carries a memo row), the night's agreed rate = the sum of those memos; else null.
+    /// A paid late check-out / upgrade on such a night takes the slab of THAT rate (the room was free, the service was not).
+    /// </summary>
+    public async Task<long?> MemoOfNightAsync(ICommandTransaction tx, IReadOnlyList<long> folioIds, IReadOnlyList<PostedLine> lines, DateOnly night, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(tx);
+        var reversed = lines.Where(l => l.ReversesChargeId is not null).Select(l => l.ReversesChargeId!.Value).ToHashSet();
+        var live = lines.Where(l => l.Kind == ChargeKind.Room && l.ServiceDate == night && l.ReversesChargeId is null && !reversed.Contains(l.ChargeId)).ToList();
+        if (live.Count == 0 || live.Any(l => l.Amount.Value != 0)) return null;
+        var memos = await store.MemosAsync(tx, folioIds, ct).ConfigureAwait(false);
+        return live.All(l => memos.ContainsKey(l.ChargeId)) ? live.Sum(l => memos[l.ChargeId]) : null;
+    }
+
     /// <summary>Inserts the Rs 0 line of a complimentary night on the reservation's primary folio with its GST snapshot and memo row; returns (charge id, folio id).</summary>
     public async Task<(long ChargeId, long FolioId)> PostAsync(ICommandTransaction tx, int propertyId, long reservationId, DateOnly night, Paise memo, long recordId, long? approvalId,
         int principalId, DateTime nowUtc, CancellationToken ct)

@@ -110,5 +110,5 @@ export function roomOnNight(b:Booking,date:string):string{
 }
 export const csMemoText=(nights:number,memo:number)=>`Nights covered: ${nights} · value not charged: ${money(memo)}`;
 
-/** Part-2 seam: the pending-approval decision (APPROVAL kind 'stay-complimentary') lives in handlers/folio.ts, which lane B2 edits until it is merged. */
-export const CS_PENDING_WIRED=false;
+/** Part 2: the pending-approval decision (APPROVAL kind 'stay-complimentary') lives in handlers/folio.ts (csDecide). */
+export const CS_PENDING_WIRED=true; // part 2: a non-approver files a pending approval; handlers/folio.ts decides it (csDecide)

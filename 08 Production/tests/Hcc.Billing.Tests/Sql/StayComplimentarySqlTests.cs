@@ -4,6 +4,7 @@ using Hcc.Application.Accounting;
 using Hcc.Application.Billing;
 using Hcc.Application.Commands;
 using Hcc.Application.Groups;
+using Hcc.Application.Meas;
 using Hcc.Application.Stays;
 using Hcc.Billing.Tests.Harness;
 using Hcc.Contracts;
@@ -26,8 +27,7 @@ namespace Hcc.Billing.Tests.Sql;
 /// [SF3-C1] The complimentary stay (DEC-266; owner 19 Dec 2026) on SQL Server (migrations 4982-4985), through the real command runner. Golden (design note 9.1): a 3-night stay at Rs 3,000.00 marked complimentary
 /// on night 1 by the Manager (reason "owner's guest"): nights 1-3 post Rs 0.00, tax_bps 0, tax 0.00, a memo of Rs 3,000.00 each (Rs 9,000.00 in all, never revenue); a Rs 500.00 laundry charge at 18 % makes the stay total
 /// Rs 590.00; a control stay at Rs 2,000.00 (5 %) is untouched. The reason codes and the words are the prototype's (03 Prototype/tests/stream-sf3-compstay.mjs pins the same literal strings).
-/// PART 1: the service is not mapped to a route and PostRoomNightAsync does not call the posting helper yet (lane B2 edits that file): the nights of a complimentary stay are posted here through
-/// <see cref="ComplimentaryNightPosting.TryPostNightAsync"/> exactly as part 2 will call it.
+/// PART 2: BillingService.PostRoomNightAsync calls the posting helper, and a paid upgrade / late check-out on a free night takes the slab of the night's agreed rate (its memo).
 /// </summary>
 [Trait("Category", "Sql")]
 public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
@@ -79,7 +79,7 @@ public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
         var resolver = new Hcc.Application.Tax.GstRateResolver(gst);
         var pol = policy ?? db.Policy;
         var svc = new StayComplimentaryService(db.Runner, pol, billingStore, comp, posting, resolver, db.Clock, gst, dayHooks: hooks, split: split);
-        var billing = new BillingService(db.Runner, billingStore, pol, db.Stays, resolver, db.Clock, gst, lf: new LfApprovalDecisions([svc]), split: split, credit: guard);
+        var billing = new BillingService(db.Runner, billingStore, pol, db.Stays, resolver, db.Clock, gst, lf: new LfApprovalDecisions([svc]), split: split, credit: guard, complimentary: posting); // PART 2: PostRoomNightAsync calls the posting helper
         return new Rig(svc, posting, billing, billingStore, new SplitFolioService(db.Runner, pol, split, db.Clock), comp, new BillingQueries(billingStore, pol, db.Clock, comp));
     }
 
@@ -516,5 +516,58 @@ public class StayComplimentarySqlTests(BillingDb db) : IClassFixture<BillingDb>
         Assert.Equal(1, await RecordsAsync(rid));
         Assert.Equal("stay-complimentary".Length, (int)await db.LongAsync("SELECT LEN('stay-complimentary');")); // the widened column holds the 18-character action code
         Assert.True(await db.LongAsync("SELECT max_length FROM sys.columns WHERE object_id = OBJECT_ID('bill.approval') AND name = 'action';") >= 24);
+    }
+
+    // ── Part 2: the real night posting and the paid upsell on a free night ──
+
+    [Fact]
+    public async Task SF3_COMPSTAY_part2_PostRoomNightAsync_itself_posts_the_free_night_Rs_0_with_its_memo_once_and_an_ordinary_stay_is_untouched()
+    {
+        var rig = NewRig();
+        var (rid, fa) = await StayAsync(300_000);
+        var (kid, _) = await StayAsync(300_000);   // control: same rate, never marked
+        await rig.Svc.MarkAsync(Ctx(StayComplimentaryService.OpMark, Who.Manager), Mark(rid), Ct);
+
+        await PostNightAsync(rig, rid, 0);
+        await PostNightAsync(rig, rid, 0);          // the night run twice: still ONE line
+        var n = Assert.Single(await LiveRoomAsync(rid));
+        Assert.Equal((fa, 0L, 0, 0L, 300_000L, "Room night · 2026-10-24 · Complimentary"), (n.Folio, n.Amount, n.Bps, n.Tax, n.Memo!.Value, n.Label));
+
+        await PostNightAsync(rig, kid, 0);
+        var k = Assert.Single(await LiveRoomAsync(kid));
+        Assert.Equal((300_000L, 500, 15_000L, (long?)null), (k.Amount, k.Bps, k.Tax, k.Memo)); // the same rate, charged, 5 %
+    }
+
+    private async Task<UpsellPosted> UpsellAsync(Rig rig, long rid, string item, long amount) =>
+        (await db.Runner.RunAsync(Ctx("PostUpsell", Who.Reception), new { rid, item, amount }, (tx, ct) => rig.Billing.PostUpsellChargeAsync(tx, db.As(Who.Reception), rid, item, item + " · test", amount, ct), Ct)).Value;
+
+    [Theory]
+    [InlineData(800_000L, 1800, 18_000L)]   // agreed Rs 8,000.00 a night: above Rs 7,500.00, so 18 %
+    [InlineData(300_000L, 500, 5_000L)]     // agreed Rs 3,000.00 a night: 5 %
+    public async Task SF3_COMPSTAY_part2_a_paid_late_checkout_or_upgrade_on_a_free_night_is_charged_at_the_slab_of_the_agreed_rate_not_at_the_free_line_0_percent(long rate, int bps, long tax)
+    {
+        var rig = NewRig();
+        var (rid, fa) = await StayAsync(rate, 1);
+        await rig.Svc.MarkAsync(Ctx(StayComplimentaryService.OpMark, Who.Manager), Mark(rid), Ct);
+        await PostNightAsync(rig, rid, 0);
+        Assert.Equal(0L, Assert.Single(await LiveRoomAsync(rid)).Amount); // the night is free
+
+        var lco = await UpsellAsync(rig, rid, "LCO1", 100_000);
+        Assert.Equal((bps, tax, rate, fa), (lco.TaxBps, lco.TaxPaise, lco.TariffPaise, lco.FolioId)); // the memo rate decides; the charge is real money
+        var upg = await UpsellAsync(rig, rid, "UPG", 100_000);
+        Assert.Equal(bps, upg.TaxBps);
+        var service = (await RowsAsync(rid)).Where(r => r.Kind == "service").ToArray();
+        Assert.Equal(2, service.Length);
+        Assert.All(service, r => Assert.Equal((100_000L, bps, tax, (long?)null), (r.Amount, r.Bps, r.Tax, r.Memo))); // no memo on a paid service line
+    }
+
+    [Fact]
+    public async Task SF3_COMPSTAY_part2_control_an_ordinary_night_keeps_its_own_posted_slab_for_the_upsell()
+    {
+        var rig = NewRig();
+        var (rid, _) = await StayAsync(800_000, 1);
+        await PostNightAsync(rig, rid, 0);
+        var p = await UpsellAsync(rig, rid, "LCO1", 100_000);
+        Assert.Equal((1800, 18_000L, 800_000L), (p.TaxBps, p.TaxPaise, p.TariffPaise));
     }
 }

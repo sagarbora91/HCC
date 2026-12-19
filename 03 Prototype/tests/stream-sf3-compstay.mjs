@@ -86,15 +86,32 @@ export async function register({test,M,assert}){
     assert.equal(bk(m,id).complimentary.kind,'set');
   });
 
-  test(T+'authority (part 1): only the PERM-APR-001 cell acts; Reception and the Cashier are refused COMP_APPROVER and nothing posts; the Owner acts too',()=>{
+  test(T+'authority (part 2): the approval cell acts in one step; Reception and the Cashier file a pending request that changes nothing; they cannot decide it; a Manager decides it and every rule runs again',()=>{
     const {s,id}=stay(seed(),'106',300000);
+    const m=execute(s,'manager',MARK(id));assert.equal(bk(m,id).complimentary.approvedBy,'manager');
     for(const u of ['reception','cashier']){
-      const r=reason(()=>execute(s,u,MARK(id)));assert.ok(r==='COMP_APPROVER'||r==='FORBIDDEN',u+': '+r);
+      const p=execute(s,u,MARK(id));const a=p.approvals.find(x=>x.kind==='stay-complimentary');
+      assert.deepEqual([a.status,a.actor,a.target,a.booking],['Pending',u,id,id]);
+      assert.equal(bk(p,id).complimentary,undefined,u+': a pending request changes nothing');
+      assert.equal(reason(()=>execute(p,u,MARK(id))),'COMP_PENDING','one request at a time');
     }
-    assert.equal(reason(()=>execute(s,'reception',MARK(id))),'COMP_APPROVER');
-    assert.equal(msgOf(()=>execute(s,'reception',MARK(id))),'A complimentary stay is approved by a Manager or the Owner.');
-    assert.equal(bk(s,id).complimentary,undefined);assert.equal((s.approvals.filter(a=>a.kind==='stay-complimentary')).length,0,'a refused request files nothing');
-    const o=execute(s,'owner',MARK(id));assert.equal(bk(o,id).complimentary.approvedBy,'owner');
+    const p=execute(s,'reception',MARK(id)),a=p.approvals.find(x=>x.kind==='stay-complimentary');
+    assert.equal(codeOf(()=>execute(p,'reception',{type:'APPROVAL',id:a.id,approve:true})),'FORBIDDEN');
+    assert.equal(codeOf(()=>execute(p,'cashier',{type:'APPROVAL',id:a.id,approve:true})),'FORBIDDEN');
+    const d=execute(p,'manager',{type:'APPROVAL',id:a.id,approve:true});
+    const rec=bk(d,id).complimentary;assert.deepEqual([rec.requestedBy,rec.approvedBy,rec.kind,rec.approvalId],['reception','manager','set',a.id]);
+    assert.equal(d.approvals.find(x=>x.id===a.id).status,'Executed');
+    // rejecting changes nothing (positive control for the approve path)
+    const r=execute(p,'manager',{type:'APPROVAL',id:a.id,approve:false,reason:'not this guest'});
+    assert.equal(bk(r,id).complimentary,undefined);assert.equal(r.approvals.find(x=>x.id===a.id).status,'Rejected');
+    // the rules run again at the decision: an invoiced / already-marked stay cannot be decided into a second record
+    const both=structuredClone(p);bk(both,id).complimentary={...bk(m,id).complimentary}; // the stay got a record in the meantime
+    assert.equal(reason(()=>execute(both,'owner',{type:'APPROVAL',id:a.id,approve:true})),'COMP_ALREADY');
+    // stopping: the same flow
+    const rp=execute(m,'reception',REVOKE(id)),ra=rp.approvals.find(x=>x.kind==='stay-complimentary'&&x.status==='Pending');
+    assert.equal(bk(rp,id).complimentary.kind,'set');
+    const rd=execute(rp,'owner',{type:'APPROVAL',id:ra.id,approve:true});
+    assert.equal(bk(rd,id).complimentary,undefined);assert.deepEqual(bk(rd,id).complimentaryLog.map(x=>x.kind),['set','revoke']);
   });
 
   test(T+'a rate of exactly Rs 0 is refused (COMP_USE_COMPLIMENTARY) on a rate change and on a room move; a positive rate still works; a stay already at rate 0 is not blocked',()=>{
@@ -238,5 +255,36 @@ export async function register({test,M,assert}){
     const ex=M.runReport(s,'owner','rpt.rooms.inventory-exceptions',{from:s.date,to:s.date},{all:true});
     const c=(ex.rows??[]).map(x=>x.cells).find(x=>x.kind==='complimentary');
     assert.deepEqual([c.room,c.nights,c.memo,c.approver===''],['106',3,900000,false]);
+  });
+  test(T+'a paid late check-out / upgrade on a free night takes the slab of the night\'s AGREED rate (its memo), never the free line\'s 0 %; an ordinary night keeps its own slab (control)',()=>{
+    const one=(rate,comp)=>{
+      let {s,id}=stay(seed(),'106',rate,1);
+      if(comp)s=execute(s,'manager',MARK(id));
+      s=execute(s,'owner',{type:'POST_NIGHTS',id});
+      s=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,bookedType:'Deluxe'});
+      return {s,id};
+    };
+    for(const [rate,bps] of [[800000,1800],[300000,500]]){
+      const {s,id}=one(rate,true);
+      const night=bk(s,id).lines.find(l=>l.kind==='room'&&!l.reversalOf);assert.deepEqual([night.amount,night.taxBps,night.memo],[0,0,rate],'the night is free');
+      const d=execute(s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id,item:'LCO1',time:'15:00',amount:100000});
+      const l=bk(d,id).lines.at(-1);assert.deepEqual([l.kind,l.amount,l.taxBps,l.memo],['service',100000,bps,undefined],'charged at '+bps/100+' % of the agreed rate '+rate+', with no memo');
+      const c=one(rate,false),dc=execute(c.s,'reception',{type:'MEAS_BOOKING_EXTRA_SET',id:c.id,item:'LCO1',time:'15:00',amount:100000});
+      assert.equal(bk(dc,c.id).lines.at(-1).taxBps,bps,'control: the ordinary stay gets the same slab');
+    }
+  });
+  test(T+'the approver is the PERM-APR-001 cell: a Manager-based role narrowed to Request or Deny files a request and cannot decide one (same words as the server); Manager and Owner still approve',()=>{
+    const {s:s0,id}=stay(seed(),'106',300000);
+    for(const effect of ['request','deny']){
+      let s=execute(s0,'owner',{type:'ROL_CREATE',name:'Narrow approver',base:'Manager'});const rid=s.rolesX.roles.at(-1).id;
+      s=execute(s,'owner',{type:'ROL_GRANT_SET',id:rid,perm:'PERM-APR-001',effect});
+      s=M.rolSeedDemo(execute(s,'owner',{type:'USER_CREATE',name:'Narrow User',customRole:rid}));const uid=s.users.find(u=>u.customRole===rid).id;
+      assert.ok(M.can(s,uid,'approve'),effect+': the coarse approve grant is still held');
+      const q=execute(s,uid,MARK(id));assert.equal(q.approvals.at(-1).status,'Pending',effect+': only files the request');assert.equal(bk(q,id).complimentary,undefined,effect);
+      const p=execute(s,'reception',MARK(id)),a=p.approvals.at(-1);
+      assert.equal(codeOf(()=>execute(p,uid,{type:'APPROVAL',id:a.id,approve:true})),'FORBIDDEN',effect);
+      assert.equal(msgOf(()=>execute(p,uid,{type:'APPROVAL',id:a.id,approve:true})),'A complimentary stay is approved by a Manager or the Owner.',effect);
+      assert.equal(bk(p,id).complimentary,undefined,effect+': nothing changed');
+    }
   });
 }

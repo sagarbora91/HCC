@@ -2,17 +2,16 @@
 // The complimentary stay is an approved, append-only record on the stay (Booking.complimentaryLog); the ROOM nights from the scope date post as one Rs 0.00 line
 // each (taxBps 0, memo = the agreed rate), the agreed rate is never changed, meal plan and extras are charged normally, and the nights go to folio A.
 // A Manager or the Owner (the PERM-APR-001 cell, as lane B1) who requests approves in the same step. Rules, codes and words: domain/streams/comp-stay.ts (same on the server).
-// PART-2 SEAM (lane B2 edits handlers/folio.ts until it is merged): a request by anyone else would file a 'stay-complimentary' approval that the APPROVAL branch in
-// handlers/folio.ts decides. Until that branch exists a non-approver is REFUSED here (COMP_APPROVER), so no request can sit pending that nobody can decide.
+// Anyone else with the billing permission files a 'stay-complimentary' approval (24 simulated hours) that only a Manager or the Owner decides: the APPROVAL branch in handlers/folio.ts calls csDecide.
 import type {Handler,Kit} from '../commands';
 import {HccError,type ErrorCode} from '../../../domain/errors';
-import type {Booking,Line,State} from '../../../domain/types';
+import type {Approval,Booking,Line,State} from '../../../domain/types';
 import {addDays} from '../../../domain/money';
 import {authorize} from '../../../domain/streams/admin';
 import {accLockOf} from '../../../domain/streams/accounting';
 import {accMonthLocked} from '../../../domain/streams/accounting-gst';
 import {accYearLockedOn,accFyOfDate} from '../../../domain/streams/accounting-year';
-import {folioApprovalExpired} from '../../../domain/streams/folio';
+import {folioApprovalExpired,folioExpiresAt} from '../../../domain/streams/folio';
 import {sfNightCapFolio,sfNightLines} from '../../../domain/streams/folio-cap';
 import {strEffectiveFrom,strNightClosed,STR_SCOPES,type STRScope} from '../../../domain/streams/stay-rate';
 import {gstForRoomNight} from '../../../domain/gst';
@@ -25,7 +24,7 @@ export const csApproves=(s:State,uid:string)=>authorize(s,uid,'PERM-APR-001',{am
 
 type Plan={dir:'set'|'revoke';reason:string;scope:STRScope;from:string;nights:string[];memo:number};
 /** Every rule of a request; runs again at an approval. */
-function csCheck(k:Kit,x:Booking,dir:'set'|'revoke',reasonRaw:unknown,scopeRaw:unknown):Plan{
+function csCheck(k:Kit,x:Booking,dir:'set'|'revoke',reasonRaw:unknown,scopeRaw:unknown,exceptApproval=''):Plan{
   const {s}=k;
   const reason=txt(reasonRaw);
   if(reason.length<CS_MIN_REASON||reason.length>CS_MAX_REASON)csFail('VALIDATION','COMP_REASON',CS_TEXT.COMP_REASON);
@@ -33,7 +32,7 @@ function csCheck(k:Kit,x:Booking,dir:'set'|'revoke',reasonRaw:unknown,scopeRaw:u
   if(dir==='set'&&x.complimentary)csFail('INVALID_TRANSITION','COMP_ALREADY',CS_TEXT.COMP_ALREADY);
   if(dir==='revoke'&&!x.complimentary)csFail('INVALID_TRANSITION','COMP_NOT_MARKED',CS_TEXT.COMP_NOT_MARKED);
   if(x.invoiceNo||(x.folios??[]).some(f=>f.invoiceNo))csFail('INVALID_TRANSITION','COMP_INVOICED',CS_TEXT.COMP_INVOICED);
-  if(s.approvals.some(a=>a.booking===x.id&&a.kind===CS_KIND&&a.status==='Pending'&&!folioApprovalExpired(s,a)))csFail('INVALID_TRANSITION','COMP_PENDING',CS_TEXT.COMP_PENDING);
+  if(s.approvals.some(a=>a.booking===x.id&&a.kind===CS_KIND&&a.id!==exceptApproval&&a.status==='Pending'&&!folioApprovalExpired(s,a)))csFail('INVALID_TRANSITION','COMP_PENDING',CS_TEXT.COMP_PENDING);
   const scope=(scopeRaw===undefined||scopeRaw===null||scopeRaw===''?'today-next':String(scopeRaw)) as STRScope;
   if(!STR_SCOPES.includes(scope))throw new HccError('VALIDATION','Choose when the change applies: next day, tonight and later, or every open night.');
   // the change is booked on the business date: not in a locked accounting day, GST month or financial year
@@ -84,18 +83,30 @@ function csApply(k:Kit,x:Booking,p:Plan,approvalId:string,requestedBy:string,app
   x.version++;
   return `${x.id} · ${p.dir==='set'?'complimentary stay':'complimentary stay revoked'} from ${p.from} · ${csMemoText(p.nights.length,p.memo)} · ${done} posted night(s) re-posted · ${p.reason} (approval ${approvalId})`;
 }
+/** APPROVAL branch (folio.ts): a Manager or the Owner decides; every rule is checked again against the stay as it stands now. */
+export function csDecide(k:Kit,x:Booking,a:Approval):string{
+  k.assert(csApproves(k.s,k.uid),CS_TEXT.COMP_APPROVER,'FORBIDDEN');
+  const m=(a.meta??{}) as Record<string,unknown>;
+  const p=csCheck(k,x,m.direction==='revoke'?'revoke':'set',a.reason,m.scope,a.id);
+  const msg=csApply(k,x,p,a.id,a.actor,k.uid,String(m.requestedAt??k.s.clock));
+  a.status='Executed';
+  return ' · '+msg;
+}
 function run(dir:'set'|'revoke'):Handler{
   return k=>{
     const {s,cmd,req,b,open,uid,id}=k;
     req('billing');
-    // PART-2 SEAM: until the approval branch exists in handlers/folio.ts only the approval right acts here (checked first, so the role guard never depends on the stay).
-    if(!csApproves(s,uid))csFail('FORBIDDEN','COMP_APPROVER',CS_TEXT.COMP_APPROVER);
     const x=b();open();
     const p=csCheck(k,x,dir,cmd.reason,cmd.scope);
     const aid=id('APR');
-    s.approvals.push({id:aid,booking:x.id,amount:p.memo,reason:p.reason,actor:uid,version:x.version,kind:CS_KIND,target:x.id,
-      meta:{command:'APPROVAL',direction:dir,from:p.from,scope:p.scope,requestedAt:s.clock},status:'Executed',approver:uid,decidedAt:s.clock});
-    return csApply(k,x,p,aid,uid,uid,s.clock);
+    const base={id:aid,booking:x.id,amount:p.memo,reason:p.reason,actor:uid,version:x.version,kind:CS_KIND,target:x.id,
+      meta:{command:'APPROVAL',direction:dir,from:p.from,scope:p.scope,requestedAt:s.clock}};
+    if(csApproves(s,uid)){
+      s.approvals.push({...base,status:'Executed',approver:uid,decidedAt:s.clock});
+      return csApply(k,x,p,aid,uid,uid,s.clock);
+    }
+    s.approvals.push({...base,status:'Pending',expiresAt:folioExpiresAt(s.clock)});
+    return `${x.id} · ${dir==='set'?'complimentary stay':'stopping the complimentary stay'} requested · ${csMemoText(p.nights.length,p.memo)} · ${aid} · a Manager or the Owner approves it`;
   };
 }
 export const handlers:Record<string,Handler>={STAY_COMPLIMENTARY:run('set'),STAY_COMPLIMENTARY_REVOKE:run('revoke')};
