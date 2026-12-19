@@ -97,7 +97,7 @@ export function MmFolioSheet({id}:{id?:string}){
           <div className="mm-row-amt"><strong className={'number'+(out?' mm-out':'')}>{out?'−':''}{money(r.amount)}</strong></div></div>;})
         :<Empty title="No receipts recorded" body="Payments, deposits and returns appear here."/>)}
       {tab==='requests'&&(approvals.length?<div className="mm-requests">{approvals.map(a=><FolioApprovalRow key={a.id} a={a}/>)}</div>
-        :<Empty title="No folio requests" body="Discounts above the limit, refunds and corrections appear here. No one approves their own request."/>)}
+        :<Empty title="No folio requests" body="Discounts above the limit, refunds and corrections appear here. Someone else decides a request; a Manager's or the Owner's own request is approved in the same step."/>)}
     </div>
     <div className="modal-actions mm-foot">
       {canPay&&<button className="btn primary mm-foot-main" disabled={busy} onClick={()=>open(sfOpen(b0,'payment',fol))}><Receipt size={18}/>Record payment</button>}

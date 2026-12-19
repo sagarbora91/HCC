@@ -5,7 +5,7 @@ import {ArrowLeft} from 'lucide-react';
 import {useHcc} from '../../app/context';
 import {ListCard} from '../../app/mobile/components';
 import {Pill,Empty} from '../../components/ui';
-import {cmxRows,cmxKeepLabels,cmxReasonText,CMX_LIST_NOTE,type CMXPair,type CMXMerge} from '../../domain/streams/customer-merge';
+import {cmxPairDetail,cmxRows,cmxKeepLabels,cmxReasonText,CMX_LIST_NOTE,type CMXPair,type CMXMerge} from '../../domain/streams/customer-merge';
 import {useMergeView,usePairProfiles,MergeConfirm,inHouseNote,DismissedList,type MergeAsk} from './Merge';
 
 function Cards({pair,showMoney}:{pair:CMXPair;showMoney:boolean}){
@@ -39,7 +39,7 @@ export function MergeMobile(){
     :<>
       {v.pending.length>0&&<><h3>Waiting for approval ({v.pending.length})</h3>{v.pending.map(pend)}
         {v.pending.some(m=>m.proposedBy!==uid)&&<p className="muted">Tap a request to approve or reject it.</p>}</>}
-      {v.pairs.length?v.pairs.map(p=><ListCard key={p.id} title={`${p.a.name} · ${p.b.name}`} sub={cmxReasonText[p.reason]} onClick={()=>setSel(p.id)}/>)
+      {v.pairs.length?v.pairs.map(p=><ListCard key={p.id} title={`${p.a.name} · ${p.b.name}`} sub={cmxPairDetail(p)} onClick={()=>setSel(p.id)}/>)
         :<Empty title="No possible duplicates" body="No two customers share an e-mail address or a name without a mobile number."/>}
       <DismissedList items={v.dismissed}/>
       {v.recent.length>0&&<><h3>Recent decisions</h3>{v.recent.map(m=><ListCard key={m.id} title={`${m.sourceName} → ${m.targetName}`} sub={m.reason} right={<Pill tone={m.status==='Approved'?'green':'neutral'}>{m.status}</Pill>}/>)}{v.server&&v.recent.some(m=>m.status==='Approved')&&<p className="muted" role="note">{CMX_LIST_NOTE}</p>}</>}</>}

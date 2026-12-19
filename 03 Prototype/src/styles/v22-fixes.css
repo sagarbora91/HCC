@@ -127,3 +127,18 @@ button.pill.cfg-switch:focus-visible{outline:3px solid var(--primary);outline-of
 .qs-stats dd{margin:0;overflow-wrap:anywhere}
 @media print{.qs-confirm,.qs-stats{display:none}}
 /* /SF3-QRSURVEY */
+
+/* SF3-YIELDTEST (screens fix): Rate back-test. Wide tables scroll inside their own panel (DEC-213); the phone shows cards; the warning is body-size text with a label. Tokens only. */
+.bt-scroll,.fit-panel-body .table-wrap.bt-scroll{overflow-x:auto;max-width:100%} /* z-fit.css sets .fit-panel-body .table-wrap to visible */
+.info-note.bt-warning,.info-note.bt-warning span{font-size:inherit;line-height:1.45}
+.bt-cards{min-width:0;max-width:100%;font-size:16px}
+.bt-cards p,.bt-cards dt,.bt-cards dd{font-size:16px}
+.bt-cards .bt-h{font-size:22px;margin:0 0 8px}
+.bt-cards .bt-h2{font-size:18px;margin:18px 0 8px}
+.bt-cards .bt-card{margin:0 0 10px;padding:12px;min-width:0}
+.bt-cards dl{margin:8px 0 0;display:grid;gap:6px}
+.bt-cards dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.bt-cards dt{color:var(--muted)}
+.bt-cards dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.bt-cards code{overflow-wrap:anywhere}
+/* /SF3-YIELDTEST */

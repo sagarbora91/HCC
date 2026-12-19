@@ -166,6 +166,24 @@ export function register({test,M,assert}){
     for(const u of built){const t=readFileSync(u,'utf8');for(const v of secrets)assert.ok(!t.includes(v),'legacy figure '+v+' found in the built page');}
     assert.ok(files.length>200);
   });
+  const src=f=>readFileSync(new URL('../src/'+f,import.meta.url),'utf8');
+  test(T+'screens fix: the phone shell gets cards (no table), desktop and tablet tables scroll in their own panel, the warning is a labelled body-size note',()=>{
+    assert.match(src('features/yield/register.tsx'),/mobile:\{pages:\{[^}]*'yield-backtest':YieldBacktestMobile/);
+    const mob=src('features/yield/BacktestMobile.tsx');assert.doesNotMatch(mob,/<table/);assert.match(mob,/bt-card/);
+    const page=src('features/yield/BacktestPage.tsx');assert.equal((page.match(/<table>/g)||[]).length,(page.match(/table-wrap bt-scroll/g)||[]).length,'every table sits in a scrolling wrapper');
+    assert.match(page,/info-note bt-warning/);assert.match(page,/Warning · example rules/);assert.doesNotMatch(page,/<FitNote[^>]*Example rules/);
+    const css=src('styles/v22-fixes.css');assert.match(css,/\.fit-panel-body \.table-wrap\.bt-scroll\{overflow-x:auto/,'beats z-fit.css .fit-panel-body .table-wrap{overflow:visible}');assert.match(css,/\.info-note\.bt-warning[^{]*\{font-size:inherit/);
+  });
+  test(T+'screens fix: the payment-correction heading says what is true (a Manager or Owner request is approved in the same step) on desktop and phone',()=>{
+    for(const f of ['features/folio/modals.tsx','mobile/money/Folio.tsx']){const t=src(f);assert.doesNotMatch(t,/No one approves their own request/);assert.match(t,/Someone else decides a request; a Manager's or the Owner's own request is approved in the same step/);}
+  });
+  test(T+'screens fix: two customers with one name are told apart in the duplicates list (last four digits of the mobile, last stay; never the whole number)',()=>{
+    const a={key:'a',name:'Jay Wagh',phone:'+91 92957 69074',email:'',stays:1,nights:1,lastStay:'2026-10-02',tags:[]},c={key:'b',name:'Jay Wagh',phone:'',email:'',stays:0,nights:0,tags:[]};
+    const d=M.cmxPairDetail({id:'a|b',a,b:c,reason:'email'});
+    assert.match(d,/Same e-mail address/);assert.match(d,/mobile …9074, last stay 2026-10-02/);assert.match(d,/no mobile/);assert.doesNotMatch(d,/92957/);
+    assert.notEqual(M.cmxWho(a),M.cmxWho({...a,phone:'+91 98557 20860'}));
+    assert.match(src('features/customers/Merge.tsx'),/cmxPairDetail\(p\)/);assert.match(src('features/customers/MergeMobile.tsx'),/cmxPairDetail\(p\)/);
+  });
   test(T+'the report page and its data are registered; the page offers no switch of its own',()=>{
     const page=readFileSync(new URL('../src/features/yield/BacktestPage.tsx',import.meta.url),'utf8');
     assert.match(page,/Master configuration/);assert.doesNotMatch(page,/type:\s*'(CFG|CONFIG)[A-Z_]*SET/);
