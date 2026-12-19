@@ -107,7 +107,8 @@ button.pill.cfg-switch:focus-visible{outline:3px solid var(--primary);outline-of
 .qs-form .meas-scale legend{font-size:16px;padding:0 0 6px}
 .qs-form label{font-size:16px;display:flex;flex-direction:column;gap:6px}
 .qs-form label.check{flex-direction:row;align-items:flex-start;gap:10px}
-.qs-form label.check input{min-width:24px;min-height:24px;margin-top:2px}
+.qs-form label.check{align-items:center;min-height:48px}
+.qs-form label.check input{flex:none;width:48px;height:48px;min-width:48px;min-height:48px;margin:0}
 .qs-form textarea{width:100%;font-size:16px;min-height:96px}
 .qs-form .btn,.qs-send{min-height:48px;font-size:16px}
 .qs-note{font-size:18px;padding:16px 0}

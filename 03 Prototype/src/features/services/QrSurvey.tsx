@@ -121,8 +121,9 @@ export function MeasSurveyCards({}:ModalProps){
   const day=s.clock.slice(0,10);
   const issue=(rotate:string[])=>run({type:'MEAS_SURVEY_CARDS_ISSUE',rotate},rotate.length?`Card of room ${rotate.join(', ')} renewed.`:'Survey cards made.');
   return <><div className="modal-heading"><h2>Room survey cards</h2>
-    <p>One card per room. The QR code opens the guest survey on the hotel network; it names the room only, never a guest. The guest page stays <strong>{open?'open':'closed'}</strong> until the Owner switches
-      “Guest QR survey page accepts answers without a sign-in” on in Master configuration › Measurement reports.</p>
+    <p>One card per room. The QR code opens the guest survey on the hotel network; it names the room only, never a guest. {open
+      ?<>The guest page is <strong>open</strong>: guests can answer without signing in. The Owner can close it with “Guest QR survey page accepts answers without a sign-in” in Master configuration › Measurement reports.</>
+      :<>The guest page is <strong>closed</strong> until the Owner switches “Guest QR survey page accepts answers without a sign-in” on in Master configuration › Measurement reports.</>}</p>
     {problem?<p className="qs-error" role="alert">{problem}</p>:<p className="qs-note">Guests will open <strong>{base}</strong> — check that this is the address a guest's phone reaches on the hotel Wi-Fi.</p>}</div>
     <div className="modal-actions"><button type="button" className="btn primary" disabled={busy||!!problem||made===rooms.length} onClick={()=>void issue([])}>Make the missing cards ({rooms.length-made})</button>
       <button type="button" className="btn" disabled={!made||!!problem} onClick={()=>void printDocument()}>Print the cards</button>
