@@ -233,6 +233,16 @@ const CHARGE:Handler=k=>{const {s,cmd,req,b,financial,positive,assert,id}=k; // 
   return x.id+' · '+cmd.label+(date!==s.date?` · on reopened day ${date}`:'');
 };
 
+/** SF3-B2 · a paid upgrade / late check-out line (called by MEAS_BOOKING_EXTRA_SET only; no client command can name a tax rate). The same posting as CHARGE (billing permission, open stay, extras routing,
+ *  company-folio guard in the routing hook) on the business date, but its `taxBps` is the ROOM slab of the stay's night chosen by the caller, not the 18 % "other services" rate. */
+export function chargeAtSlab(k:Kit,a:{label:string;amount:number;taxBps:number}):string{
+  const {s,req,b,financial,positive,assert,id}=k;
+  req('billing');const x=b();financial(x);positive(a.amount);assert(a.label.trim(),'Describe the service.');
+  const fol=sfIsSplit(x)?cmdFolio(k,x,sfRouteTarget(x,'extras')):undefined;
+  x.lines.push({id:id('line'),label:a.label.trim(),amount:a.amount,date:s.date,kind:'service',taxBps:a.taxBps,...(fol?{folio:fol}:{})});x.version++;
+  return x.id+' · '+a.label;
+}
+
 const DISCOUNT:Handler=k=>{
   // PERM-FOL-003 (+ PERM-APR-001 above the limit). DEC-063 G1: Owner, Manager, Reception only (never the Cashier);
   // own limit per role (Reception ≤ hotel threshold ₹250, Manager ≤ ₹1,000, Owner none).

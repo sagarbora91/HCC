@@ -126,6 +126,18 @@ public sealed class SqlDeskFieldStore(SqlConnectionFactory connections) : IDeskF
         return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
     }
 
+    public async Task<bool> PaidLateCheckoutLiveAsync(ICommandTransaction tx, long reservationId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("""
+            SELECT CASE WHEN EXISTS (
+              SELECT 1 FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id
+               WHERE f.reservation_id = @r AND c.kind = 'service' AND c.reverses_charge_id IS NULL AND (c.label LIKE N'LCO1 ·%' OR c.label LIKE N'LCO2 ·%')
+                 AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id)) THEN 1 ELSE 0 END;
+            """);
+        P(cmd, "@r", SqlDbType.BigInt, reservationId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
+    }
+
     public async Task SetLateDecisionAsync(ICommandTransaction tx, long stayId, string decision, CancellationToken ct = default)
     {
         await using var cmd = Sql(tx).Command("UPDATE gst.stay SET late_checkout_decision = @d WHERE stay_id = @s");

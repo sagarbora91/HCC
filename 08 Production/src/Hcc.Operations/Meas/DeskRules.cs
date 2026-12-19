@@ -19,12 +19,10 @@ public static class DeskRules
     public const string KeyExtra = "meas.guest.upsell";
     public const string KeyPreference = "meas.guest.preferences";
 
-    /// <summary>Folio items posted through the existing add-line command (owner defaults M-1): amounts are pre-GST paise.</summary>
+    /// <summary>Folio items posted through the existing add-line command (SF3-B2: the fee is typed or the Owner's Master default, never built in; amounts are pre-GST paise).</summary>
     public const string ItemUpgrade = "UPG";
     public const string ItemLate1 = "LCO1";
     public const string ItemLate2 = "LCO2";
-    public const long Late1Paise = 30000;
-    public const long Late2Paise = 60000;
     public static readonly TimeOnly Late1From = new(14, 0);
     public static readonly TimeOnly Late2From = new(18, 0);
 
@@ -40,9 +38,6 @@ public static class DeskRules
 
     /// <summary>Late check-out item for a local time: LCO2 from 18:00, LCO1 from 14:00, otherwise none.</summary>
     public static string? LateCheckoutItem(TimeOnly at) => at >= Late2From ? ItemLate2 : at >= Late1From ? ItemLate1 : null;
-
-    /// <summary>The fixed price of a late check-out item in paise (null for any other item).</summary>
-    public static long? LateCheckoutPaise(string item) => item switch { ItemLate1 => Late1Paise, ItemLate2 => Late2Paise, _ => null };
 
     /// <summary>Lead time of a turn-away in whole days (arrival minus the business date, never negative).</summary>
     public static int LeadDays(DateOnly businessDate, DateOnly arrival) => Math.Max(0, arrival.DayNumber - businessDate.DayNumber);

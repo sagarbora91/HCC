@@ -40,6 +40,8 @@ public static class MeasCaptureEndpoints
         services.AddSingleton<IMeasHkStore>(sp => sp.GetRequiredService<SqlMeasCaptureStore>());
         services.AddSingleton<IMeasRevenueStore>(sp => sp.GetRequiredService<SqlMeasCaptureStore>());
         services.AddSingleton<IMeasCaptureReads>(sp => sp.GetRequiredService<SqlMeasCaptureStore>());
+        services.AddSingleton<Hcc.Application.Meas.IMeasUpsellCharges>(sp => new Hcc.Application.Billing.BillingMeasUpsellCharges(sp.GetRequiredService<Hcc.Application.Billing.BillingService>())); // SF3-B2: paid upgrade / late check-out post at the room slab
+        services.AddSingleton<Hcc.Application.Configuration.ISettingsProvider>(Hcc.Application.Meas.MeasUpsellRules.Settings); // SF3-B2: upg.fee.default / lco.fee.default, empty
         services.AddSingleton<MeasCaptureService>();
         services.AddQrSurveyModule(); // SF3-C2 qrsurvey
         return services;

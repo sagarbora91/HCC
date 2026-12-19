@@ -155,6 +155,7 @@ public sealed class DeskFieldService(IDeskFieldStore store, ISettingsReader? set
         var late = await LateAsync(tx, ctx.PropertyId, stay.ReservationId, stay.Arrival, stay.Departure, utcNow, ct).ConfigureAwait(false);
         if (!late.Late) return;
         if (await store.LateDecisionAsync(tx, stay.StayId, ct).ConfigureAwait(false) is not null) return;
+        if (await store.PaidLateCheckoutLiveAsync(tx, stay.ReservationId, ct).ConfigureAwait(false)) return; // SF3-B2: a live paid late check-out IS the decision
         if (string.IsNullOrWhiteSpace(lateCharge)) throw new HccException(HccErrorCode.INVALID_TRANSITION, late.Message);
         await DecideAsync(tx, ctx, stay, late, lateCharge.Trim(), reason, businessDate, ct).ConfigureAwait(false);
     }
@@ -166,6 +167,7 @@ public sealed class DeskFieldService(IDeskFieldStore store, ISettingsReader? set
         if (!late.Late) throw new HccException(HccErrorCode.INVALID_TRANSITION, "This stay is not past its due-out time.");
         if (await store.LateDecisionAsync(tx, stay.StayId, ct).ConfigureAwait(false) is not null)
             throw new HccException(HccErrorCode.INVALID_TRANSITION, "The late check-out charge is already decided for this stay.");
+        if (await store.PaidLateCheckoutLiveAsync(tx, stay.ReservationId, ct).ConfigureAwait(false)) throw new HccException(HccErrorCode.INVALID_TRANSITION, Meas.MeasUpsellRules.PaidLateAlreadyPosted); // SF3-B2
         return await DecideAsync(tx, ctx, stay, late, charge, reason, businessDate, ct).ConfigureAwait(false);
     }
 

@@ -34,6 +34,16 @@ public sealed class BillingStayFolioPort(IBillingStore store, BillingService bil
     }
 }
 
+/// <summary>SF3-B2: the MEAS capture's paid upgrade / late check-out posts through billing (the actor is the command's own principal).</summary>
+public sealed class BillingMeasUpsellCharges(BillingService billing) : Hcc.Application.Meas.IMeasUpsellCharges
+{
+    public Task<Hcc.Application.Meas.UpsellPosted> PostAsync(ICommandTransaction tx, long reservationId, string item, string label, long amountPaise, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(tx);
+        return billing.PostUpsellChargeAsync(tx, new Caller(tx.Context.PropertyId, tx.Context.PrincipalId), reservationId, item, label, amountPaise, ct);
+    }
+}
+
 /// <summary>
 /// Wave 1 integration: P4's <see cref="IStayNightSource"/>. Stay → reservation + folio from P3's <c>gst.stay</c>; the agreed
 /// nightly rate from P2's <see cref="IAgreedNightRateSource"/> (<c>inv.reservation_night</c>, taken at booking or amend). A

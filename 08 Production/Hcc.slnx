@@ -413,6 +413,9 @@
     <File Path="database/migrations/4972_receipt_method_change.sql" />
     <File Path="database/migrations/4973_receipt_books_view.sql" />
     <!-- /SF3-PAYCORRECT -->
+    <!-- SF3-LCOUPG -->
+    <File Path="database/migrations/4976_meas_extra_log_charge.sql" />
+    <!-- /SF3-LCOUPG -->
     <!-- SF3-QRSURVEY -->
     <File Path="database/migrations/4988_meas_survey_token.sql" />
     <File Path="database/migrations/4989_meas_survey_token_stats.sql" />

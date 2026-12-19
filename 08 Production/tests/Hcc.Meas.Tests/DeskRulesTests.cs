@@ -11,15 +11,12 @@ public class DeskRulesTests
     private static readonly string[] Csh = ["CSH"];
 
     [Fact]
-    public void F12_CAP_DESK_Late_checkout_bands_and_prices()
+    public void F12_CAP_DESK_Late_checkout_bands()
     {
         Assert.Null(DeskRules.LateCheckoutItem(new TimeOnly(13, 59)));
         Assert.Equal("LCO1", DeskRules.LateCheckoutItem(new TimeOnly(14, 0)));
         Assert.Equal("LCO1", DeskRules.LateCheckoutItem(new TimeOnly(17, 59)));
         Assert.Equal("LCO2", DeskRules.LateCheckoutItem(new TimeOnly(18, 0)));
-        Assert.Equal(30000, DeskRules.LateCheckoutPaise("LCO1"));
-        Assert.Equal(60000, DeskRules.LateCheckoutPaise("LCO2"));
-        Assert.Null(DeskRules.LateCheckoutPaise("UPG"));
     }
 
     [Fact]
