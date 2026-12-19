@@ -10,6 +10,7 @@ import {
   GSV_MEAS_KEYS,GSV_MEAS_DESK_ROLES,GSV_MEAS_MANAGER_ROLES,GSV_SURVEY_COMMENT_MAX,GSV_LOYALTY_TAG_MAX,
   gsvMeasGuard,gsvMeasFail,gsvMeasRoleOk,gsvSurveyChannelOn,gsvSurveyProblem,gsvSurveyRateLimited,gsvReviewProblem,gsvReviewId,
   gsvRootCauses,gsvRootCauseListProblem,gsvSlice,
+  GSV_PUBLIC_CLOSED,GSV_PUBLIC_LIMITED,GSV_PUBLIC_THANKS,GSV_PUBLIC_COMMENT_MAX,gsvQrPublicOn,gsvTokenOk,gsvHash,gsvNewToken,gsvPublicSurveyProblem,gsvTokenRateLimited,GSV_QR_TOKEN_LIMIT,gsvAddMinutes,
 } from '../../../domain/streams/services';
 import {guestLooksLikeIdNumber} from '../../../domain/streams/guests';
 
@@ -40,6 +41,53 @@ const MEAS_SURVEY_ADD:Handler=k=>{
     ...(via==='desk'?{enteredBy:k.uid}:{})};
   m.surveys=[...list,rec];
   return `${rec.id} · survey via ${via} · overall ${rec.overall}/5 · recommend ${rec.recommend}/10`;
+};
+
+// SF3-C2 qrsurvey (owner decision D-4, 19 Dec 2026). The guest page's command: NO role check (the guest has no sign-in; the demo runs it under the device's session only
+// because execute() needs a user, and the answer never records who) and NO room, stay or booking field. Twin of Hcc.Operations/Meas/QrSurveyService.SubmitAsync, same order:
+//   closed (switch off / survey item off) -> NOT_FOUND "The survey is closed."; token bucket (the presented value, valid or not, under its hash) -> RESTRICTED + MEAS_RATE_LIMIT;
+//   body problems (extra member = personal data, comment > 300, ID-looking comment, scores, consent) -> the same VALIDATION reasons as the desk form; unknown token -> the SAME
+//   thanks as a valid one and nothing stored; valid token -> one survey via 'qr' with the room TYPE only. (The demo rolls a refused command back, so unlike the server it does not
+//   count an attempt that failed validation.)
+const MEAS_SURVEY_PUBLIC:Handler=k=>{
+  const c=k.cmd as Record<string,unknown>;
+  if(!gsvQrPublicOn(k.s))k.fail('NOT_FOUND',GSV_PUBLIC_CLOSED);
+  const m=slice(k);
+  const presented=typeof c.token==='string'?c.token:'';
+  const th=gsvHash(presented);
+  if(gsvTokenRateLimited(m.surveyHits,th,k.s.clock))gsvMeasFail('MEAS_RATE_LIMIT',GSV_PUBLIC_LIMITED,'RESTRICTED');
+  const bad=gsvPublicSurveyProblem(c);if(bad)gsvMeasFail(bad.reason,bad.message);
+  m.surveyHits=[...(m.surveyHits??[]).filter(h=>h.at>=gsvAddMinutes(k.s.clock,-GSV_QR_TOKEN_LIMIT.windowMinutes*3)),{k:th,at:k.s.clock}];
+  const room=gsvTokenOk(c.token)?Object.keys(m.surveyTokens??{}).find(r=>m.surveyTokens![r]===c.token):undefined;
+  const roomType=room?k.s.rooms.find(r=>r.id===room)?.type:undefined;
+  if(!roomType)return GSV_PUBLIC_THANKS;
+  const list=m.surveys??[];
+  const cid='qr-'+(txt(c.id)||txt(c.key)||k.id('SRV'));
+  if(list.some(x=>x.id===cid))return `${cid} · survey already saved`;
+  const rec:MeasSurvey={id:cid,at:k.s.clock,roomType,overall:c.overall as number,cleanliness:c.cleanliness as number,staff:c.staff as number,value:c.value as number,
+    ...(c.breakfast!==undefined?{breakfast:c.breakfast as number}:{}),recommend:c.recommend as number,
+    ...(txt(c.comment)?{comment:txt(c.comment).slice(0,GSV_PUBLIC_COMMENT_MAX)}:{}),consent:true,via:'qr'};
+  m.surveys=[...list,rec];
+  return `${rec.id} · survey via qr · overall ${rec.overall}/5 · recommend ${rec.recommend}/10`;
+};
+
+// SF3-C2 qrsurvey: the Owner / Manager makes one token per room (rooms that have none) and may renew named rooms (the old card then stops working). Twin of QrSurveyService.IssueCardsAsync.
+const MEAS_SURVEY_CARDS_ISSUE:Handler=k=>{
+  gsvMeasGuard(k.s,GSV_MEAS_KEYS.survey);
+  forbid(k,gsvMeasRoleOk(k.s,k.uid,GSV_MEAS_MANAGER_ROLES),'the survey cards are made by the Owner or a Manager');
+  const rotate=[...new Set((Array.isArray(k.cmd.rotate)?k.cmd.rotate as unknown[]:[]).map(x=>txt(x)).filter(Boolean))];
+  k.assert(rotate.length<=500,'Too many rooms to renew at once.');
+  const unknown=rotate.filter(r=>!k.s.rooms.some(x=>x.id===r)).sort();
+  k.assert(unknown.length===0,`Room ${unknown.join(', ')} was not found.`);
+  const m=slice(k);const tokens={...(m.surveyTokens??{})};let made=0,renewed=0;
+  for(const r of k.s.rooms){
+    const has=!!tokens[r.id],rot=has&&rotate.includes(r.id);
+    if(has&&!rot)continue;
+    tokens[r.id]=gsvNewToken(r.id,k.s.sequence+made+renewed,k.s.clock+(rot?'|r':''));
+    if(rot)renewed++;else made++;
+  }
+  m.surveyTokens=tokens;
+  return `Survey cards · ${made} made · ${renewed} renewed`;
 };
 
 const MEAS_REVIEW_SAVE:Handler=k=>{
@@ -96,4 +144,4 @@ const MEAS_LOYALTY_SET:Handler=k=>{
   return `${cust} · loyalty tag ${tag?`"${tag}"`:'cleared'}`;
 };
 
-export const handlers:Record<string,Handler>={MEAS_SURVEY_ADD,MEAS_REVIEW_SAVE,MEAS_ROOTCAUSE_LIST_SAVE,MEAS_ROOTCAUSE_SET,MEAS_LOYALTY_SET};
+export const handlers:Record<string,Handler>={MEAS_SURVEY_ADD,MEAS_SURVEY_PUBLIC,MEAS_SURVEY_CARDS_ISSUE,MEAS_REVIEW_SAVE,MEAS_ROOTCAUSE_LIST_SAVE,MEAS_ROOTCAUSE_SET,MEAS_LOYALTY_SET};

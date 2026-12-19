@@ -409,5 +409,8 @@
     <!-- SF3-SMALLFIX -->
     <File Path="database/migrations/4970_crm_merge_dismissal.sql" />
     <!-- /SF3-SMALLFIX -->
+    <!-- SF3-QRSURVEY -->
+    <File Path="database/migrations/4988_meas_survey_token.sql" />
+    <!-- /SF3-QRSURVEY -->
   </Folder>
 </Solution>

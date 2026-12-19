@@ -19,6 +19,14 @@ public static class GuestRules
     public const int QrWindowMinutes = 10;
     public const int QrMax = 10;
     public const int LoyaltyTagMax = 20;
+    // SF3-C2 qrsurvey (owner decision D-4, 19 Dec 2026): the login-free QR survey route. Twin of 03 Prototype/src/domain/streams/services.ts (GSV_QR_PUBLIC_KEY, GSV_PUBLIC_COMMENT_MAX, GSV_QR_TOKEN_LIMIT, GSV_QR_IP_LIMIT).
+    public const string QrPublicSwitch = "meas.survey.qrPublic";
+    public const int PublicCommentMax = 300;
+    public const int QrTokenMax = 5;
+    public const int QrIpMax = 30;
+    public const string PublicClosedMessage = "The survey is closed.";
+    public const string PublicThanks = "Thank you. Your answers were received.";
+    // /SF3-C2
     public static readonly string[] Channels = ["qr", "desk", "link"];
     public static readonly string[] Platforms = ["google", "agoda", "makemytrip", "booking", "other"];
 
@@ -45,6 +53,14 @@ public static class GuestRules
         }
         return null;
     }
+
+    // SF3-C2 qrsurvey: the public page takes the same answers as the desk form, but its comment is at most PublicCommentMax characters.
+    public static (string Reason, string Message)? PublicSurveyProblem(SurveyInput s)
+    {
+        if (s.Comment is { } c && c.Length > PublicCommentMax) return ("MEAS_VALIDATION", $"The comment is at most {PublicCommentMax} characters.");
+        return s.Via == "qr" ? SurveyProblem(s) : ("MEAS_VALIDATION", "Channel must be qr.");
+    }
+    // /SF3-C2
 
     public static string? ReviewProblem(ReviewInput r)
     {

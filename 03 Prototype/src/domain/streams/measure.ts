@@ -105,7 +105,7 @@ export const MEAS_TARGETS:MeasTargetDef[]=[
 /** F12-MEAS2-C (M9, owner 7 Nov): overbooking allowance per room type `yld.overbook.<Room.type>` (the type code), 0 … this many rooms; server MeasurementCatalogue.OverbookMax. */
 export const MEAS_OVERBOOK_MAX=10;
 /** The other settings of the group (contract §1.2). `yld.overbook.<roomTypeId>` is one per room type (built from the state). */
-export const MEAS_OTHER=['meas.study.packSchedule','meas.daily.blockClose','meas.regrets.mandatory','yld.restrictionsEnforce','ffe.reservePct'] as const;
+export const MEAS_OTHER=['meas.study.packSchedule','meas.daily.blockClose','meas.survey.qrPublic','meas.regrets.mandatory','yld.restrictionsEnforce','ffe.reservePct'] as const;
 export const MEAS_PACK_SCHEDULES=['off','monthly','quarterly'] as const;
 
 // ───────────────────────────── Effective state (contract §1.3 / §1.4) ─────────────────────────────
@@ -186,6 +186,7 @@ export function measSettingDefs(s:State):CfgProviderDef[]{
   const other:CfgProviderDef[]=[
     {key:'meas.study.packSchedule',label:'Management study pack schedule',type:'choice',options:[...MEAS_PACK_SCHEDULES],default:'monthly',...OWNER,help:'Monthly on the 1st to Owner + Manager (M-10).'},
     {key:'meas.daily.blockClose',label:'Day close waits for open measurement exceptions',type:'boolean',unit:'on / off',default:false,...OWNER,help:'Off = a measurement never blocks the day close (contract §1.4).'},
+    {key:'meas.survey.qrPublic',label:'Guest QR survey page accepts answers without a sign-in',type:'boolean',unit:'on / off',default:false,...OWNER,help:'SF3 qrsurvey (D-4): off = the public survey route refuses and stores nothing; the desk entry and the signed-in path keep working. Hotel network only.'},
     {key:'meas.regrets.mandatory',label:'Turn-away reason is mandatory',type:'boolean',unit:'on / off',default:false,...OWNER,help:'M-2: optional by default.'},
     ...types.map(t=>({key:`yld.overbook.${t}`,label:`Overbooking allowance · ${t}`,type:'integer' as const,default:0,min:0,max:MEAS_OVERBOOK_MAX,suffix:'rooms',...OWNER,help:'M-6: 0 for every type.'})),
     {key:'yld.restrictionsEnforce',label:'Enforce yield restrictions (min stay / CTA)',type:'boolean',unit:'on / off',default:false,...OWNER,help:'M-7: advisory by default.'},

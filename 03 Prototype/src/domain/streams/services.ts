@@ -227,6 +227,45 @@ export const GSV_SURVEY_FIELDS=['type','id','key','via','booking','overall','cle
 const FORBIDDEN_SURVEY_FIELDS=/^(id(Number|Type|Photo|Image|Last4|Proof)|photo|image|selfie|aadhaar|passport|pan|licen[cs]e|name|guest|phone|email|address)$/i;
 export const GSV_SURVEY_COMMENT_MAX=500;
 export const GSV_QR_LIMIT={windowMinutes:10,max:10};
+// SF3-C2 qrsurvey (owner decision D-4, 19 Dec 2026): the login-free guest survey. Twin of Hcc.Operations/Meas/GuestRules.cs + QrSurveyService.cs (same words, same codes).
+/** Master configuration switch (Owner only, default OFF): while off the public route refuses and stores nothing. */
+export const GSV_QR_PUBLIC_KEY='meas.survey.qrPublic';
+export const GSV_PUBLIC_COMMENT_MAX=300;
+/** Per presented token: at most max answers in windowMinutes (the server: PublicRateLimiter bucket "qrsurvey-token"). */
+export const GSV_QR_TOKEN_LIMIT={windowMinutes:10,max:5};
+export const GSV_PUBLIC_CLOSED='The survey is closed.';
+export const GSV_PUBLIC_LIMITED='Too many answers just now. Please wait a few minutes and try again.';
+export const GSV_PUBLIC_THANKS='Thank you. Your answers were received.';
+/** The only members a public survey may carry: the token and the answers. Anything else is refused as personal data (the server: PublicSurveyRequest.Extra). */
+export const GSV_PUBLIC_FIELDS=['type','token','id','key','via','overall','cleanliness','staff','value','breakfast','recommend','comment','consent'] as const;
+export const gsvQrPublicOn=(s:State)=>(s.configX?.values?.[GSV_QR_PUBLIC_KEY]===true)&&measOn(s,GSV_MEAS_KEYS.survey);
+export const gsvTokenOk=(t:unknown):t is string=>typeof t==='string'&&t.length>=16&&t.length<=32&&/^[A-Za-z0-9_-]+$/.test(t);
+/** 32-bit FNV-1a, four rounds with different salts -> 24 hex characters. Deterministic (no real time, no Math.random): the demo's stand-in for the server's SHA-256 / random bytes. */
+export function gsvHash(text:string):string{
+  let out='';
+  for(let r=0;r<4;r++){let h=(0x811c9dc5^(r*0x9e3779b1))>>>0;for(let i=0;i<text.length;i++){h^=text.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}out+=h.toString(16).padStart(8,'0');}
+  return out.slice(0,24);
+}
+/** A fresh token for a room: 22 characters of base64url alphabet, derived from the room, the state's sequence and clock. */
+export function gsvNewToken(room:string,seq:number,clock:string):string{
+  const A='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const hex=gsvHash(`${room}|${seq}|${clock}|a`)+gsvHash(`${room}|${seq}|${clock}|b`);
+  let t='';for(let i=0;i<22;i++)t+=A[parseInt(hex.slice(i*2,i*2+2),16)%64];
+  return t;
+}
+/** First problem of a PUBLIC survey command (undefined = valid). Never depends on the token. */
+export function gsvPublicSurveyProblem(cmd:Record<string,unknown>):{reason:GsvMeasReason;message:string}|undefined{
+  for(const k of Object.keys(cmd))if(!(GSV_PUBLIC_FIELDS as readonly string[]).includes(k)&&cmd[k]!==undefined)
+    return {reason:'MEAS_ID_DATA',message:`A survey never stores personal data or guest identity (${k}). Leave it out.`};
+  if(typeof cmd.comment==='string'&&cmd.comment.trim().length>GSV_PUBLIC_COMMENT_MAX)return {reason:'MEAS_VALIDATION',message:`The comment is at most ${GSV_PUBLIC_COMMENT_MAX} characters.`};
+  return gsvSurveyProblem({...cmd,via:'qr',comment:typeof cmd.comment==='string'&&cmd.comment.trim()?cmd.comment.trim():undefined});
+}
+/** Answers from this token inside the window (the presented value, valid or not, is counted under its hash). */
+export function gsvTokenRateLimited(hits:{k:string;at:string}[]|undefined,tokenHash:string,clock:string):boolean{
+  const from=addMinutes(clock,-GSV_QR_TOKEN_LIMIT.windowMinutes);
+  return (hits??[]).filter(h=>h.k===tokenHash&&h.at>from).length>=GSV_QR_TOKEN_LIMIT.max;
+}
+// /SF3-C2
 
 const score=(v:unknown,lo:number,hi:number)=>typeof v==='number'&&Number.isInteger(v)&&v>=lo&&v<=hi;
 /** First problem of a survey command (undefined = valid). Pure; the handler turns it into the typed refusal. */

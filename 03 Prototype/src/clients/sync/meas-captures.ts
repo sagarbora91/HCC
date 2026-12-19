@@ -33,6 +33,8 @@ export type SrvMeasCaptures={
   competitors:{id:string;name:string;active:boolean}[];
   rateshop:{id:string;date:string;stayDate:string;competitor:string;roomType:string;ratePaise?:Opt<number>;withBreakfast:boolean;source:string;by:string}[];
   restrictions:{night:string;kind:string;refused:number;reshaped:number}[];
+  /** SF3-C2 qrsurvey: room cards (room number, room type, token), sent to the Owner / Manager only; absent for every other role. */
+  surveyCards?:{room:string;roomType:string;token:string}[]|null;
 };
 
 /** Copies only the present values (absent / null fields stay absent, as in the prototype records). */
@@ -73,6 +75,7 @@ export function measXFromServer(v:SrvMeasCaptures):MeasState{
     competitors:(v.competitors??[]).map(c=>({id:c.id,name:c.name,active:c.active})),
     rateshop:(v.rateshop??[]).map(r=>({id:r.id,date:r.date,stayDate:r.stayDate,competitor:r.competitor,roomType:r.roomType,ratePaise:r.ratePaise??0,withBreakfast:r.withBreakfast,source:r.source,by:protoId(r.by)})),
     restrictions:(v.restrictions??[]).map(r=>({night:r.night,kind:r.kind as 'MIN_STAY'|'CTA',refused:r.refused,reshaped:r.reshaped})),
+    ...(v.surveyCards?{surveyTokens:Object.fromEntries(v.surveyCards.map(c=>[c.room,c.token]))}:{}),
   } as MeasState;
 }
 

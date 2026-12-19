@@ -148,6 +148,7 @@ public static class MeasurementCatalogue
             Default = ConfigValue.Of("monthly"), Options = [ConfigValue.Of("off"), ConfigValue.Of("monthly"), ConfigValue.Of("quarterly")], Approver = SettingApprover.Owner, Money = true,
         });
         list.Add(Flag("meas.daily.blockClose", "Day close waits for open measurement exceptions", false));
+        list.Add(Flag("meas.survey.qrPublic", "Guest QR survey page accepts answers without a sign-in", false)); // SF3-C2 qrsurvey (owner decision D-4): default OFF
         list.Add(Flag("meas.regrets.mandatory", "Turn-away reason is mandatory", false));
         list.Add(Flag("yld.restrictionsEnforce", "Enforce yield restrictions (min stay / CTA)", false));
         // F12-MEAS2-C (M9): one setting per room type, keyed by the type code (prototype measSettingDefs builds the same keys from the rooms).
