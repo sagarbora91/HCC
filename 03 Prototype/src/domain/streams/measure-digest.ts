@@ -10,8 +10,9 @@ import {totals} from '../selectors';
 import {mdTurnaways} from './turnaway';
 import {grpCompany} from './groups';
 import {sfCompanyFolios,sfFolios,sfView} from './folio-split'; // SF2B-TWOCO
+import {isCompNight} from './comp-stay'; // SF3-C1
 
-export type MeasRedSeverity='red'|'amber';
+export type MeasRedSeverity='red'|'amber'|'info'; // SF3-C1: 'info' = the complimentary memo line (not an exception)
 /** One exception line. `key` = the item switch (meas.<pack>.<item>), `reportId` = the drill target (rpt.…), `text` = one short line. */
 export type MeasRedRow={key:string;reportId:string;text:string;severity:MeasRedSeverity};
 /** Pure exception function of one report: the rows that are red on the digest's business date. */
@@ -63,6 +64,19 @@ export function measHighBalanceRows(s:State,date:string):MeasRedRow[]{
 registerMeasRedRows('meas.daily.regrets',measRegretRows);
 registerMeasRedRows('meas.daily.high-balance',measHighBalanceRows);
 
+// ───────────── SF3-C1 (DEC-266, D-3): the complimentary memo line ─────────────
+/** The inventory-exceptions item carries the line (that report lists the complimentary stays). Server twin: MeasReportDigestSource.CompKey. */
+export const MEAS_COMP_KEY='meas.daily.inventory';
+/** The one literal line (server twin: MeasurementDigest.CompMemoText). */
+export const measCompMemoText=(nights:number,memoPaise:number)=>`Complimentary nights posted: ${nights} · memo value ${money(memoPaise)}`;
+/** One informational line for the business day: the complimentary nights POSTED that day (live Rs 0 room lines with a memo; the source of the reports) and their memo value; none when there are none. */
+export function measCompMemoRows(s:State,date:string):MeasRedRow[]{
+  let nights=0,memo=0;
+  for(const b of s.bookings)for(const l of b.lines)if(l.date===date&&isCompNight(b,l)){nights++;memo+=l.memo!;}
+  return nights?[{key:MEAS_COMP_KEY,reportId:'rpt.rooms.inventory-exceptions',severity:'info',text:measCompMemoText(nights,memo)}]:[];
+}
+const measExceptions=(b:MeasDigestBlock)=>b.rows.filter(r=>r.severity!=='info').length;
+
 // ───────────── Subscriptions (the Owner chooses which lines appear) ─────────────
 /** Stored beside the other measurement values (configX.values): `meas.digest.line.<item key>` = false hides that item's lines. Default: subscribed. */
 export const measDigestLineKey=(itemKey:string)=>`meas.digest.line.${itemKey}`;
@@ -83,7 +97,7 @@ export function measDigestBlock(s:State,date:string):MeasDigestBlock|undefined{
   for(const it of MEAS_ITEMS){
     const fn=REG.get(it.key);if(!fn||!measOn(s,it.key)||!measDigestSubscribed(s,it.key))continue;
     checked++;
-    for(const r of fn(s,date))if(r.key===it.key)rows.push(r); // a provider reports only on its own switch
+    for(const r of [...fn(s,date),...(it.key===MEAS_COMP_KEY?measCompMemoRows(s,date):[])])if(r.key===it.key)rows.push(r); // a provider reports only on its own switch
   }
   if(!checked)return undefined;
   rows.sort((a,b)=>(a.severity===b.severity?0:a.severity==='red'?-1:1));
@@ -92,7 +106,7 @@ export function measDigestBlock(s:State,date:string):MeasDigestBlock|undefined{
 /** E-mail lines (money allowed; Owner and Accountant only): "  [rpt.money.high-balance] Room 105 owes …". */
 export function measDigestEmailLines(b:MeasDigestBlock|undefined):string[]{
   if(!b)return [];
-  return [`Measurement exceptions: ${b.rows.length}`,...(b.rows.length?b.rows.map(r=>`  [${r.reportId}] ${r.text}`):['  none today'])];
+  return [`Measurement exceptions: ${measExceptions(b)}`,...(b.rows.length?b.rows.map(r=>`  [${r.reportId}] ${r.text}`):['  none today'])];
 }
 /** WhatsApp line (DEC-202 #7): a count only, no names, no money. */
-export const measDigestWhatsAppLines=(b:MeasDigestBlock|undefined):string[]=>b?[`Measurement exceptions ${b.rows.length}`]:[];
+export const measDigestWhatsAppLines=(b:MeasDigestBlock|undefined):string[]=>b?[`Measurement exceptions ${measExceptions(b)}`]:[];

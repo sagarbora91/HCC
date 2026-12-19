@@ -322,4 +322,21 @@ public class StayChangeSqlTests : IAsyncLifetime
         Assert.Equal("Done", done.Task.Status);
         Assert.Equal("Ready", await Q($"SELECT hk_status FROM inv.room WHERE room_id = {_w.Room("101")};"));
     }
+
+    // SF3-C1 (DEC-266, owner 19 Dec 2026): a free stay is the approved complimentary record, never a rate of exactly Rs 0. The refusal is typed (details.reason COMP_USE_COMPLIMENTARY) with the prototype's words.
+    [Fact]
+    public async Task SF3_COMPSTAY_a_new_rate_of_exactly_zero_on_a_move_or_an_extension_is_refused_COMP_USE_COMPLIMENTARY_and_nothing_changes()
+    {
+        var before = await VerAsync("HCC-1041");
+        var move = await Assert.ThrowsAsync<Hcc.Domain.Errors.HccException>(async () => await MoveAsync(_w.Owner, "HCC-1041", "105", "zero-mv", "change", 0));
+        Assert.Equal(("VALIDATION", "COMP_USE_COMPLIMENTARY", "A free stay is not a rate of \u20b90. Use \u201cMake complimentary\u201d (reason and approval)."), (move.Code.ToString(), move.Details!["reason"].GetString()!, move.Message));
+        var extend = await Assert.ThrowsAsync<Hcc.Domain.Errors.HccException>(async () => await _w.Changes.ExtendStayAsync(_w.Ctx(_w.Owner, "zero-ex"),
+            new ExtendStayRequest(_w.Stay("HCC-1042"), await VerAsync("HCC-1042"), "2026-10-27", "Corporate rate for the extra day", "change", 0), Ct));
+        Assert.Equal(("COMP_USE_COMPLIMENTARY", move.Message), (extend.Details!["reason"].GetString()!, extend.Message));
+        Assert.Equal(before, await VerAsync("HCC-1041")); // nothing moved
+        Assert.Equal("101", await Q($"SELECT room_no FROM gst.stay_segment s JOIN inv.room r ON r.room_id = s.room_id WHERE s.stay_id = {_w.Stay("HCC-1041")} AND s.to_date IS NULL;"));
+        // positive control: the same move at a real rate passes for the Owner
+        var ok = await MoveAsync(_w.Owner, "HCC-1041", "105", "zero-mv-ok", "change", 380_000);
+        Assert.Equal(380_000, ok.NightlyRatePaise);
+    }
 }

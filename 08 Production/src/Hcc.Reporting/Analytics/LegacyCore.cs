@@ -17,6 +17,8 @@ public sealed record AnStay(string Id, string GuestKey, string Room, string From
     public AnStay() : this("", "", "", "", "", 0, 0, "", null, null, null, "", false, false) { }
     public string? BookedType { get; init; } public string? City { get; init; } public string? State { get; init; } public string? Nationality { get; init; } public string? MealPlan { get; init; }
     public string? InTime { get; init; } public string? OutTime { get; init; } public bool IdCaptured { get; init; } public bool PhoneCaptured { get; init; } public int? People { get; init; }
+    // SF3-C1 (DEC-266): the explicit complimentary stay - who approved it, why, and the memo value (the agreed rate that was not charged; never revenue). Live rows only.
+    public string? CompApprover { get; init; } public string? CompReason { get; init; } public long? CompMemoPaise { get; init; } public int? CompNights { get; init; }
 }
 
 public sealed record AnBill(string Id, string Stay, string Date, long RoomChargePaise, long FnbPaise, long OtherPaise, long DiscountPaise, long GstPaise, long TotalPaise, int ChargedNights,

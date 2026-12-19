@@ -13,7 +13,7 @@ export function register({test,M,assert}){
   const rows=r=>r.rows.filter(x=>x.kind==='row'),sum=(r,k)=>rows(r).reduce((a,x)=>a+(x.cells[k]||0),0);
 
   test(T+'registered as built with the catalogue columns, money flags and gates',()=>{
-    const want={[RR]:[12,true],[GT]:[10,true],[CB]:[6,true],[UA]:[7,false],[SL]:[11,true],[RW]:[7,true],[RL]:[7,false],[AG]:[34,false]};
+    const want={[RR]:[12,true],[GT]:[10,true],[CB]:[6,true],[UA]:[7,false],[SL]:[11,true],[RW]:[8,true],[RL]:[7,false],[AG]:[34,false]};
     for(const [id,[n,money]] of Object.entries(want)){const d=M.reportDef(id);assert.ok(d,id);assert.equal(d.status,'built');assert.equal(d.columns.length,n,id);assert.equal(d.moneyFlag,money,id);assert.equal(!!d.moneyGate,money,id);}
     assert.deepEqual(M.reportDef(RR).columns.filter(c=>c.money).map(c=>c.key),['advance','quoted']);
     assert.deepEqual(M.reportDef(SL).columns.filter(c=>c.money).map(c=>c.key),['rate','amount','tax']);

@@ -1,5 +1,7 @@
 // Stream B · Guests & check-in (owns REGISTER, CHECKIN, MOVE; adds GUEST_SAVE, STAY_EARLY_DEPARTURE).
 // Register new or replacement command handlers here. A handler with the same name as a built-in command replaces it.
+import {csFail} from './comp-stay'; // SF3-C1
+import {CS_TEXT} from '../../../domain/streams/comp-stay'; // SF3-C1
 import type {Handler,Kit} from '../commands';
 import type {Booking} from '../../../domain/types';
 import {blockedTonight,available,occupant} from '../../../domain/selectors';
@@ -138,6 +140,7 @@ export const handlers:Record<string,Handler>={
     if(newRate!==undefined){
       k.assert(inHouse,'A new rate on a move or an extension applies to an in-house stay only. Amend the reservation instead.','INVALID_TRANSITION');
       k.assert(Number.isInteger(newRate)&&newRate>=0,'Enter the new rate in whole paise (0 or more).');
+      if(newRate===0&&newRate!==x.rate)csFail('VALIDATION','COMP_USE_COMPLIMENTARY',CS_TEXT.COMP_USE_COMPLIMENTARY); // SF3-C1: a free stay is the approved complimentary stay, never a rate of ₹0
       k.assert(rateReason.length>=3,'Enter the reason for the change.');k.assert(rateReason.length<=200,'The reason is too long (maximum 200 characters).');
       const refusal=strStayChangeRateRefusal(s,k.uid,x,newRate,cmd.departure);
       if(refusal)k.fail('FORBIDDEN',refusal);
@@ -146,6 +149,7 @@ export const handlers:Record<string,Handler>={
     if(moving){
       const segs=staySegments(x).map(g=>({...g}));const cur=segs.find(g=>!g.to);
       if(cur)cur.to=s.date;segs.push({room:r!.id,from:s.date});x.segments=segs;
+      (x.roomChanges??=[]).push({date:s.date,from:x.room,to:r!.id,by:k.uid,reason:rateReason}); // SF3-C1: a shift is a room change on the same stay, never a free night
       const old=s.rooms.find(o=>o.id===x.room)!;old.hk='Dirty';
       s.tasks.push({id:k.id('task'),room:old.id,assignee:'housekeeper',status:'To do',checked:[false,false,false]});
     }else if(inHouse&&!x.segments?.length)x.segments=staySegments(x).map(g=>({...g}));

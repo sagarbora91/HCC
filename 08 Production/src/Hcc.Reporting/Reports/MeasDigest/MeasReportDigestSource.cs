@@ -45,6 +45,7 @@ public sealed class MeasReportDigestSource(IServiceProvider services, SqlPlatfor
                 var result = await r.SelectAsync(caller, p, ct).ConfigureAwait(false);
                 var list = rows.TryGetValue(key, out var have) ? [.. have] : new List<MeasRedRow>();
                 list.AddRange(RedRows(key, result, RowsPerItem));
+                if (key == CompKey && await CompMemoRowAsync(platform, propertyId, date, ct).ConfigureAwait(false) is { } memoRow) list.Add(memoRow); // SF3-C1 (D-3)
                 rows[key] = list;
                 on.Add(key); subscribed.Add(key);
             }
@@ -54,6 +55,30 @@ public sealed class MeasReportDigestSource(IServiceProvider services, SqlPlatfor
             }
         }
         return MeasurementDigest.Compose(date, rows, on.Contains, subscribed.Contains);
+    }
+
+    /// <summary>SF3-C1 (DEC-266, D-3): the item whose line carries the complimentary memo (the inventory-exceptions report lists the complimentary stays).</summary>
+    public const string CompKey = "meas.daily.inventory";
+
+    /// <summary>
+    /// SF3-C1: one informational line for the business day: the complimentary nights POSTED that day (live Rs 0 room lines with a memo row, the source of the reports) and their memo value; null when there are none.
+    /// Twin: measure-digest.ts measCompMemoRows.
+    /// </summary>
+    public static async Task<MeasRedRow?> CompMemoRowAsync(SqlPlatform platform, int propertyId, DateOnly date, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(platform);
+        await using var conn = await platform.Connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = new SqlCommand("""
+            SELECT COUNT(*), COALESCE(SUM(m.memo_paise), 0)
+              FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
+             WHERE r.property_id = @p AND c.service_date = @d AND c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL;
+            """, conn);
+        cmd.Parameters.Add("@p", SqlDbType.Int).Value = propertyId;
+        cmd.Parameters.Add("@d", SqlDbType.Date).Value = date.ToDateTime(TimeOnly.MinValue);
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await rd.ReadAsync(ct).ConfigureAwait(false)) return null;
+        var nights = rd.GetInt32(0);
+        return nights == 0 ? null : new MeasRedRow(CompKey, "rpt.rooms.inventory-exceptions", MeasurementDigest.CompMemoText(nights, rd.GetInt64(1)), MeasurementDigest.Info);
     }
 
     /// <summary>Daily, revenue, guest, housekeeping and people reports with a switch; study reports and the pack are not evaluated (no red-row rule).</summary>

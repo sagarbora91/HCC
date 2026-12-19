@@ -42,7 +42,7 @@ public sealed class ManagerFlashReport(SqlPlatform platform, ISettingsReader? se
     /// <summary>M5: ADR = room revenue / charged nights; null when no night carried a room charge above zero.</summary>
     public static long? Adr(long roomRev, int charged) => charged > 0 ? DivRound(roomRev, charged) : null;
 
-    private sealed record Day(int Occupied, int Sell, long RoomRev, int Arrivals, int Departures, int NoShows, int Ooo, int Charged);
+    private sealed record Day(int Occupied, int Sell, long RoomRev, int Arrivals, int Departures, int NoShows, int Ooo, int Charged, int Comps);
 
     private static async Task<Day> DayAsync(SqlConnection conn, int p, DateOnly d, CancellationToken ct)
     {
@@ -56,7 +56,9 @@ public sealed class ManagerFlashReport(SqlPlatform platform, ISettingsReader? se
                    (SELECT COUNT(*) FROM inv.reservation r WHERE r.property_id = @p AND r.status = 'NoShow' AND r.arrival = @d),
                    (SELECT COUNT(DISTINCT b.room_id) FROM ops.room_block b JOIN inv.room rm ON rm.room_id = b.room_id WHERE rm.property_id = @p AND b.released_utc IS NULL AND (b.from_date IS NULL OR b.from_date <= @d) AND (b.to_date IS NULL OR b.to_date > @d)),
                    (SELECT COUNT(*) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
-                     WHERE r.property_id = @p AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL); -- SF2B-CAP: a rest line adds money, not a night
+                     WHERE r.property_id = @p AND c.kind = 'room' AND c.service_date = @d AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL), -- SF2B-CAP: a rest line adds money, not a night
+                   (SELECT COUNT(DISTINCT f.reservation_id) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
+                     WHERE r.property_id = @p AND c.service_date = @d AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL); -- SF3-C1 (DEC-266): rooms with a complimentary night this date
             """;
         await using var cmd = new SqlCommand(sql, conn);
         GuestsSql.Add(cmd, "@p", SqlDbType.Int, p);
@@ -65,7 +67,7 @@ public sealed class ManagerFlashReport(SqlPlatform platform, ISettingsReader? se
         await rd.ReadAsync(ct).ConfigureAwait(false);
         return new Day(Convert.ToInt32(rd.GetValue(0), CultureInfo.InvariantCulture), sell, Convert.ToInt64(rd.GetValue(1), CultureInfo.InvariantCulture), Convert.ToInt32(rd.GetValue(2), CultureInfo.InvariantCulture),
             Convert.ToInt32(rd.GetValue(3), CultureInfo.InvariantCulture), Convert.ToInt32(rd.GetValue(4), CultureInfo.InvariantCulture), Convert.ToInt32(rd.GetValue(5), CultureInfo.InvariantCulture),
-            Convert.ToInt32(rd.GetValue(6), CultureInfo.InvariantCulture));
+            Convert.ToInt32(rd.GetValue(6), CultureInfo.InvariantCulture), Convert.ToInt32(rd.GetValue(7), CultureInfo.InvariantCulture));
     }
 
     private static object? Cell(string px, double? v) => v is not { } x ? null : px == "pct" ? (object)x : (long)Math.Round(x, MidpointRounding.AwayFromZero);
@@ -107,7 +109,7 @@ public sealed class ManagerFlashReport(SqlPlatform platform, ISettingsReader? se
         Add("Departures", "cnt", f.Departures, null, ly.Departures);
         Add("In-house", "cnt", f.Occupied, null, ly.Occupied);
         Add("No-shows", "cnt", f.NoShows, null, ly.NoShows);
-        Add("Comps (pending DEC-266)", "cnt", 0, null, 0);
+        Add("Comps", "cnt", f.Comps, null, ly.Comps); // SF3-C1 (DEC-266): rooms with a complimentary night (the explicit stay type)
         Add("OOO", "cnt", f.Ooo, null, ly.Ooo);
         foreach (var k in new[] { 7, 14, 30 })
         {

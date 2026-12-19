@@ -1,6 +1,12 @@
 using Hcc.Catalogue.Tests.Harness;
 using Hcc.Contracts;
+using Hcc.Application.Catalogue;
+using Hcc.Application.Tax;
 using Hcc.Contracts.Catalogue;
+using Hcc.Infrastructure.SqlServer.Billing;
+using Hcc.Infrastructure.SqlServer.Catalogue;
+using Hcc.Infrastructure.SqlServer.Masters;
+using Hcc.Infrastructure.SqlServer.Tax;
 using Hcc.Domain.Errors;
 
 namespace Hcc.Catalogue.Tests.Sql;
@@ -154,6 +160,43 @@ public class CatalogueSqlTests : IAsyncLifetime
         var (other, _) = await _w.StayAsync(room: "106", status: "Confirmed", postNight: false, ct: Ct);
         Assert.Equal("MASTER_RETIRED", Reason(await Assert.ThrowsAsync<HccException>(async () =>
             await _w.Commands.SetReservationMealPlanAsync(_w.Ctx("reception", "g6"), new SetReservationMealPlanRequest(other, "GALA"), Ct))));
+    }
+
+    [Fact]
+    public async Task SF3_COMPSTAY_fix_S2_a_bundled_plan_on_a_free_night_posts_as_food_at_the_restaurant_slab_not_as_part_of_the_room_the_control_night_stays_bundled()
+    {
+        // owner: only the room is free. A bundled plan has no priced room to be the principal supply on a free night: it is a stand-alone food line (SAC food, restaurant slab 5 %); the prototype's csPlanNight does the same.
+        await _w.Commands.SaveMealPlanAsync(_w.Ctx("owner", "cs1"), new SaveMealPlanRequest(null, "GALA", "Gala package", ["B", "D"], "bundled", ["Suite"], [new DatedAmount("2026-10-24", 200000)]), Ct);
+        var comp = new Hcc.Infrastructure.SqlServer.Stays.SqlStayComplimentaryStore(_w.Platform.Connections);
+        var withStore = new CatalogueCommands(_w.Platform.Commands, _w.Policy, new SqlCatalogueStore(), new SqlMastersStore(), new SqlBillingStore(_w.Platform.Connections),
+            new GstRateResolver(new SqlGstMasterStore(_w.Platform.Connections)), _w.Clock, new SqlGstMasterStore(_w.Platform.Connections), complimentary: comp);
+        var (free, ffolio) = await _w.StayAsync(room: "106", postNight: false, ct: Ct);
+        await _w.Commands.SetReservationMealPlanAsync(_w.Ctx("reception", "cs2"), new SetReservationMealPlanRequest(free, "GALA"), Ct);
+        // a complimentary record in force for the night (an executed approval + an append-only set record, as the service writes them)
+        var owner = _w.Users["owner"];
+        var approval = await _w.LongAsync($"""
+            INSERT bill.approval(property_id, action, folio_id, target_kind, target_id, amount_paise, reason, status, requested_by, requested_utc, expires_utc, decided_by, decided_utc, executed_by, executed_utc)
+            OUTPUT INSERTED.approval_id VALUES ({_w.PropertyId}, 'stay-complimentary', {ffolio}, 'folio', {ffolio}, 450000, N'owner''s guest', 'Executed', {owner}, SYSUTCDATETIME(), DATEADD(DAY, 1, SYSUTCDATETIME()), NULL, NULL, {owner}, SYSUTCDATETIME());
+            """, Ct);
+        await _w.ExecAsync($"""
+            INSERT gst.stay_complimentary(property_id, stay_id, reservation_id, kind, from_date, reason, requested_by, approved_by, requested_utc, approved_utc, approval_id, memo_paise)
+            VALUES ({_w.PropertyId}, NULL, {free}, 'set', '2026-10-24', N'owner''s guest', {owner}, {owner}, SYSUTCDATETIME(), SYSUTCDATETIME(), {approval}, 450000);
+            """, Ct);
+        _w.Clock.Now = _w.Clock.Now.AddMinutes(5);
+        await _w.PostRoomNightAsync(ffolio, 0, Ct); // the free night's Rs 0 room line is the night's first room row (the plan line follows the night)
+        var r = (await withStore.PostMealPlanNightsAsync(_w.Ctx("owner", "cs3"), new PostMealPlanNightsRequest(), Ct)).Value;
+        Assert.Equal(1, r.Posted);
+        var id = r.ChargeIds[0];
+        Assert.Equal(500, await _w.CountAsync($"SELECT tax_bps FROM bill.charge WHERE charge_id = {id};", Ct)); // the restaurant slab (the bundled room+meals 18 % does not apply)
+        Assert.Equal("food", (string)(await _w.ScalarAsync($"SELECT category FROM tax.charge_gst WHERE charge_id = {id};", Ct))!);
+
+        // control: the same bundled plan on an ordinary night stays bundled at the room slab of room + meals (18 %)
+        var (paid, pfolio) = await _w.StayAsync(room: "106", postNight: false, ct: Ct);
+        await _w.PostRoomNightAsync(pfolio, 450000, Ct);
+        await _w.Commands.SetReservationMealPlanAsync(_w.Ctx("reception", "cs4"), new SetReservationMealPlanRequest(paid, "GALA"), Ct);
+        var c = (await withStore.PostMealPlanNightsAsync(_w.Ctx("owner", "cs5"), new PostMealPlanNightsRequest(), Ct)).Value;
+        Assert.Equal(1800, await _w.CountAsync($"SELECT tax_bps FROM bill.charge WHERE charge_id = {c.ChargeIds[0]};", Ct));
+        Assert.Equal("room", (string)(await _w.ScalarAsync($"SELECT category FROM tax.charge_gst WHERE charge_id = {c.ChargeIds[0]};", Ct))!); // the composite supply keeps the room category
     }
 
     [Fact]

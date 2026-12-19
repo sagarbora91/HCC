@@ -94,6 +94,10 @@ button.pill.cfg-switch:focus-visible{outline:3px solid var(--primary);outline-of
 [data-theme="hc"] .cmx-table th,[data-theme="hc"] .cmx-table td{border:1px solid var(--line-strong)}
 [data-theme="hc"] .cmx-table td{padding:8px 10px}
 /* /SF3-SMALLFIX */
+/* SF3-C1 */
+.cs-note{margin-top:8px;color:var(--muted);overflow-wrap:anywhere}
+.cs-note p{margin:4px 0}
+/* /SF3-C1 */
 /* SF3-QRSURVEY: the guest QR survey page (QrSurvey.tsx) and the room cards. Phone first: one column, 48 px targets, 16 px text, no sideways scroll at 360 px. Tokens only. */
 .qs-page{box-sizing:border-box;width:100%;max-width:520px;margin:0 auto;padding:16px;font-size:16px;line-height:1.45;color:var(--ink);overflow-wrap:anywhere}
 .qs-page *{box-sizing:border-box;max-width:100%}

@@ -31,6 +31,12 @@ public static class SplitFolioEndpoints
         services.AddSingleton<PaymentTypeCorrectionService>();
         services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<PaymentTypeCorrectionService>());
         // /SF3-PAYCORRECT
+        // SF3-C1 (DEC-266, owner 19 Dec 2026): the complimentary stay. the routes MarkStayComplimentary / RevokeStayComplimentary are mapped below; BillingService.PostRoomNightAsync calls ComplimentaryNightPosting (PART 2, built).
+        services.AddSingleton<Hcc.Application.Stays.IStayComplimentaryStore>(sp => new Hcc.Infrastructure.SqlServer.Stays.SqlStayComplimentaryStore(sp.GetRequiredService<SqlPlatform>().Connections));
+        services.AddSingleton<Hcc.Application.Stays.ComplimentaryNightPosting>();
+        services.AddSingleton<Hcc.Application.Stays.StayComplimentaryService>();
+        services.AddSingleton<ILfApprovalHandler>(sp => sp.GetRequiredService<Hcc.Application.Stays.StayComplimentaryService>());
+        // /SF3-C1
         return services;
     }
 
@@ -48,6 +54,10 @@ public static class SplitFolioEndpoints
             => http.HccReply(await s.MoveAsync(http.HccCommand(FolioChargeMoveService.OpMove), body, ct).ConfigureAwait(false)));
         g.MapPost("/commands/" + PaymentTypeCorrectionService.Op, async (HttpContext http, CorrectPaymentTypeRequest body, PaymentTypeCorrectionService s, CancellationToken ct) // SF3-PAYCORRECT
             => http.HccReply(await s.CorrectAsync(http.HccCommand(PaymentTypeCorrectionService.Op), body, ct).ConfigureAwait(false)));
+        g.MapPost("/commands/" + Hcc.Application.Stays.StayComplimentaryService.OpMark, async (HttpContext http, Hcc.Contracts.Stays.MarkStayComplimentaryRequest body, Hcc.Application.Stays.StayComplimentaryService s, CancellationToken ct) // SF3-C1
+            => http.HccReply(await s.MarkAsync(http.HccCommand(Hcc.Application.Stays.StayComplimentaryService.OpMark), body, ct).ConfigureAwait(false)));
+        g.MapPost("/commands/" + Hcc.Application.Stays.StayComplimentaryService.OpRevoke, async (HttpContext http, Hcc.Contracts.Stays.RevokeStayComplimentaryRequest body, Hcc.Application.Stays.StayComplimentaryService s, CancellationToken ct) // SF3-C1
+            => http.HccReply(await s.RevokeAsync(http.HccCommand(Hcc.Application.Stays.StayComplimentaryService.OpRevoke), body, ct).ConfigureAwait(false)));
         g.MapGet("/folios/by-reservation/{reservationId:long}/summary", async (long reservationId, HttpContext http, IAccessPolicy policy, ISplitFolioReader reader, CancellationToken ct) =>
         {
             var c = http.HccCaller();

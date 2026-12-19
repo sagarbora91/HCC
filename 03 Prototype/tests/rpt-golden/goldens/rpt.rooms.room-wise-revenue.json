@@ -9,9 +9,9 @@
     {
      "key": "main",
      "title": null,
-     "columns": ["name","nights","tariff","extra","other","total","avg"],
+     "columns": ["name","nights","compNights","tariff","extra","other","total","avg"],
      "rows": [
-      ["total","Total · 0 rooms",0,0,0,0,0,0]
+      ["total","Total · 0 rooms",0,0,0,0,0,0,0]
      ]
     }
    ]

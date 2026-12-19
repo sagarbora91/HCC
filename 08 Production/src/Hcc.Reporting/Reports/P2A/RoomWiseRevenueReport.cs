@@ -15,7 +15,7 @@ public sealed class RoomWiseRevenueReport(SqlPlatform platform) : IReportSelecto
     public const string Id = "rpt.rooms.room-wise-revenue";
 
     public static readonly IReadOnlyList<ReportColumn> Columns =
-        [T("name", "Room or type"), I("nights", "Nights sold"), M("tariff", "Tariff"), M("extra", "Extra person"), M("other", "Other room charges"), M("total", "Total"), M("avg", "Average rate")];
+        [T("name", "Room or type"), I("nights", "Nights sold"), I("compNights", "Complimentary nights"), M("tariff", "Tariff"), M("extra", "Extra person"), M("other", "Other room charges"), M("total", "Total"), M("avg", "Average rate")]; // SF3-C1: a complimentary night is not sold
 
     public ReportDefinition Definition { get; } = new(Id, "Room-wise and room-type revenue", "rooms", "P2", "built", true, "PERM-RPT-002", ["PERM-RPT-002"], [], "PERM-RPT-003", ReportDateClass.Financial,
         [new("from", "From", "date", ReportDateClass.Financial), new("to", "To", "date", ReportDateClass.Financial), new("groupBy", "Group by", "enum", null, ["room", "room type", "floor"], "room")],
@@ -24,7 +24,8 @@ public sealed class RoomWiseRevenueReport(SqlPlatform platform) : IReportSelecto
 
     private static readonly string Sql = $"""
         SELECT rm.room_no, COALESCE(rt.name, rt.code), COALESCE(fl.name, 'Floor ' + CAST(rm.floor_id AS NVARCHAR(20))), c.kind, c.label, c.amount_paise,
-               CASE WHEN c.kind = 'room' AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END
+               CASE WHEN c.kind = 'room' AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END,
+               CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL AND EXISTS (SELECT 1 FROM bill.charge_memo cm WHERE cm.charge_id = c.charge_id) AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END -- SF3-C1: a live complimentary night
           FROM bill.charge c
           JOIN bill.folio f ON f.folio_id = c.folio_id
           JOIN inv.reservation r ON r.reservation_id = f.reservation_id
@@ -34,7 +35,7 @@ public sealed class RoomWiseRevenueReport(SqlPlatform platform) : IReportSelecto
          WHERE r.property_id = @p AND c.service_date BETWEEN @from AND @to;
         """;
 
-    private sealed class Acc { public long N, T, E, O; }
+    private sealed class Acc { public long N, T, E, O, K; } // K = complimentary nights (SF3-C1)
 
     public async Task<ReportResult> SelectAsync(Caller caller, BoundParams parameters, CancellationToken ct = default)
     {
@@ -59,19 +60,20 @@ public sealed class RoomWiseRevenueReport(SqlPlatform platform) : IReportSelecto
                 var amount = rd.GetInt64(5);
                 if (col == "tariff") a.T += amount; else if (col == "extra") a.E += amount; else a.O += amount;
                 a.N += Convert.ToInt64(rd.GetValue(6));
+                a.K += Convert.ToInt64(rd.GetValue(7)); // SF3-C1
             }
         }
 
         static Dictionary<string, object?> Cell(string name, Acc a)
         {
             var c = Cells();
-            c["name"] = name; c["nights"] = a.N; c["tariff"] = a.T; c["extra"] = a.E; c["other"] = a.O; c["total"] = a.T + a.E + a.O; c["avg"] = DivRound(a.T, a.N);
+            c["name"] = name; c["nights"] = a.N; c["compNights"] = a.K; c["tariff"] = a.T; c["extra"] = a.E; c["other"] = a.O; c["total"] = a.T + a.E + a.O; c["avg"] = DivRound(a.T, a.N);
             return c;
         }
 
         var keys = acc.Keys.OrderBy(k => k, by == "floor" ? StringComparer.CurrentCulture : Natural).ToList();
         var rows = keys.Select(k => Row(ReportRowKind.Row, Cell(k, acc[k]), k)).ToList();
-        var tot = new Acc { N = acc.Values.Sum(a => a.N), T = acc.Values.Sum(a => a.T), E = acc.Values.Sum(a => a.E), O = acc.Values.Sum(a => a.O) };
+        var tot = new Acc { N = acc.Values.Sum(a => a.N), K = acc.Values.Sum(a => a.K), T = acc.Values.Sum(a => a.T), E = acc.Values.Sum(a => a.E), O = acc.Values.Sum(a => a.O) };
         rows.Add(Row(ReportRowKind.Total, Cell($"Total · {Plural(keys.Count, by == "room" ? "room" : by == "floor" ? "floor" : "room type")}", tot)));
         return new ReportResult(Id, Definition.Title, parameters, Columns, rows, About(Definition, parameters));
     }

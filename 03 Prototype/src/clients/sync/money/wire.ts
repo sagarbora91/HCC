@@ -2,7 +2,7 @@
 // prototype's state shapes. No I/O here (sync/money.ts does the reads and commands). Money stays integer paise; GST is NEVER recomputed:
 // every line keeps the server's posted taxBps snapshot, and folioFromServer refuses a folio whose posted tax or totals the prototype's own
 // selectors (lineTax / totals) would show differently.
-import type {Booking,Line,Receipt,Approval} from '../../../services/mock';
+import type {Booking,Line,Receipt,Approval,CompRecord} from '../../../services/mock';
 import {totals,lineTax} from '../../../services/mock';
 import type {ShiftRecord} from '../../../domain/streams/closing';
 import type {CBState,CBLogEntry} from '../../../domain/streams/cashbook';
@@ -14,14 +14,17 @@ import {protoId,protoUserId,utcToClock,paise,isoDate} from '../map';
 export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:string;amountPaise:number;taxBps:number;taxPaise:number;reversesChargeId:number|null;reversed:boolean;
   /** SF2B-MOVE (SFQ-5): bill.charge_move links of a moved charge (reversal → new line, new line → original) and the approver's user id. */ movedToChargeId?:number|null;movedFromChargeId?:number|null;moveNote?:string|null;moveApprovedBy?:number|null;
   /** SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id). */ adjustsChargeId?:number|null;
-  /** SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id). */ nightRestOfChargeId?:number|null};
+  /** SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id). */ nightRestOfChargeId?:number|null;
+  /** SF3-C1 (DEC-266): on the Rs 0 room line of a complimentary night, the agreed rate that was not charged (bill.charge_memo). */ memoPaise?:number|null};
 export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number;
   /** SF3-B1: the method the receipt was entered with when its payment type was corrected (then `tender` is the current method). */correctedFrom?:string|null};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
   decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null};
 export type SrvFolioTotals={netPaise:number;taxPaise:number;totalPaise:number;paidPaise:number;depositPaise:number;companyCreditPaise:number;balancePaise:number};
 export type SrvFolio={folioId:number;reservationId:number;reservationStatus:string;businessDate:string;version:string;lines:SrvFolioLine[];receipts:SrvFolioReceipt[];
-  approvals:SrvApproval[];totals:SrvFolioTotals};
+  approvals:SrvApproval[];totals:SrvFolioTotals;
+  /** SF3-C1: the stay's complimentary log (set / revoke, oldest first); null or absent for an ordinary stay. */ complimentary?:SrvStayComplimentary[]|null};
+export type SrvStayComplimentary={kind:string;from:string;reason:string;requestedBy:number;approvedBy:number;approvedUtc:string;memoPaise:number|null};
 /** GET /folios/by-reservation/{id} (W4-3). */
 export type SrvReservationFolio={reservationId:number;stayId:number|null;stayVersion:string|null;folio:SrvFolio|null};
 export type SrvShift={shiftId:number;tillId:number;businessDate:string;status:'Open'|'Submitted'|'Closed';openingFloatPaise:number;expectedPaise:number|null;
@@ -65,6 +68,7 @@ export function lineFromServer(l:SrvFolioLine):Line{
   if(l.movedToChargeId!=null)out.movedTo=protoId(l.movedToChargeId); // SF2B-MOVE
   if(l.movedFromChargeId!=null)out.movedFrom=protoId(l.movedFromChargeId);
   if(l.nightRestOfChargeId!=null)out.nightRestOf=protoId(l.nightRestOfChargeId); // SF2B-CAP: a rest line adds money, not a night
+  if(l.memoPaise!=null)out.memo=paise(l.memoPaise,'memoPaise'); // SF3-C1: the value of a complimentary night (memo only)
   if(l.adjustsChargeId!=null)out.adjusts=protoId(l.adjustsChargeId); // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit names its charge
   if((l.movedToChargeId!=null||l.movedFromChargeId!=null)&&l.moveApprovedBy!=null)out.moveApprover=protoUserId(l.moveApprovedBy);
   // Never recompute GST: the screens derive a line's tax from (amount, taxBps); it must equal what the server posted.
@@ -93,6 +97,7 @@ export function approvalFromServer(a:SrvApproval,bookingId:string):Approval{
   else if(a.action==='correction'){out.kind='correction';out.target=protoId(a.targetId);}
   else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);if(a.toFolioLetter)out.meta={...out.meta,toFolio:a.toFolioLetter};} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
   else if(a.action==='payment-type'){out.kind='payment-type';out.target=protoId(a.targetId);} // SF3-B1: a Manager / Owner decides it through DecideApproval
+  else if(a.action==='stay-complimentary')out.kind='stay-complimentary' as Approval['kind']; // SF3-C1: part 2 files these
   else if(a.action==='cash-difference')out.kind='cash-difference';
   if(a.action==='discount'&&a.targetKind==='charge')out.meta={...out.meta,lineId:protoId(a.targetId)}; // SF2B-MEALS20 (SFQ-20): a discount that names its charge carries it as the approval's target; the prototype keeps it in meta.lineId
   if(a.decidedBy!=null)out.approver=protoUserId(a.decidedBy);
@@ -118,6 +123,12 @@ export function folioIntoBooking(b:Booking,f:SrvFolio|null,inv:SrvInvoice|null):
     const t=totals(next),s=f.totals;
     if(t.net!==s.netPaise||t.tax!==s.taxPaise||t.total!==s.totalPaise||t.paid!==s.paidPaise||t.deposit!==s.depositPaise||t.balance!==s.balancePaise)
       throw new HccClientError('PROTOCOL',`Folio ${f.folioId}: totals do not reconcile with the posted lines and receipts.`);
+  }
+  delete next.complimentary;delete next.complimentaryLog;
+  if(f?.complimentary&&f.complimentary.length){ // SF3-C1: the server's log, oldest first; `complimentary` = the last record when it is a set
+    const log:CompRecord[]=f.complimentary.map((r,i)=>({id:'cs-'+(i+1),kind:r.kind==='revoke'?'revoke':'set',from:isoDate(r.from,'from'),reason:r.reason,requestedBy:protoUserId(r.requestedBy),
+      approvedBy:protoUserId(r.approvedBy),requestedAt:utcToClock(r.approvedUtc),approvedAt:utcToClock(r.approvedUtc),approvalId:'',...(r.memoPaise!=null?{memoPaise:paise(r.memoPaise,'memoPaise')}:{})}));
+    next.complimentaryLog=log;const last=log[log.length-1];if(last.kind==='set')next.complimentary=last;
   }
   if(inv){
     next.invoiceNo=inv.invoiceNo;

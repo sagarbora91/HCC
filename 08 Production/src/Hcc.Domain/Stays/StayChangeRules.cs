@@ -89,6 +89,7 @@ public static class StayChangeRules
                 if (newRatePaise is not null) throw HccException.Validation("A new nightly rate needs rateDecision \"change\".");
                 return new RateChoice(false, null);
             case "change":
+                if (newRatePaise == 0) throw StayComplimentaryRules.UseComplimentaryRefusal(); // SF3-C1: a free stay is the approved complimentary record, never a rate of 0
                 if (newRatePaise is not { } r || r <= 0 || r > 10_000_000_000) throw HccException.Validation("Enter the new nightly rate in paise (greater than zero).");
                 return new RateChoice(true, r);
             default:

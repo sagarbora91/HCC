@@ -96,7 +96,9 @@ function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:G
     r.taxable+=sign*l.taxable;r.cgst+=sign*l.cgst;r.sgst+=sign*l.sgst;r.docs.add(no);rates.set(k,r);};
   const addSac=(l:DocLine,sign:number)=>{const k=l.sac+'|'+l.bps,r=sac.get(k)??{sac:l.sac,bps:l.bps,taxable:0,cgst:0,sgst:0,igst:0};
     r.taxable+=sign*l.taxable;r.cgst+=sign*l.cgst;r.sgst+=sign*l.sgst;sac.set(k,r);};
-  for(const d of docs)for(const l of d.lines){add(d.supply==='B2B'?'B2B':'B2CS',l,1,d.no);addSac(l,1);}
+  // SF3-C1: a complimentary night is a Rs 0 line at 0 % (no supply value, no tax): the invoice still counts as a document (series below) but it makes no rate row and no SAC row
+  const nil=(l:DocLine)=>l.bps===0&&l.taxable===0&&l.cgst===0&&l.sgst===0;
+  for(const d of docs)for(const l of d.lines){if(nil(l))continue;add(d.supply==='B2B'?'B2B':'B2CS',l,1,d.no);addSac(l,1);}
   // B2CS is reported net of its credit notes; credit notes on B2B invoices go to CDNR.
   for(const n of notes)for(const l of n.lines){if(n.supply==='B2B')add('CDNR',l,1,n.no);else add('B2CS',l,-1,n.no);addSac(l,-1);}
   const order:Gstr1Section[]=['B2B','B2CL','B2CS','CDNR','CDNUR'];
@@ -107,7 +109,7 @@ function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:G
     const nos=ok.map(x=>x.no).sort((a,b)=>Number(a)-Number(b)||(a<b?-1:a>b?1:0));
     return [{docType:'LGC',first:nos[0]!,last:nos[nos.length-1]!,count:nos.length,cancelled:ok.filter(x=>x.cancelled).length}];};
   const of=(k:'INV'|'RST')=>docs.filter(d=>d.series===k);
-  const sacDocs:Record<string,Set<string>>={};for(const d of docs)for(const l of d.lines)(sacDocs[l.sac]??=new Set()).add(d.no);
+  const sacDocs:Record<string,Set<string>>={};for(const d of docs)for(const l of d.lines){if(nil(l))continue;(sacDocs[l.sac]??=new Set()).add(d.no);}
   const result:Gstr1Summary={from,to,
     rates:[...rates.values()].sort((a,b)=>order.indexOf(a.section)-order.indexOf(b.section)||a.bps-b.bps).map(({docs,...r})=>({...r,documents:docs.size})),
     sac:[...sac.values()].sort((a,b)=>a.sac<b.sac?-1:a.sac>b.sac?1:a.bps-b.bps),

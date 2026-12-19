@@ -144,6 +144,9 @@ import {egress} from './egress';
 // F8-SF-SERVER
 import {moneySplit} from './money-split'; // F8C-SYNC: SF_FOLIO_OPEN / SF_ROUTE_SET / SF_FOLIO_REMOVE (folios B–D load in money.ts)
 // F8-SF-SERVER end
+// SF3-C1
+import {compStay} from './comp-stay'; // SF3 compstay: STAY_COMPLIMENTARY / STAY_COMPLIMENTARY_REVOKE
+// /SF3-C1
 // F8-QW-NA
 // F8-QW-NA end
 // F8-QW-NS
@@ -257,6 +260,9 @@ export const AREAS:SyncArea[]=[
   // F8-SF-SERVER
   moneySplit,
   // F8-SF-SERVER end
+  // SF3-C1
+  compStay,
+  // /SF3-C1
   // F8-QW-NA
   // F8-QW-NA end
   // F8-QW-NS

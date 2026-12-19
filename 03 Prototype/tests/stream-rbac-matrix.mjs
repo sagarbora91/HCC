@@ -132,6 +132,8 @@ const CMDS={
   SF_FOLIO_OPEN:C('OWN MGR REC CSH','F8 split folio (billing, SFQ-4)'),SF_ROUTE_SET:C('OWN MGR REC CSH','F8 split folio (billing)'),SF_FOLIO_REMOVE:C('OWN MGR REC CSH','F8 split folio (billing)'), // F8-INT
   SF_LINE_MOVE:C('OWN MGR REC CSH','SF2B-MOVE (SFQ-5): billing requests; a Manager / Owner approves in the same step, others file an approval'), // SF2B-MOVE
   PAYMENT_TYPE_CORRECT:C('OWN MGR REC CSH','SF3 paycorrect (RPQ-3): PAY-001 (payments) asks; a Manager / Owner approves in the same step, others file an approval'), // SF3-B1
+  STAY_COMPLIMENTARY:C('OWN MGR REC CSH','SF3 compstay (DEC-266): billing (FOL-002) asks; the PERM-APR-001 cell approves in the same step, others file a pending approval'), // SF3-C1
+  STAY_COMPLIMENTARY_REVOKE:C('OWN MGR REC CSH','SF3 compstay: as STAY_COMPLIMENTARY'), // SF3-C1
   CHARGE:C('OWN MGR REC CSH','FOL-002'),POST_NIGHTS:C('OWN MGR REC CSH','FOL-002'),DISCOUNT:C('OWN MGR REC','FOL-003'),
   CORRECTION_REQUEST:C('OWN MGR REC CSH ACC','FOL-005 (DEC-063 G3)'),CREDIT_NOTE:C('OWN MGR REC CSH ACC','FOL-005 (DEC-063 G3)'),
   PAYMENT:C('OWN MGR REC CSH','PAY-001/002'),REFUND_REQUEST:C('OWN MGR REC CSH','PAY-003'),REFUND_EXECUTE:C('OWN MGR REC CSH','PAY-004 (DEC-063 G2: REC own shift, never own request)'),

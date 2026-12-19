@@ -198,3 +198,4 @@ export * from '../../domain/streams/digest';
 // F4-T2 end
 export * from '../../domain/streams/folio-cap'; // SF2B-CAP: per-night cap of a company folio (SFQ-2)
 export * from '../../domain/streams/payment-correction'; // SF3-B1: correct payment type (pcReceiptsOf, pcMethodOf, reason texts)
+export * from '../../domain/streams/comp-stay'; // SF3-C1: complimentary stay (csNightOn, isCompNight, stayRoomChanges, reason words)

@@ -17,7 +17,7 @@ export const zeroRateComplimentary:AnalyticsSelector=(i,p)=>{
   for(const s of i.stays){
     if(!slept(s))continue;const b=billOf.get(s.id);const zeroBill=!!b&&b.roomChargePaise===0,zeroRate=s.ratePaise===0&&!(rcs&&s.legacy);
     if(!(s.complimentary||zeroBill||zeroRate))continue;
-    const exp=s.ratePaise*nightsOf(s);
+    const exp=s.complimentary&&s.compMemoPaise!==undefined?s.compMemoPaise:s.ratePaise*nightsOf(s); // SF3-C1: the memo value of the complimentary nights
     evs.push({stay:s,bill:b,cat:s.complimentary?'Complimentary':zeroBill?'Zero room charge':'Zero rate',date:b?.date??s.to,expected:exp,short:b?Math.max(0,exp-b.roomChargePaise):0});
   }
   const kept=new Map<string,Ev>(evs.map(e=>[e.stay.id,e])),seen=new Set(kept.keys()); // SF3-A2 fix round: one stay row and one expected charge per stay; a further "-> 0" note only adds to the Zero rate count
@@ -61,8 +61,12 @@ export const zeroRateComplimentary:AnalyticsSelector=(i,p)=>{
   const given=tbl('revenue-given-up','Revenue given up (estimates, room tariff before GST)',[T('est','Estimate'),M('amount','Amount')],
     [row({est:'A: expected charge of every zero-event stay',amount:A}),row({est:'B: shortfall against the bill (stays with a bill)',amount:B}),row({est:'C: expected charge of stays whose bill is zero',amount:C})]);
   const sr=series('events-by-fy','bar','Zero-rate stays by FY',fys.map(f=>f.fy),fys.map(f=>sv.filter(e=>fyOf(e.date)===f.fy).length),false);
+  // SF3-C1 (DEC-266): the explicit complimentary stays of the year with approver, reason, nights and the memo value; present only when there is one (the legacy goldens are unchanged).
+  const compStays=inFy.filter(e=>e.cat==='Complimentary'&&!e.stay.legacy);
+  const compTbl=compStays.length?tbl('complimentary-stays',`Complimentary stays (${fyLabel(fy)}) — memo value is not revenue`,[T('stay','Stay'),T('room','Room'),T('approver','Approved by'),T('reason','Reason'),I('nights','Nights'),M('memo','Memo value (not charged)')],
+    compStays.map(e=>row({stay:e.stay.id,room:e.stay.room,approver:e.stay.compApprover??'',reason:e.stay.compReason??'',nights:nightsOf(e.stay),memo:e.expected}))):undefined;
   const note=NOTE('method','Evidence of a zero rate, not proof of a free stay. Legacy rows keep note-parsed events; live rows read the complimentary flag (DEC-266: the explicit complimentary stay type is pending). Revenue-given-up figures are estimates, not losses. Entries vs stays: the category table counts entries (a stay with a zero bill and a "-> 0" note counts in two columns, a stay with two notes counts twice, as the workbook counts "Set to zero"); every other table counts each stay once, with one expected charge.');
-  return result('rpt.study.zero-rate-complimentary','Zero-rate and complimentary stays',{fy},[rc,rcList,events,zb,byCat,byMonth,byRoom,down,reasons,vs,given,sr,note],i);
+  return result('rpt.study.zero-rate-complimentary','Zero-rate and complimentary stays',{fy},[rc,rcList,events,zb,byCat,byMonth,byRoom,down,reasons,vs,given,sr,...(compTbl?[compTbl]:[]),note],i);
 };
 
 const BUCKETS=['0-30','31-90','91-180','181-365','366-730','731+'];

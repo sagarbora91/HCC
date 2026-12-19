@@ -205,15 +205,15 @@ public sealed class InventoryExceptionsReport(SqlPlatform platform) : IReportSel
 
     public static readonly IReadOnlyList<ReportColumn> Columns =
     [
-        T("room", "Room"), T("kind", "Kind"), D("from", "From"), D("to", "To / expected return"), T("beneficiary", "Beneficiary"), T("approver", "Approver"), T("reason", "Reason"), T("workOrder", "Work order"), Exc(),
+        T("room", "Room"), T("kind", "Kind"), D("from", "From"), D("to", "To / expected return"), T("beneficiary", "Beneficiary"), T("approver", "Approver"), T("reason", "Reason"), T("workOrder", "Work order"), I("nights", "Nights"), M("memo", "Memo value (not revenue)"), Exc(), // SF3-C1: nights + memo value of a complimentary stay
     ];
 
     public ReportDefinition Definition { get; } = new(Id, "Complimentary, house-use and out-of-order", "rooms", "P1", "MEAS", false, null, ["PERM-RPT-001"], [], "PERM-RPT-003", ReportDateClass.Short,
         [new("from", "From", "date", ReportDateClass.Short), new("to", "To", "date", ReportDateClass.Short)], Columns,
-        "Rooms out of order / out of service / for house use whose window touches the range (default today; up to 31 days), and complimentary stays (pending DEC-266). Exception: complimentary without an approver; out of order more than 7 days without a work order. Capture needed: roomoffline reason and expected return (meas-cap-hk); with nothing captured the report shows no rows.",
+        "Rooms out of order / out of service / for house use whose window touches the range (default today; up to 31 days), and complimentary stays (DEC-266: the approved record, with approver, reason, nights and memo value). Exception: complimentary without an approver; out of order more than 7 days without a work order. Capture needed: roomoffline reason and expected return (meas-cap-hk); with nothing captured the report shows no rows.",
         [ReportFormat.Screen, ReportFormat.Pdf], ReportPhone.Yes);
 
-    // Master blocks (ops.room_block) joined to the captured offline reason (meas.room_offline). Complimentary stays: none until DEC-266 adds the stay type.
+    // Master blocks (ops.room_block) joined to the captured offline reason (meas.room_offline). Complimentary stays (SF3-C1, DEC-266): the stays with a live complimentary night (CompSql below).
     private const string Sql = """
         SELECT rm.room_no, COALESCE(o.reason, 'OOO'), b.from_date, COALESCE(b.to_date, o.expected_return), COALESCE(b.reason, o.note, N''), COALESCE(o.work_order_no, '')
           FROM inv.room rm
@@ -222,6 +222,21 @@ public sealed class InventoryExceptionsReport(SqlPlatform platform) : IReportSel
          WHERE rm.property_id = @p AND (b.block_id IS NOT NULL OR o.room_id IS NOT NULL)
            AND (b.block_id IS NULL OR ((b.from_date IS NULL OR b.from_date <= @to) AND (b.to_date IS NULL OR b.to_date >= @from)))
          ORDER BY RIGHT('0000000000' + rm.room_no, 10), COALESCE(o.reason, 'OOO'), b.from_date;
+        """;
+
+    // SF3-C1 (DEC-266): a stay with at least one live complimentary night (a Rs 0 room line with a memo row) whose dates touch the range: room (the current one), dates, guest, the approver and reason of its latest 'set' record, nights and memo.
+    private const string CompSql = """
+        SELECT COALESCE(seg.room_no, rm.room_no), r.arrival, r.departure, r.guest_name, ck.approver, ck.reason, cm.nights, cm.memo
+          FROM inv.reservation r
+          LEFT JOIN gst.stay s ON s.reservation_id = r.reservation_id
+          LEFT JOIN inv.room rm ON rm.room_id = r.room_id
+          OUTER APPLY (SELECT TOP (1) x.room_no FROM gst.stay_segment sg JOIN inv.room x ON x.room_id = sg.room_id WHERE sg.stay_id = s.stay_id ORDER BY sg.seq DESC) seg
+          CROSS APPLY (SELECT COUNT(*) AS nights, SUM(m.memo_paise) AS memo FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio ff ON ff.folio_id = c.folio_id
+                        WHERE ff.reservation_id = r.reservation_id AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL) cm
+          OUTER APPLY (SELECT TOP (1) k.reason, u.display_name AS approver FROM gst.stay_complimentary k LEFT JOIN plat.app_user u ON u.user_id = k.approved_by
+                        WHERE k.reservation_id = r.reservation_id AND k.kind = 'set' ORDER BY k.record_id DESC) ck
+         WHERE r.property_id = @p AND r.status IN ('InHouse','Departed') AND cm.nights > 0 AND r.arrival <= @to AND r.departure > @from
+         ORDER BY RIGHT('0000000000' + COALESCE(seg.room_no, rm.room_no), 10), r.arrival;
         """;
 
     private static string KindOf(string reason) => reason switch { "OOS" => "OOS", "house-use" => "house use", _ => "OOO" };
@@ -250,7 +265,26 @@ public sealed class InventoryExceptionsReport(SqlPlatform platform) : IReportSel
             {
                 ["room"] = rd.GetString(0), ["kind"] = kind, ["from"] = from is { } a ? GuestsSql.Iso(a) : null, ["to"] = to is { } b ? GuestsSql.Iso(b) : null, ["beneficiary"] = "", ["approver"] = "",
                 ["reason"] = GuestsSql.Str(rd, 4), ["workOrder"] = wo,
+                ["nights"] = null, ["memo"] = null,
                 ["exception"] = MeasDailyRules.OooRed(kind, days, wo) ? $"Out of order more than {MeasDailyRules.OooDaysLimit} days without a work order" : "",
+            }));
+        }
+
+        await rd.CloseAsync().ConfigureAwait(false);
+        // SF3-C1 (DEC-266): the complimentary stays of the range
+        await using var cmd2 = new SqlCommand(CompSql, conn);
+        GuestsSql.Add(cmd2, "@p", SqlDbType.Int, caller.PropertyId);
+        GuestsSql.Add(cmd2, "@from", SqlDbType.Date, GuestsSql.D(parameters.From!.Value));
+        GuestsSql.Add(cmd2, "@to", SqlDbType.Date, GuestsSql.D(parameters.To!.Value));
+        await using var rd2 = await cmd2.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd2.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var approver = GuestsSql.Str(rd2, 4);
+            rows.Add(Row(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["room"] = rd2.GetString(0), ["kind"] = "complimentary", ["from"] = GuestsSql.Iso(GuestsSql.DateN(rd2, 1)!.Value), ["to"] = GuestsSql.Iso(GuestsSql.DateN(rd2, 2)!.Value), ["beneficiary"] = GuestsSql.Str(rd2, 3),
+                ["approver"] = approver, ["reason"] = GuestsSql.Str(rd2, 5), ["workOrder"] = "", ["nights"] = rd2.GetInt32(6), ["memo"] = rd2.GetInt64(7),
+                ["exception"] = approver.Length == 0 ? "Complimentary without an approver" : "",
             }));
         }
 

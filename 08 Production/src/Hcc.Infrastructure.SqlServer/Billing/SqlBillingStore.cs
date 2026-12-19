@@ -371,7 +371,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
             VALUES (@p, @act, @f, @s, @tk, @tid, @a, @tv, @e, @c, @r, 'Pending', @u, @ru, @eu);
             """);
         cmd.Parameters.Add("@p", SqlDbType.Int).Value = a.PropertyId;
-        cmd.Parameters.Add("@act", SqlDbType.VarChar, 16).Value = BillingCodes.Code(a.Action);
+        cmd.Parameters.Add("@act", SqlDbType.VarChar, 24).Value = BillingCodes.Code(a.Action); // SF3-C1: 4982 widened bill.approval.action to 24 (stay-complimentary has 18 characters)
         cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = (object?)a.FolioId ?? DBNull.Value;
         cmd.Parameters.Add("@s", SqlDbType.BigInt).Value = (object?)a.ShiftId ?? DBNull.Value;
         cmd.Parameters.Add("@tk", SqlDbType.VarChar, 8).Value = a.TargetKind;

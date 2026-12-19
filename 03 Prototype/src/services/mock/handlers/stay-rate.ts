@@ -1,5 +1,7 @@
 // LF lane lf-money-rate · contract §2 (A1) STAY_RATE_CHANGE and §3 (B1) GUEST_RATE_SET / GUEST_RATE_CLEAR.
 // The `rate-change` approval branch lives in the LF-RATE block of handlers/folio.ts and calls `strApply` below.
+import {csFail} from './comp-stay'; // SF3-C1
+import {CS_TEXT} from '../../../domain/streams/comp-stay'; // SF3-C1
 import type {Handler,Kit} from '../commands';
 import type {Approval,Booking,GuestAgreedRate,STRRateChange} from '../../../domain/types';
 import {money} from '../../../domain/money';
@@ -85,6 +87,7 @@ const STAY_RATE_CHANGE:Handler=k=>{
   const x=s.bookings.find(b=>b.id===cmd.booking||b.id===cmd.id);
   assert(x,'Booking not found.','NOT_FOUND');
   const refusal=strRefusal(s,x,cmd as Record<string,unknown>);
+  if(!refusal&&cmd.rate!==undefined&&cmd.rate!==null&&Number(cmd.rate)===0&&x!.rate!==0)csFail('VALIDATION','COMP_USE_COMPLIMENTARY',CS_TEXT.COMP_USE_COMPLIMENTARY); // SF3-C1: a free stay is the approved complimentary stay, never a rate of ₹0
   if(refusal)fail(x!.status!=='In house'||/Nothing changes|no later night/.test(refusal)?'INVALID_TRANSITION':'VALIDATION',refusal);
   const c:STRInput={rate:cmd.rate===undefined||cmd.rate===null?x!.rate:Number(cmd.rate),people:cmd.people===undefined||cmd.people===null?x!.people:Number(cmd.people),
     children:cmd.children===undefined||cmd.children===null?(x!.children??0):Number(cmd.children),scope:cmd.scope,reason:String(cmd.reason).trim().slice(0,200)};

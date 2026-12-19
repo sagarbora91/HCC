@@ -80,7 +80,9 @@ public sealed record FolioLineView(long ChargeId, string Kind, DateOnly ServiceD
     // SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id); null on any other line.
     long? AdjustsChargeId = null,
     // SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id); null on any other line.
-    long? NightRestOfChargeId = null);
+    long? NightRestOfChargeId = null,
+    // SF3-C1 (DEC-266): on the Rs 0 room line of a complimentary night, the memo value (the agreed rate that was not charged; bill.charge_memo, 4984); null on every other line. Never revenue.
+    long? MemoPaise = null);
 
 public sealed record FolioReceiptView(long ReceiptId, string Kind, string Tender, long AmountPaise, DateOnly BusinessDate, string Reference,
     long? RefundOf, long RefundedPaise, long RefundablePaise,
@@ -94,7 +96,9 @@ public sealed record FolioTotalsView(long NetPaise, long TaxPaise, long TotalPai
 
 /// <summary>GET /api/v1/folios/{folioId} (PERM-FOL-001).</summary>
 public sealed record FolioView(long FolioId, long ReservationId, string ReservationStatus, DateOnly BusinessDate, string Version,
-    IReadOnlyList<FolioLineView> Lines, IReadOnlyList<FolioReceiptView> Receipts, IReadOnlyList<ApprovalView> Approvals, FolioTotalsView Totals);
+    IReadOnlyList<FolioLineView> Lines, IReadOnlyList<FolioReceiptView> Receipts, IReadOnlyList<ApprovalView> Approvals, FolioTotalsView Totals,
+    // SF3-C1 (DEC-266): the stay's complimentary log (gst.stay_complimentary, oldest first); null / empty = an ordinary stay.
+    IReadOnlyList<Hcc.Contracts.Stays.StayComplimentaryView>? Complimentary = null);
 
 public sealed record ExpectedCashView(long OpeningPaise, long PaymentsPaise, long DepositsPaise, long RefundsPaise, long ReturnsPaise,
     long ExpensesPaise, long OtherPaise, long RestaurantPaise, long TransfersPaise, long ExpectedPaise, bool Consistent);

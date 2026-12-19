@@ -121,6 +121,9 @@ import {handlers as tariffCard} from './tariffcard';
 // SF3-B1
 import {handlers as paymentCorrection} from './payment-correction'; // SF3 paycorrect: PAYMENT_TYPE_CORRECT
 // /SF3-B1
+// SF3-C1
+import {handlers as compStay} from './comp-stay'; // SF3 compstay: STAY_COMPLIMENTARY, STAY_COMPLIMENTARY_REVOKE
+// /SF3-C1
 import {handlers as digest} from './digest'; // F4-T2
 import {handlers as catalogue} from './catalogue'; // MA-2 (last: wraps folio APPROVAL)
 const ACC1:Record<string,Handler>={...accountingChart,...accountingOpening,}; // ACC-1 lanes: spread your handlers here, e.g. {...accountingChart}
@@ -196,6 +199,9 @@ const F8:Record<string,Handler>={ // F8 lanes (F8_Briefs): spread your NEW comma
   // SF3-B1
   ...paymentCorrection,
   // /SF3-B1
+  // SF3-C1
+  ...compStay,
+  // /SF3-C1
   // F8-QW-NA
   // F8-QW-NA end
   // F8-QW-NS

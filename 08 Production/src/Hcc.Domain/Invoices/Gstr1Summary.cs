@@ -62,7 +62,7 @@ public static class Gstr1Summary
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(invoices);
-        var docs = invoices.SelectMany(i => i.Lines.Select(l => (l.Sac, i.Number))).Distinct().GroupBy(x => x.Sac).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var docs = invoices.SelectMany(i => i.Lines.Where(l => !IsNil(l)).Select(l => (l.Sac, i.Number))).Distinct().GroupBy(x => x.Sac).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         return result.Sac.Select(s => new Gstr1Table12Row(s.Sac, SacDescription(s.Sac), "OTH", docs.GetValueOrDefault(s.Sac), s.Bps, s.Taxable, s.Cgst, s.Sgst, s.Igst)).ToList();
     }
 
@@ -74,6 +74,9 @@ public static class Gstr1Summary
         "996334" => "Banquet / event services",
         _ => "Other services",
     };
+
+    /// <summary>SF3-C1 (twin of the prototype's gstr1.ts nil()): a Rs 0 line at 0 % with no tax.</summary>
+    private static bool IsNil(InvoiceLine l) => l.Bps == 0 && l.Taxable.Value == 0 && l.Cgst.Value == 0 && l.Sgst.Value == 0 && l.Igst.Value == 0;
 
     public static Gstr1Result Build(IReadOnlyList<Gstr1Invoice> invoices, IReadOnlyList<Gstr1CreditNote> notes)
     {
@@ -99,6 +102,7 @@ public static class Gstr1Summary
             var section = SectionOf(inv.Supply, inv.InterState, inv.Total);
             foreach (var l in inv.Lines)
             {
+                if (IsNil(l)) continue; // SF3-C1: a complimentary night (Rs 0, 0 %) is no supply value: the invoice stays in its series, but it makes no rate row and no SAC row
                 Add(section, l.Bps, l.Taxable, l.Cgst, l.Sgst, l.Igst, inv.Number);
                 Sac(l.Sac, l.Bps, l.Taxable, l.Cgst, l.Sgst, l.Igst, 1);
             }

@@ -11,7 +11,8 @@
 //   · money = integer paise straight from SQL (no double): live amounts are the folio's lines (a reversal and its original net to zero), charged nights = live
 //     room lines (kind = 'room', neither reversing nor reversed); legacy room revenue = room_charge_paise, other = extra + laundry + other, GST = the four GST
 //     columns, total = net_paise, paid = net − balance (DEC-265: the open legacy balance is a bad debt, never an opening receivable).
-//   · DEC-266: the explicit complimentary stay type is not built; no table carries the flag yet, so Complimentary = false (the zero-rate proxies apply).
+//   · DEC-266 (SF3-C1): Complimentary = the stay has a live complimentary night (a Rs 0 room line with a memo row, bill.charge_memo, 4984); the approver, reason and memo value come from
+//     gst.stay_complimentary / bill.charge_memo. A Rs 0 night WITHOUT a memo stays a zero-rate proxy (zeroRate / zeroBill), so a stay is one event, never both.
 // Cached per property and as-of date for 60 seconds (the management pack runs 21 study reports in one request).
 using System.Data;
 using System.Globalization;
@@ -134,7 +135,8 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
 
     private const string LiveStaySql = """
         SELECT r.public_no, r.guest_name, r.phone, s.guest_id, r.arrival, r.departure, r.status, r.nightly_rate_paise, r.source, r.company_name, COALESCE(pv.name, r.purpose_code),
-               COALESCE(seg.room_no, rm.room_no), r.adults + r.children, f.folio_id, g.nationality, g.address, g.phone, g.id_last4
+               COALESCE(seg.room_no, rm.room_no), r.adults + r.children, f.folio_id, g.nationality, g.address, g.phone, g.id_last4,
+               cm.nights, cm.memo, ck.reason, ck.approver -- SF3-C1: 18 = live complimentary nights, 19 = their memo value, 20 = the reason, 21 = the approver of the latest 'set' record
           FROM inv.reservation r
           LEFT JOIN gst.stay s ON s.reservation_id = r.reservation_id
           LEFT JOIN gst.guest g ON g.guest_id = s.guest_id
@@ -142,6 +144,10 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
           LEFT JOIN inv.room rm ON rm.room_id = r.room_id
           LEFT JOIN mst.purpose_of_visit pv ON pv.property_id = r.property_id AND pv.code = r.purpose_code
           OUTER APPLY (SELECT TOP (1) x.room_no FROM gst.stay_segment sg JOIN inv.room x ON x.room_id = sg.room_id WHERE sg.stay_id = s.stay_id ORDER BY sg.seq DESC) seg
+          OUTER APPLY (SELECT COUNT(*) AS nights, SUM(m.memo_paise) AS memo FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio ff ON ff.folio_id = c.folio_id
+                        WHERE ff.reservation_id = r.reservation_id AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL) cm -- SF3-C1: live complimentary nights
+          OUTER APPLY (SELECT TOP (1) k.reason, u.display_name AS approver FROM gst.stay_complimentary k LEFT JOIN plat.app_user u ON u.user_id = k.approved_by
+                        WHERE k.reservation_id = r.reservation_id AND k.kind = 'set' ORDER BY k.record_id DESC) ck
          WHERE r.property_id = @p
          ORDER BY r.arrival, r.public_no;
         """;
@@ -379,8 +385,9 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
             var guestKey = !r.IsDBNull(3) ? "G" + L(r, 3).ToString(CultureInfo.InvariantCulture) : S(r, 2) is { Length: > 0 } ph ? ph : S(r, 1).Trim().ToLowerInvariant();
             var (src, ch) = SourceOf(S(r, 8));
             var (city, state) = Place(Sn(r, 15));
-            stays.Add(new AnStay(no, guestKey, S(r, 11), from, to, Nights(from, to), L(r, 7), src, ch, Sn(r, 9) is { Length: > 0 } co ? co : null, Sn(r, 10), status, false, false)
+            stays.Add(new AnStay(no, guestKey, S(r, 11), from, to, Nights(from, to), L(r, 7), src, ch, Sn(r, 9) is { Length: > 0 } co ? co : null, Sn(r, 10), status, !r.IsDBNull(18) && L(r, 18) > 0, false)
             {
+                CompNights = r.IsDBNull(18) ? null : (int)L(r, 18), CompMemoPaise = r.IsDBNull(19) ? null : L(r, 19), CompReason = Sn(r, 20), CompApprover = Sn(r, 21), // SF3-C1
                 People = (int)L(r, 12), Nationality = Sn(r, 14), City = city, State = state, PhoneCaptured = !r.IsDBNull(2) || !r.IsDBNull(16), IdCaptured = !r.IsDBNull(17),
             });
             if (r.IsDBNull(13)) return;
