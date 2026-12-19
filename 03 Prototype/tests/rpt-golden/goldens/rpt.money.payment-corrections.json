@@ -1,0 +1,18 @@
+{
+ "id": "rpt.money.payment-corrections",
+ "cases": [
+  {
+   "uid": "owner",
+   "scenario": "BASE",
+   "params": {},
+   "tables": [
+    {
+     "key": "main",
+     "title": null,
+     "columns": ["date","receiptDate","stay","guest","from","to","amount","reason","by","approvedBy","approvedAt"],
+     "rows": []
+    }
+   ]
+  }
+ ]
+}

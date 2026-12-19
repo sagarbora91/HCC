@@ -13,6 +13,7 @@
 import type {State} from '../types';
 import {HccError} from '../errors';
 import {money} from '../money';
+import {pcReceiptsOf} from './payment-correction'; // SF3-B1
 import {mnyIsDrawer,mnyCategory,mnyVendor} from './money-master';
 import {accPartyName,accIsParty,accUdhaarPartyId} from './accounting-parties';
 import {registerSettingsGroup} from './config';
@@ -58,7 +59,7 @@ const transportOf=(s:State,category:string|undefined)=>!!category&&!!mnyCategory
 /** Every recorded cash receipt / payment of the state with its party (drawer-cash methods; void / rejected records excluded). */
 export function accCashFlows(s:State):ACCCashFlow[]{
   const out:ACCCashFlow[]=[];
-  for(const b of s.bookings)for(const r of b.receipts)if((r.kind==='payment'||r.kind==='deposit')&&isCash(s,r.method))
+  for(const b of s.bookings)for(const r of pcReceiptsOf(b))if((r.kind==='payment'||r.kind==='deposit')&&isCash(s,r.method))
     out.push({kind:'receipt',party:'booking:'+b.id,scope:'booking:'+b.id,date:r.date,amount:r.amount,source:`${b.id}/${r.id}`});
   for(const r of s.posX?.receipts??[])if(r.kind==='sale'&&r.amount>0&&isCash(s,r.method))out.push({kind:'receipt',party:'pos:'+r.order,scope:'pos:'+r.order,date:r.date,amount:r.amount,source:r.id});
   for(const u of s.expensesX?.udhaar??[]){const party='1120/'+udParty(u);

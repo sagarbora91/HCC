@@ -118,6 +118,9 @@ import {handlers as splitFolio} from './folio-split';
 // F4-T1
 import {handlers as tariffCard} from './tariffcard';
 // F4-T1 end
+// SF3-B1
+import {handlers as paymentCorrection} from './payment-correction'; // SF3 paycorrect: PAYMENT_TYPE_CORRECT
+// /SF3-B1
 import {handlers as digest} from './digest'; // F4-T2
 import {handlers as catalogue} from './catalogue'; // MA-2 (last: wraps folio APPROVAL)
 const ACC1:Record<string,Handler>={...accountingChart,...accountingOpening,}; // ACC-1 lanes: spread your handlers here, e.g. {...accountingChart}
@@ -190,6 +193,9 @@ const F8:Record<string,Handler>={ // F8 lanes (F8_Briefs): spread your NEW comma
   // F8-SF-DOMAIN
   ...splitFolio,
   // F8-SF-DOMAIN end
+  // SF3-B1
+  ...paymentCorrection,
+  // /SF3-B1
   // F8-QW-NA
   // F8-QW-NA end
   // F8-QW-NS

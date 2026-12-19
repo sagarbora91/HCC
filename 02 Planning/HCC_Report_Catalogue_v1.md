@@ -157,7 +157,7 @@ Columns of new entries are what HCC should show, from HCC's real data. The HTML 
 | rpt.money.shift-report | Shift report (X and Z) and cash hand-over | Money and cash | planned | P1 | A38 | y |
 | rpt.money.cash-count-sheet | Cash count sheet | Money and cash | planned | P2 | - | y |
 | rpt.money.collection-detail | Collection detail (receipts register) | Money and cash | planned | P1 | A10, C1.BillWisePaymentMode, C1.BillSummaryAccount, C1.BillSummaryAccountDetail, C2.TodaysCustomerDeposit, C2.DepositDetail, C8.CusomerDepositReport | y |
-| rpt.money.payment-corrections | Payment type corrections | Money and cash | planned | P2 | C7.WrongPaymentEntry | y |
+| rpt.money.payment-corrections | Payment type corrections | Money and cash | built (SF3 paycorrect) | P2 | C7.WrongPaymentEntry | y |
 | rpt.money.credit-bills | Credit bills of the day | Money and cash | planned | P1 | C2.TodaysCreditDetail | y |
 | rpt.money.counter-bills | Counter bills | Money and cash | planned | P2 | A39, C2.DirectBillSummary, C4.DirectBillDoc | y |
 | rpt.money.refunds | Refunds | Money and cash | planned | P2 | A41 | y |
@@ -1808,7 +1808,7 @@ Columns of new entries are what HCC should show, from HCC's real data. The HTML 
 
 #### rpt.money.payment-corrections - Payment type corrections
 - **Purpose:** Receipts whose payment type was changed after entry.
-- **Status:** planned. **Priority:** P2. **Money flag:** y (gate PERM-RPT-002).
+- **Status:** built (SF3 paycorrect, 18 Dec 2026, owner answer RPQ-3): one row per approved correction by the business date it was approved; columns as built: Date corrected, Receipt date, Stay / folio, Guest, Entered as, Corrected to, Amount, Reason, Requested by, Approved by, Approved at; Owner, Manager, Accountant (PERM-RPT-002). **Priority:** P2. **Money flag:** y (gate PERM-RPT-002).
 - **Parameters:**
 
 | Name | Type | Default / class | Limits |
@@ -5045,7 +5045,7 @@ Status 7 Nov 2026 (f12-int): all 54 section 3.10 entries are built in code on bo
 <!-- F8-RPT-P2-A end -->
 <!-- F8-RPT-P2-B -->
 F8 batch B (8 Nov 2026): rpt.money.cash-count-sheet, rpt.money.counter-bills, rpt.money.refunds, rpt.money.discount-log, rpt.money.bank-book (PERM-ACC-001), rpt.money.company-credit (partial -> built; PERM-GRP-001, money PERM-GRP-004), rpt.tax.licence-expiry (PERM-CMP-001 = Owner + Accountant): built on the engine (prototype + server), ids unchanged.
-F8 batch B: rpt.money.payment-corrections is BLOCKED - no audit trail of a receipt's payment type change exists in code (no command edits a receipt's method after entry); it stays planned until that capture is built.
+F8 batch B: rpt.money.payment-corrections was BLOCKED - no audit trail of a receipt's payment type change existed in code. Built in SF3 paycorrect (18 Dec 2026, RPQ-3): command PAYMENT_TYPE_CORRECT / CorrectPaymentType with Manager or Owner approval, append-only record bill.receipt_method_change (migration 4972), books view pay.receipt_books (4973).
 <!-- F8-RPT-P2-B end -->
 <!-- F8-RPT-P2-C -->
 Status 8 Nov 2026 (F8 rpt-p2-c): `rpt.acc.asset-register`, `rpt.people.leave-balances`, `rpt.stock.grn-register`, `rpt.rest.sales-by-item`, `rpt.rest.voids`, `rpt.admin.scheduled-runs`, `rpt.admin.cancelled-lines` and `rpt.admin.rate-sheet` are built on the engine, prototype and server (ids unchanged). Differences from the entries above: asset register has no per-asset Depreciation / Written-down value columns (no rate table in HCC, DEC-138 / DEC-140); rate sheet is three views (rate sheet / publish log / change history) with per-view columns; rest.voids Time is the void date, or date and time for a whole-check void; admin.cancelled-lines Qty is always 1 (a folio line has no quantity) and "Cancelled by" is the requester of the correction. Details in `05 Delivery Evidence/F8/F8-RPT-P2-C-DONE.md`.

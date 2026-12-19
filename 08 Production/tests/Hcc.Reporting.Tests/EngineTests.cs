@@ -71,6 +71,7 @@ public sealed class EngineTests
         new Hcc.Reporting.Reports.P2B.CashCountSheetReport(null!, null!, null!), new Hcc.Reporting.Reports.P2B.CounterBillsReport(null!), new Hcc.Reporting.Reports.P2B.RefundsReport(null!, null!),
         new Hcc.Reporting.Reports.P2B.DiscountLogReport(null!, null!), new Hcc.Reporting.Reports.P2B.BankBookReport(null!, null!), new Hcc.Reporting.Reports.P2B.CompanyCreditReport(null!, null!, null!),
         new Hcc.Reporting.Reports.P2B.LicenceExpiryReport(null!),
+        new Hcc.Reporting.Reports.P2B.PaymentCorrectionsReport(null!, null!), // SF3-PAYCORRECT
         // F8-RPT-P2-B end
         // F8-RPT-P2-C (f8-int)
         new Hcc.Reporting.Reports.P2C.AssetRegisterReport(null!), new Hcc.Reporting.Reports.P2C.LeaveBalancesReport(null!), new Hcc.Reporting.Reports.P2C.GrnRegisterReport(null!),

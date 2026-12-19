@@ -263,6 +263,10 @@ public static class HccComposition
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2C.GrnRegisterReport>(services); // F8-RPT-P2-C
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2C.SalesByItemReport>(services); // F8-RPT-P2-C
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2C.PosVoidsReport>(services); // F8-RPT-P2-C
+        // SF3-PAYCORRECT: rpt.money.payment-corrections (RPQ-3; registered right after the POS voids, where the prototype imports it)
+        services.AddSingleton<Hcc.Reporting.Reports.P2B.IPaymentCorrectionSource>(sp => new Hcc.Reporting.Reports.P2B.SqlPaymentCorrectionSource(sp.GetRequiredService<SqlPlatform>().Connections));
+        Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2B.PaymentCorrectionsReport>(services);
+        // /SF3-PAYCORRECT
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2C.ScheduledRunsReport>(services); // F8-RPT-P2-C
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2C.CancelledLinesReport>(services); // F8-RPT-P2-C
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.P2C.RateSheetReport>(services); // F8-RPT-P2-C

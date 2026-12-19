@@ -178,7 +178,7 @@ public sealed class P2BReportsTests
             new CashCountSheetReport(null!, null!, null!), new CounterBillsReport(null!), new RefundsReport(null!, null!), new DiscountLogReport(null!, null!),
             new BankBookReport(null!, null!), new CompanyCreditReport(null!, null!, null!), new LicenceExpiryReport(null!),
         ];
-        Assert.False(json.ContainsKey("rpt.money.payment-corrections"));
+        Assert.True(json.ContainsKey("rpt.money.payment-corrections")); // SF3 paycorrect (RPQ-3): was Assert.False while no payment-type audit trail existed
         foreach (var d in mine.Select(m => m.Definition))
         {
             var e = json[d.Id];

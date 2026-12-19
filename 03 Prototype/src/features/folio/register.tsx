@@ -4,6 +4,7 @@
 import type {FeatureRegistration} from '../../app/registry';
 import {Folios} from './Folios';
 import {RefundRequestModal,RefundExecuteModal,CorrectionModal,CreditNoteModal} from './modals';
+import {PaymentCorrectModal} from './PaymentCorrect'; // SF3-B1
 export const registration:FeatureRegistration={
   pages:{folios:Folios},
   modals:{
@@ -11,5 +12,6 @@ export const registration:FeatureRegistration={
     'refund-execute':RefundExecuteModal,  // {id: approvalId}
     'correction':CorrectionModal,         // {id: bookingId, room: lineId}
     'credit-note':CreditNoteModal,        // {id: bookingId}
+    'pay-correct':PaymentCorrectModal,    // SF3-B1 {id: bookingId, room: receiptId}
   },
 };

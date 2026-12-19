@@ -39,13 +39,15 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
             return new FolioLineView(l.ChargeId, BillingCodes.Code(l.Kind), l.ServiceDate, l.Label, l.Amount.Value, l.TaxBps, l.Tax.Value,
                 l.ReversesChargeId, snap.Lines.Any(x => x.ReversesChargeId == l.ChargeId), movedTo, movedFrom, note, m?.ApprovedBy, l.AdjustsChargeId, l.NightRestOfChargeId); // SF2B-MEALS20: the link; SF2B-CAP: the cap line a rest line belongs to
         }).ToList();
+        var methodChanges = await store.ReceiptMethodChangesAsync(folioId, ct).ConfigureAwait(false); // SF3-B1
         var receipts = snap.Receipts.Select(r =>
         {
             var refunded = FolioStatement.RefundedAgainst(snap.Receipts, r.ReceiptId);
             var outstanding = snap.Approvals.Where(a => a.Action == AdjustmentAction.Refund && a.TargetId == r.ReceiptId && ApprovalRules.IsOutstanding(a.Status, a.Action, a.ExpiresUtc, now))
                 .Aggregate(Paise.Zero, (s, a) => s + a.Amount);
             var refundable = r.Kind == ReceiptKind.Payment ? RefundRules.Remainder(r.Amount, refunded, outstanding) : Paise.Zero;
-            return new FolioReceiptView(r.ReceiptId, FolioTotals.KindCode(r.Kind), r.Tender, r.Amount.Value, r.BusinessDate, r.Reference, r.RefundOf, refunded.Value, refundable.Value);
+            var fix = methodChanges.TryGetValue(r.ReceiptId, out var mc) ? mc : default((string Current, string EnteredAs)?); // SF3-B1
+            return new FolioReceiptView(r.ReceiptId, FolioTotals.KindCode(r.Kind), fix?.Current ?? r.Tender, r.Amount.Value, r.BusinessDate, r.Reference, r.RefundOf, refunded.Value, refundable.Value, fix?.EnteredAs);
         }).ToList();
         var moveTargets = await store.MoveRequestTargetsAsync(folioId, ct).ConfigureAwait(false); // SF2B-MOVE
         var approvals = snap.Approvals.Select(a => ToView(a, now) with { ToFolioLetter = moveTargets.TryGetValue(a.ApprovalId, out var tl) ? tl : null }).ToList();

@@ -1,5 +1,5 @@
 // F8-RPT-P2-B · batch B money reports on the engine (prototype): cash count sheet, counter bills, refunds, discount log, bank book, company credit and statement,
-// licence expiry. rpt.money.payment-corrections is BLOCKED (no audit trail of a receipt's payment type exists in code) and must NOT be registered.
+// licence expiry. (rpt.money.payment-corrections was BLOCKED here until SF3 paycorrect built its audit trail; it is registered now.)
 // Tie-outs to the closing records, receipts, the discount-reason report, the ACC-1 statement and the group credit picture; role matrix; money removal; date
 // classes; provisional marker; CSV neutralisation; three-way (screen = Excel = print) is walked by the golden harness for every report.
 import {threeWay} from './rpt-golden/harness.mjs';
@@ -14,9 +14,9 @@ export function register({test,M,assert}){
   const party={name:'Walk-in Guest',phone:'+91 90000 11111'};
   const issue=(s,uid,extra={})=>M.execute(s,uid,{type:'CTR_BILL_ISSUE',party,lines:[{extraId:'ext-laundry',qty:2},{menuItemId:'m-tea',qty:3},{label:'Courier',unit:15000,gstCategory:'other'}],settlement:{mode:'paid',method:'Cash'},...extra});
 
-  test(T+'registered as built; payment-corrections is blocked and not registered; money flags and catalogue per role',()=>{
+  test(T+'registered as built; payment-corrections is registered as built (SF3 paycorrect); money flags and catalogue per role',()=>{
     for(const id of ALL){const d=M.reportDef(id);assert.ok(d,id);assert.equal(d.status,'built');}
-    assert.equal(M.reportDef('rpt.money.payment-corrections'),undefined);
+    assert.equal(M.reportDef('rpt.money.payment-corrections')?.status,'built'); // SF3 paycorrect (RPQ-3): was `undefined` while no payment-type audit trail existed
     for(const id of [CC,CB,RF,DL,BB,CR])assert.equal(M.reportDef(id).moneyFlag,true,id);
     assert.equal(M.reportDef(LE).moneyFlag,false);assert.ok(!M.reportDef(LE).columns.some(c=>c.money));
     assert.equal(M.reportDef(CR).moneyGate,'PERM-GRP-004');assert.equal(M.reportDef(BB).moneyGate,'PERM-ACC-001');

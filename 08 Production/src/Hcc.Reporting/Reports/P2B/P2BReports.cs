@@ -1,6 +1,6 @@
 // F8-RPT-P2-B · batch B reports (server): cash count sheet, counter bills, refunds, discount log, bank book, company credit and statement, licence expiry.
 // Same ids, column keys, parameters and figures as the prototype (03 Prototype/src/domain/reports/p2-b/*.ts). Pure builders take facts so the unit tests need no database.
-// Not built: rpt.money.payment-corrections (no audit trail of a receipt's payment type exists in code; see F8-RPT-P2-B-DONE.md).
+// rpt.money.payment-corrections was not built here (no audit trail of a receipt's payment type existed); SF3 paycorrect built it in PaymentCorrectionsReport.cs.
 using System.Globalization;
 using Hcc.Application.Access;
 using Hcc.Application.Accounting;

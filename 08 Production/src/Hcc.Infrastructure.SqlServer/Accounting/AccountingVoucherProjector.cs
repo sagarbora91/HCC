@@ -91,6 +91,8 @@ public sealed class AccountingVoucherProjector(SqlConnectionFactory connections,
 
     private sealed record ReceiptRecordedPayload(long FolioId, long ReceiptId, string Kind, string Tender, long AmountPaise, DateOnly BusinessDate);
 
+    private sealed record ReceiptMethodChangedPayload(long FolioId, long ReceiptId, long ChangeId, string Kind, string From, string To, long AmountPaise, DateOnly BusinessDate); // SF3-B1
+
     private sealed record ApprovalDecidedPayload(long ApprovalId, string Action, string Status, long? FolioId);
 
     private T Parse<T>(OutboxEvent evt) => JsonSerializer.Deserialize<T>(evt.PayloadJson, Json)
@@ -134,6 +136,14 @@ public sealed class AccountingVoucherProjector(SqlConnectionFactory connections,
                 var udhaar = e.Kind == "guest-credit" ? await GuestCreditPartyAsync(connection, transaction, e.ReceiptId, ct).ConfigureAwait(false) : null; // LF B2
                 source = AccountingEventMapper.Receipt(e.FolioId, e.ReceiptId, e.Kind, e.Tender, e.BusinessDate, e.AmountPaise,
                     new PartyContext(Tender: await TenderPartyAsync(connection, transaction, propertyId, e.Tender, ct).ConfigureAwait(false), Company: company, Channel: channel, Udhaar: udhaar));
+                break;
+            }
+
+            case AccountingEvents.ReceiptMethodChanged: // SF3-B1 (RPQ-3)
+            {
+                var e = Parse<ReceiptMethodChangedPayload>(evt);
+                source = AccountingEventMapper.ReceiptMethodChange(e.FolioId, e.ReceiptId, e.ChangeId, e.From, e.To, e.BusinessDate, e.AmountPaise,
+                    await TenderPartyAsync(connection, transaction, propertyId, e.From, ct).ConfigureAwait(false), await TenderPartyAsync(connection, transaction, propertyId, e.To, ct).ConfigureAwait(false));
                 break;
             }
 

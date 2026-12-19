@@ -237,6 +237,21 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
     }
 
     // SF2B-MOVE (SFQ-5): the target folio letter of each 'line-move' approval filed on a folio
+    public async Task<IReadOnlyDictionary<long, (string Current, string EnteredAs)>> ReceiptMethodChangesAsync(long folioId, CancellationToken ct) // SF3-B1 (4972)
+    {
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("""
+            SELECT c.receipt_id, c.to_method, r.method
+              FROM bill.receipt_method_change c JOIN pay.receipt r ON r.receipt_id = c.receipt_id
+             WHERE c.folio_id = @f AND c.change_id = (SELECT MAX(z.change_id) FROM bill.receipt_method_change z WHERE z.receipt_id = c.receipt_id);
+            """, conn);
+        cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
+        var map = new Dictionary<long, (string, string)>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) map[rd.GetInt64(0)] = (rd.GetString(1), rd.GetString(2));
+        return map;
+    }
+
     public async Task<IReadOnlyDictionary<long, string>> MoveRequestTargetsAsync(long folioId, CancellationToken ct)
     {
         await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
@@ -328,6 +343,13 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         await using var cmd = Cmd(tx, $"SELECT folio_id, {ReceiptColumns} FROM pay.receipt WITH (UPDLOCK, HOLDLOCK) WHERE receipt_id = @r;");
         cmd.Parameters.Add("@r", SqlDbType.BigInt).Value = receiptId;
         return (await ReadListAsync(cmd, rd => new ReceiptLock(rd.GetInt64(0), ReadReceipt(rd, 1)), ct).ConfigureAwait(false)).SingleOrDefault();
+    }
+
+    public async Task<string?> CurrentReceiptMethodAsync(ICommandTransaction tx, long receiptId, CancellationToken ct) // SF3-B1 (4972)
+    {
+        await using var cmd = Cmd(tx, "SELECT TOP (1) to_method FROM bill.receipt_method_change WHERE receipt_id = @r ORDER BY change_id DESC;");
+        cmd.Parameters.Add("@r", SqlDbType.BigInt).Value = receiptId;
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
     }
 
     public async Task<Paise> RefundedAsync(ICommandTransaction tx, long receiptId, CancellationToken ct)

@@ -14,6 +14,7 @@ public static class AccountingEvents
     public const string HallPosted = "HallPosted";                   // F6-H1: HallPostedEvent — one hall:* source with its keyed entries
     public const string ChargePosted = "ChargePosted";          // {folioId, chargeId, kind room|service|discount|correction, serviceDate, amountPaise, taxPaise}
     public const string ReceiptRecorded = "ReceiptRecorded";    // {folioId, receiptId, kind, tender, amountPaise, businessDate}
+    public const string ReceiptMethodChanged = "ReceiptMethodChanged"; // SF3-B1: {folioId, receiptId, changeId, kind, from, to, amountPaise, businessDate} — Journal Dr new method · Cr old method
     public const string ApprovalDecided = "ApprovalDecided";    // {approvalId, action, status, folioId}: correction + Executed → reversal line (not published as ChargePosted today)
 
     // Requested from P4 Payments (consumed when present; until then accepted differences are swept from pay.shift).
@@ -73,6 +74,7 @@ public static class AccountingEvents
          OtaPayoutRecorded, UdhaarPaymentReversed,                                               // ACC-2 flows
          CounterBillIssued, CounterBillCredited,                                                 // LF A7
          HallPosted,                                                                             // F6-H1
+         ReceiptMethodChanged,                                                                   // SF3-B1 (RPQ-3)
          .. PurchaseEvents.All];                                                                 // ACC-2 acc2-purchase (contract §3)
 }
 
