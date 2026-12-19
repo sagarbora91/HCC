@@ -220,7 +220,7 @@ export function yldSummary(s:State){
 // as before while the new settings sit at their defaults (yld.overbook.<type> = 0, yld.restrictionsEnforce = off). The settings are declared
 // by meas-settings (config.ts `measure` group); until then a missing value reads as the default.
 import {measOn,MEAS_OVERBOOK_MAX} from './measure';
-import {fcCurve,fcForecastNight,fcInputOf,type FCNight,type FCStay} from '../forecast';
+import {fcCurve,fcForecastNight,fcInputOf,fcNightCounts,type FCNight,type FCStay} from '../forecast';
 import type {MeasRestrictionCounter,MeasState} from './measure-types';
 const yldCfg=(s:State,k:string):unknown=>(s.configX as {values?:Record<string,unknown>}|undefined)?.values?.[k];
 /** Rooms of a type that may be sold beyond the sellable count (M-6 default 0; integer 0 … 10). */
@@ -284,8 +284,12 @@ export const yldUseRealCurve=(s:State)=>yldCfg(s,YLD_USE_REAL_CURVE_KEY)===true;
 /** Occupancy of a night from the real curve: max(on the books, forecast rooms of fcForecastNight) over sellable rooms. `legacy` as yldOccReal. */
 export function yldOccCurve(s:State,date:string,legacy:FCStay[]=[]):YLDOcc&{real:FCNight}{
   const base=yldOcc(s,date);
-  const f=fcForecastNight({...fcInputOf(s,legacy),rooms:base.sellable},date);
-  const sold=Math.max(base.onBooks,f.rooms);
-  return {...base,forecast:f.rooms,pct:base.sellable?Math.min(100,Math.round(sold/base.sellable*100)):0,simulated:false,real:f};
+  const c=legacy.length?{input:fcInputOf(s,legacy),counts:undefined}:yldCurveCtx(s);
+  const f=fcForecastNight({...c.input,rooms:base.sellable},date,c.counts);
+  const sold=Math.max(base.onBooks,f.rooms); // rooms on the books still set the minimum
+  return {...base,forecast:f.rooms,pct:base.sellable?Math.min(100,Math.round(sold*100/base.sellable)):0,simulated:false,real:f};
 }
+/** Stays and per-night counts of a state, built once per state object (a state is never mutated; every command returns a new one): the calendar asks for every room type and night. */
+const curveCtx=new WeakMap<State,{input:ReturnType<typeof fcInputOf>;counts:Map<string,number>}>();
+function yldCurveCtx(s:State){let c=curveCtx.get(s);if(!c){const input=fcInputOf(s);c={input,counts:fcNightCounts(input.stays)};curveCtx.set(s,c);}return c;}
 // /SF3-YIELDTEST

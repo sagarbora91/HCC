@@ -32,6 +32,8 @@ const fxCtx=M.yldBtContext({stays:fxStays,rooms:fixture.rooms,rules,baseOf:(t,d)
 log(`FY26 fixture: ${fxStays.length} bookings, ${fixture.rooms.length} rooms, first arrival ${fxFirst}, business date ${s.date}`);
 const fxRows=fyRanges(fxFirst,addDays(s.date,-1)).map(r=>{const x=M.yldBtRun(fxCtx,r.fy,r.from,r.to);log('fixture',x.fy,x.nights,'nights');return x;});
 const fxNext=M.yldBtNext(fxCtx,s.date,30);
+// both views of the fictional fixture, for the in-app demonstration table (the legacy figures NEVER go into the app bundle: they stay in the report files)
+const fxViews=[0,7].map(l=>{const c=M.yldBtContext({stays:fxStays,rooms:fixture.rooms,rules,baseOf:(t,d)=>M.yldBase(s,t,d).rate,leadDays:l,simulated:y.forecast});return {lead:l,rows:fyRanges(fxFirst,addDays(s.date,-1)).map(r=>M.yldBtRun(c,r.fy,r.from,r.to))};});
 
 // ── legacy extract (real data; aggregates out) ──
 let lgRows=[],lgNext=[],lgMeta=null;
@@ -90,6 +92,10 @@ if(extract){
 // ── write ──
 mkdirSync(outDir,{recursive:true});
 const stem=join(outDir,`yield-backtest-${date}${lead===7?'':'-lead'+lead}`); // the named deliverable is the default lead of 7 days
+const banner=['> **Read this first.** The rules used here are the **demo\'s example rules, not this hotel\'s own rules**; re-run with the hotel\'s own rules before turning the switch on.',
+ '> The rupee differences are **not money the hotel would have earned**: the same sold nights are simply priced under two rule sets; no guest is assumed to react to a price.',
+ '> '+(lead===0?'This is the **same-night view** (each night judged on the night itself): the fairer comparison, read this one first.':'This is the **7-days-ahead view**: it **overstates the effect**, because the old software kept no booking dates, so almost nothing counts as on the books 7 days ahead. Read the same-night view (`-lead0`) first.'),
+ '> **A fall is impossible in this back-test** (no simulated forecast exists for past nights, so "before" is only the rooms on the books and "after" can never be lower). Every rise is a night that history called busy but that sold under 40 %, priced as if the same guests had paid more.',''];
 const notes=[
   'Each night is judged '+lead+' days before it. BEFORE = today\'s yldOcc (rooms on the books, or the simulated forecast, over rooms in service); AFTER = the real demand curve (last two years by weekday, pickup, events; yldOccReal) over rooms in service. Both are priced by the same rules.',
   'The old software has no booking date, so a legacy stay is on the books only from the day the guest arrived: no hindsight, but also no advance bookings, which makes BEFORE low for the legacy years. The FY26 fixture has booking dates.',
@@ -98,7 +104,7 @@ const notes=[
 ];
 const md=[];
 md.push(`# Rate back-test: the real demand curve against today's occupancy (${date})`,'',
- 'Lane B3 `yieldtest` of wave SF3 · MEAS owner answer 4. Produced by `node tools/yield-backtest.mjs`. **The price switch `yld.useRealCurve` is OFF everywhere; this report changes no rate. The owner decides after reading it.**','',
+ 'Lane B3 `yieldtest` of wave SF3 · MEAS owner answer 4. Produced by `node tools/yield-backtest.mjs`. **The price switch `yld.useRealCurve` is OFF everywhere; this report changes no rate. The owner decides after reading it.**','',...banner,
  '> '+M.YLDBT_NOTE,'','## How to read it','',...notes.map(n=>'- '+n),'',
  `Rules (illustrative, from the prototype fixture; the hotel's own rules live in its database): ${rulesText}.`,'');
 if(lgMeta){md.push('## Legacy financial years (real data, aggregates only)','',`Rooms in service ${lgMeta.rooms} (types ${lgMeta.types.join(', ')}); ${lgMeta.stays} room-stays from ${lgMeta.first} to ${lgMeta.until} (open stays cut there). Base rate per room type and year = the median booked rate (whole rupees):`,'',...lgMeta.base.map(x=>'- '+x),'',M.yldBtMarkdownTable(lgRows),'');}
@@ -111,15 +117,16 @@ const csvText=[M.YLDBT_CSV_HEAD.replace(/^fy,/,'source,fy,'),...[...lgRows.map(r
 writeFileSync(stem+'.csv',csvText);
 log('written',stem+'.md',stem+'.csv');
 if(flag('write-fixture')&&lead===7){
-  const all=[...lgRows];
-  const meta={generated:date,source:lgMeta?`legacy extract, ${lgMeta.rooms} rooms, ${lgMeta.first} to ${lgMeta.until}`:'prototype FY26 fixture (fictional)',leadDays:lead,rules:rulesText,baseRule:'base rate per room type = median booked rate of the year',notes};
+  // Only the FICTIONAL FY26 fixture goes into the app (and so into every build, on every device). The legacy per-year figures stay in the evidence reports.
+  const meta={generated:date,source:'prototype FY26 fixture (fictional demonstration data, not this hotel)',rules:rulesText,baseRule:'base rate per room type = the fixture\'s base rate',notes};
   writeFileSync(resolve(proto,'src/fixtures/ext/yield-backtest-summary.ts'),
-`// SF3-YIELDTEST · aggregate figures of the real-curve back-test, written by \`node tools/yield-backtest.mjs --write-fixture\` (aggregates only: no guest, no
-// booking, no mobile number). Shown on the Owner's page "Rate back-test" (features/yield/BacktestPage.tsx).
+`// SF3-YIELDTEST · demonstration back-test of the FICTIONAL FY26 fixture, written by \`node tools/yield-backtest.mjs --write-fixture\`. It holds no figure of the real hotel:
+// the old-years back-test is a separate document under 05 Delivery Evidence/SF3 (a test fails if a legacy figure is ever found in the source or the built page).
 import type {YldBtSummary} from '../../domain/streams/yield-backtest';
-export type YldBtMeta={generated:string;source:string;leadDays:number;rules:string;baseRule:string;notes:string[]};
+export type YldBtMeta={generated:string;source:string;rules:string;baseRule:string;notes:string[]};
 export const YLDBT_META:YldBtMeta|null=${JSON.stringify(meta,null,1)};
-export const YLDBT_SUMMARY:YldBtSummary[]=${JSON.stringify(all.length?all:fxRows)};
+/** Same-night view first (lead 0), then the 7-days-ahead view. */
+export const YLDBT_DEMO:{lead:number;rows:YldBtSummary[]}[]=${JSON.stringify(fxViews)};
 `);
   log('fixture written');
 }

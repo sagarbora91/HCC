@@ -2,6 +2,11 @@
 
 Lane B3 `yieldtest` of wave SF3 · MEAS owner answer 4. Produced by `node tools/yield-backtest.mjs`. **The price switch `yld.useRealCurve` is OFF everywhere; this report changes no rate. The owner decides after reading it.**
 
+> **Read this first.** The rules used here are the **demo's example rules, not this hotel's own rules**; re-run with the hotel's own rules before turning the switch on.
+> The rupee differences are **not money the hotel would have earned**: the same sold nights are simply priced under two rule sets; no guest is assumed to react to a price.
+> This is the **same-night view** (each night judged on the night itself): the fairer comparison, read this one first.
+> **A fall is impossible in this back-test** (no simulated forecast exists for past nights, so "before" is only the rooms on the books and "after" can never be lower). Every rise is a night that history called busy but that sold under 40 %, priced as if the same guests had paid more.
+
 > "What the same sold nights would have earned at the suggested rates" prices the legacy SOLD room-nights at the rate each rule set would have suggested. It is NOT a forecast of real revenue: no guest is assumed to react to a price, and no night is assumed to sell or not sell because of it.
 
 ## How to read it

@@ -7,7 +7,8 @@ import {CfgHubLink} from '../admin/config/panels';
 import {yldNightMode,yldRoomTypes,yldUseRealCurve} from '../../domain/streams/yield';
 import {addDays} from '../../domain/money';
 import {YLDBT_NOTE,yldBtRs,yldBtPctBps} from '../../domain/streams/yield-backtest';
-import {YLDBT_SUMMARY,YLDBT_META} from '../../fixtures/ext/yield-backtest-summary';
+import {YLDBT_DEMO,YLDBT_META} from '../../fixtures/ext/yield-backtest-summary';
+import type {YldBtSummary} from '../../domain/streams/yield-backtest';
 import {useYldRole} from './modals';
 
 const tenth=(v:number)=>Math.floor(v/10)+'.'+(v%10)+' %';
@@ -19,13 +20,14 @@ export function YieldBacktestPage(){
   return <FitPage title="Rate back-test" sub={`The real demand curve against today's occupancy · the switch is ${on?'ON':'OFF'}; the Owner decides.`} layout="split">
     <ScrollPanel title="Year by year" label="Back-test per financial year">
       <FitNote lines={3} text={<>The switch is <strong>{on?'ON':'OFF'}</strong> ({on?'suggested rates already use the real curve':'suggested rates use today\'s occupancy, nothing changed'}). Flip it only in Master configuration, after reading this page. <CfgHubLink what="Rate switch" group="measure"/></>}/>
-      {YLDBT_SUMMARY.length===0?<p>The back-test has not been run yet (<code>node tools/yield-backtest.mjs --write-fixture</code>).</p>:<>
+      <FitNote lines={3} text={<><strong>Example rules, not this hotel's own rules.</strong> The rupee differences are <strong>not money the hotel would have earned</strong>: the same sold nights are priced under two rule sets and no guest is assumed to react to a price. A fall in a rate cannot show up in a back-test on old data (no simulated forecast exists for past nights). Re-run with the hotel's own rules before turning the switch on.</>}/>
+      <p>The back-test of the <strong>old years</strong> (ten financial years of the previous software) is a separate document, not part of the app: <code>05 Delivery Evidence/SF3/yield-backtest-&lt;date&gt;-lead0.md</code> (same-night view, read first) and <code>yield-backtest-&lt;date&gt;.md</code> (7 days ahead, overstates the effect: the old software kept no booking dates).</p>
+      {YLDBT_DEMO.map(v=><React.Fragment key={v.lead}><h3>{v.lead===0?'Demonstration (fictional FY26 data) · same-night view':'Demonstration (fictional FY26 data) · judged 7 days ahead'}</h3>
         <div className="table-wrap"><table><thead><tr><th>FY</th><th className="number">Nights</th><th className="number">Occupancy before → after</th><th className="number">Mean change per rate</th><th className="number">Rise / fall / same</th><th className="number">Guard clamps</th><th className="number">Sold nights</th><th className="number">At today's rules</th><th className="number">At the real curve</th><th className="number">Difference</th></tr></thead><tbody>
-          {YLDBT_SUMMARY.map(r=><tr key={r.fy}><th scope="row">{r.fy}</th><td className="number">{r.nights}</td><td className="number">{tenth(r.meanBeforePct10)} → {tenth(r.meanAfterPct10)}</td><td className="number">{yldBtRs(r.meanAbsChangePaise)} ({yldBtPctBps(r.meanAbsChangeBps)})</td><td className="number">{r.rise} / {r.fall} / {r.same}</td><td className="number">{r.clampedBefore} → {r.clampedAfter}</td><td className="number">{r.soldNights}</td><td className="number">{yldBtRs(r.revBeforePaise)}</td><td className="number">{yldBtRs(r.revAfterPaise)}</td><td className="number">{yldBtRs(r.revDiffPaise)}</td></tr>)}
-        </tbody></table></div>
-        <p className="muted">{YLDBT_NOTE}</p>
-        {YLDBT_META&&<p className="muted">Run {YLDBT_META.generated} · {YLDBT_META.source} · each night judged {YLDBT_META.leadDays} days before it · {YLDBT_META.rules} · {YLDBT_META.baseRule}</p>}
-        {YLDBT_META?.notes.map(n=><p key={n} className="muted">{n}</p>)}</>}
+          {v.rows.map((r:YldBtSummary)=><tr key={r.fy}><th scope="row">{r.fy}</th><td className="number">{r.nights}</td><td className="number">{tenth(r.meanBeforePct10)} → {tenth(r.meanAfterPct10)}</td><td className="number">{yldBtRs(r.meanAbsChangePaise)} ({yldBtPctBps(r.meanAbsChangeBps)})</td><td className="number">{r.rise} / {r.fall} / {r.same}</td><td className="number">{r.clampedBefore} → {r.clampedAfter}</td><td className="number">{r.soldNights}</td><td className="number">{yldBtRs(r.revBeforePaise)}</td><td className="number">{yldBtRs(r.revAfterPaise)}</td><td className="number">{yldBtRs(r.revDiffPaise)}</td></tr>)}
+        </tbody></table></div></React.Fragment>)}
+      <p className="muted">{YLDBT_NOTE}</p>
+      {YLDBT_META&&<p className="muted">{YLDBT_META.source} · {YLDBT_META.generated} · {YLDBT_META.rules}</p>}
     </ScrollPanel>
     <ScrollPanel title="Next 30 nights" label="Before and after rates, next 30 nights">
       <div className="table-wrap"><table><thead><tr><th>Night</th><th>Room type</th><th className="number">Occupancy before → after</th><th className="number">Rate before</th><th className="number">Rate after</th><th className="number">Change</th></tr></thead><tbody>

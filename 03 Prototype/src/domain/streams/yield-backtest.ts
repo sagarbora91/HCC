@@ -71,7 +71,7 @@ export function yldBtNight(c:YldBtCtx,date:string,asOf:string):YldBtRow[]{
   const sellable=yldBtSellable(c,date);if(!sellable)return [];
   const f=fcForecastNight({stays:c.inp.stays,rooms:sellable,asOf,historyFrom:c.historyFrom},date,c.counts);
   const onBooks=f.onBooks,sim=c.inp.simulated?.[date]??0;
-  const pctOf=(sold:number)=>Math.min(100,Math.round(sold/sellable*100));
+  const pctOf=(sold:number)=>Math.min(100,Math.round(sold*100/sellable));
   const beforePct=pctOf(Math.max(onBooks,sim)),afterPct=pctOf(Math.max(onBooks,f.rooms));
   const out:YldBtRow[]=[];
   for(const type of c.types){

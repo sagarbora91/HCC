@@ -1,7 +1,7 @@
 // SF3 lane B3 `yieldtest` · switch yld.useRealCurve (default OFF) + back-test of the real demand curve. Names prefixed [SF3-YT].
 // Server twin: 08 Production/tests/Hcc.Yield.Tests/Domain/YieldRealCurveTests.cs pins the same literal figures (golden "base Rs 2,000, 35 % vs 72 %").
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync,statSync,existsSync} from 'node:fs';
 export function register({test,M,assert}){
   const {seed,loadScenario}=M;
   const T='[SF3-YT] ';
@@ -137,6 +137,34 @@ export function register({test,M,assert}){
     assert.ok(M.yldBtNextTable(next).includes('| Night | Room type |'));assert.match(M.YLDBT_NOTE,/NOT a forecast of real revenue/);
     const md=M.yldBtMarkdownTable([M.yldBtRun(c,'2022-23',N,N)]);assert.ok(md.includes('₹8,550.00')&&md.includes('₹9,900.00')&&md.includes('₹1,350.00 (15.79 %)'));
     assert.ok(M.yldBtCsv([M.yldBtRun(c,'2022-23',N,N)]).split('\n')[0]===M.YLDBT_CSV_HEAD);
+  });
+  test(T+'on the books still set the minimum: curve far below the rooms on the books (78 % booked, curve ~0) → 78 % and Rs 2,200, not the curve\'s tier',()=>{
+    const s=golden();const tpl=s.bookings[0];
+    s.bookings=s.bookings.filter(b=>!b.id.startsWith('YT-')); // no history: the curve sees nothing
+    s.rooms.slice(0,18).forEach((r,i)=>s.bookings.push({...structuredClone(tpl),id:'YT-B'+i,room:r.id,arrival:TARGET,departure:M.addDays(TARGET,1),status:'Confirmed',receipts:[{date:'2026-10-30'}]})); // booked after the as-of date: only yldOcc's on-the-books count sees them
+    const on=M.yldNight(withCfg(s,ON),TYPE,TARGET);
+    assert.equal(on.occ.onBooks,18);assert.equal(on.occ.pct,78);assert.equal(on.suggested,220000);
+    assert.ok(M.yldOccCurve(withCfg(s,ON),TARGET).real.rooms<18,'the curve alone is lower than the rooms on the books');
+  });
+  test(T+'speed: a 30-night calendar with the switch ON stays within budget (was 555 ms before the curve was built once per state)',()=>{
+    const s=withCfg(loadScenario('FY26'),ON);
+    const t0=performance.now();M.yldCalendar(s,s.date,30);const first=performance.now()-t0;
+    const t1=performance.now();M.yldCalendar(s,s.date,30);const again=performance.now()-t1;
+    assert.ok(first<300,'first calendar '+Math.round(first)+' ms');assert.ok(again<150,'second calendar '+Math.round(again)+' ms');
+    assert.equal(hash(M.yldCalendar(s,s.date,30)),hash(M.yldCalendar(s,s.date,30)),'memo gives identical results');
+  });
+  test(T+'no figure of the legacy back-test is in the app: not in any source file, not in the built page',()=>{
+    const csvDir=new URL('../../05 Delivery Evidence/SF3/',import.meta.url);
+    const rows=readFileSync(new URL('yield-backtest-2026-12-19.csv',csvDir),'utf8').split('\n').filter(l=>l.startsWith('legacy,'));
+    assert.equal(rows.length,10,'ten legacy years in the report');
+    const secrets=rows.flatMap(l=>{const c=l.split(',');return [c[16],c[17]];}).filter(v=>v&&v.length>=8); // revenue before / after, paise: the hotel's real money
+    assert.ok(secrets.length>=18);
+    const files=[];const walk=d=>{for(const n of readdirSync(d)){const p=d+'/'+n;const st=statSync(p);if(st.isDirectory()){if(!/node_modules|\.generated|^dist$/.test(n))walk(p);}else if(/\.(ts|tsx|json|css|mjs)$/.test(n))files.push(p);}};
+    walk(new URL('../src',import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1').replace(/%20/g,' '));
+    const built=[new URL('../dist/index.html',import.meta.url),new URL('../Hotel Control Centre.html',import.meta.url)].filter(u=>existsSync(u));
+    for(const f of files){const t=readFileSync(f,'utf8');for(const v of secrets)assert.ok(!t.includes(v),'legacy figure '+v+' found in '+f);}
+    for(const u of built){const t=readFileSync(u,'utf8');for(const v of secrets)assert.ok(!t.includes(v),'legacy figure '+v+' found in the built page');}
+    assert.ok(files.length>200);
   });
   test(T+'the report page and its data are registered; the page offers no switch of its own',()=>{
     const page=readFileSync(new URL('../src/features/yield/BacktestPage.tsx',import.meta.url),'utf8');
