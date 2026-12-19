@@ -3,11 +3,13 @@ import {TrendingUp} from 'lucide-react';
 import type {FeatureRegistration} from '../../app/registry';
 import {YieldPage} from './YieldPage';
 import {YieldMobile} from './YieldMobile';
+import {YieldBacktestPage} from './BacktestPage'; // SF3-YIELDTEST
 import {YldNightModal,YldPublishModal,YldEditModal} from './modals';
 export const registration:FeatureRegistration={
-  pages:{'yield':YieldPage},
+  pages:{'yield':YieldPage,'yield-backtest':YieldBacktestPage}, // SF3-YIELDTEST
   nav:[
-    {group:'REVENUE & SALES',item:{id:'yield',label:'Tariff & yield',icon:TrendingUp,p:'reports'}}
+    {group:'REVENUE & SALES',item:{id:'yield',label:'Tariff & yield',icon:TrendingUp,p:'reports'}},
+    {group:'REVENUE & SALES',item:{id:'yield-backtest',label:'Rate back-test',icon:TrendingUp,p:'admin'},after:'yield'}, // SF3-YIELDTEST
   ],
   modals:{
     'yld-night':YldNightModal,     // id = date, room = room type
@@ -15,5 +17,5 @@ export const registration:FeatureRegistration={
     'yld-edit':YldEditModal,       // id = season|occ|restriction|plan|dow|guard, room = record ID (empty = new)
   },
   wideModals:['yld-publish'],
-  mobile:{pages:{'yield':YieldMobile},modals:{}},
+  mobile:{pages:{'yield':YieldMobile,'yield-backtest':YieldBacktestPage},modals:{}},
 };

@@ -70,7 +70,7 @@ export const PAGE_CATEGORY:Record<string,CategoryId>={
   'hall-booking':'revenue',
   // F6-H3 end
   // F12-INT
-  'meas-events':'revenue','meas-rateshop':'revenue','meas-displacement':'revenue',
+  'meas-events':'revenue','meas-rateshop':'revenue','meas-displacement':'revenue', 'yield-backtest':'revenue', // SF3-YIELDTEST
   // F12-INT end
   // F8-QW-KDS
   kds:'cash',

@@ -105,7 +105,7 @@ export const MEAS_TARGETS:MeasTargetDef[]=[
 /** F12-MEAS2-C (M9, owner 7 Nov): overbooking allowance per room type `yld.overbook.<Room.type>` (the type code), 0 … this many rooms; server MeasurementCatalogue.OverbookMax. */
 export const MEAS_OVERBOOK_MAX=10;
 /** The other settings of the group (contract §1.2). `yld.overbook.<roomTypeId>` is one per room type (built from the state). */
-export const MEAS_OTHER=['meas.study.packSchedule','meas.daily.blockClose','meas.regrets.mandatory','yld.restrictionsEnforce','ffe.reservePct'] as const;
+export const MEAS_OTHER=['meas.study.packSchedule','meas.daily.blockClose','meas.regrets.mandatory','yld.restrictionsEnforce','yld.useRealCurve','ffe.reservePct'] as const;
 export const MEAS_PACK_SCHEDULES=['off','monthly','quarterly'] as const;
 
 // ───────────────────────────── Effective state (contract §1.3 / §1.4) ─────────────────────────────
@@ -189,6 +189,7 @@ export function measSettingDefs(s:State):CfgProviderDef[]{
     {key:'meas.regrets.mandatory',label:'Turn-away reason is mandatory',type:'boolean',unit:'on / off',default:false,...OWNER,help:'M-2: optional by default.'},
     ...types.map(t=>({key:`yld.overbook.${t}`,label:`Overbooking allowance · ${t}`,type:'integer' as const,default:0,min:0,max:MEAS_OVERBOOK_MAX,suffix:'rooms',...OWNER,help:'M-6: 0 for every type.'})),
     {key:'yld.restrictionsEnforce',label:'Enforce yield restrictions (min stay / CTA)',type:'boolean',unit:'on / off',default:false,...OWNER,help:'M-7: advisory by default.'},
+    {key:'yld.useRealCurve',label:'Suggest rates from the real demand curve',type:'boolean',unit:'on / off',default:false,...OWNER,help:'SF3 B3 (owner answer 4): off = suggested rates use today\'s occupancy (on the books or simulated forecast). Turn on only after reading the before / after report (Yield › Rate back-test).',affects:'Suggested rates, quotes and tariff proposals of the yield calendar; posted rates and tariff rows never change by themselves.'}, // SF3-YIELDTEST
     {key:'ffe.reservePct',label:'FF&E reserve',type:'integer',default:5,min:0,max:20,suffix:'%',...OWNER,help:'M-5: 5 % of room revenue (owner 2 Dec 2026; was 3 %).'},
   ];
   // MEAS-DIGEST item 4: the Owner's per-item digest line subscription (Owner digest › Measurement), default subscribed.
