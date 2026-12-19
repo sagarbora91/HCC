@@ -62,6 +62,7 @@ const PAGES={
   assistant:['OWN MGR CSH ACC','Module 26 (reports)'],
   compliance:['OWN ACC','DEC-055: Owner and Accountant only'],
   yield:['OWN MGR CSH ACC','Module 13 roles table'],
+  'yield-backtest':['OWN','SF3 B3: rate back-test is Owner only (DEC-058 prices); navRoleOk keeps the Tech admin off it like legacy-import'],
   groups:['OWN MGR REC','Module 14'],channels:['OWN MGR REC','Module 21'],'booking-site':['OWN MGR REC','Module 22'],
   'guest-services':['OWN MGR REC','Module 18'],messages:['OWN MGR REC','Module 24 §7'],documents:['OWN MGR REC','Module 25 §7'],
   access:['OWN TAD','ADM-001/002 (DEC-063 G9: no Manager page)'],

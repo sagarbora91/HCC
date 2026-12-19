@@ -54,6 +54,7 @@ public static class HccComposition
         services.AddHccMessaging();                      // W2-10 messaging (simulated sending)
         services.AddHandoverModule();                    // W2-11 shift handover
         services.AddYieldModule();                       // W2-12 yield & tariffs
+        services.AddSingleton<Hcc.Application.Yield.IYieldRealCurve>(sp => new Hcc.Reporting.Reports.MeasRevenue.SqlYieldRealCurve(sp.GetRequiredService<Hcc.Infrastructure.SqlServer.SqlPlatform>(), sp.GetService<Hcc.Application.Configuration.ISettingsReader>(), sp.GetService<TimeProvider>())); // SF3-YIELDTEST: real demand curve behind yld.useRealCurve (default OFF)
         services.AddGuestServicesModule();               // W2-9 guest services
         services.AddPayrollModule();                     // W2-2 payroll and leave
         services.AddSetupModule();                       // W3-b first-time hotel setup (loopback, empty install only)

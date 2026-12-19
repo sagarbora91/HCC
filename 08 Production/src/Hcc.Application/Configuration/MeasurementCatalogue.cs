@@ -150,6 +150,7 @@ public static class MeasurementCatalogue
         list.Add(Flag("meas.daily.blockClose", "Day close waits for open measurement exceptions", false));
         list.Add(Flag("meas.regrets.mandatory", "Turn-away reason is mandatory", false));
         list.Add(Flag("yld.restrictionsEnforce", "Enforce yield restrictions (min stay / CTA)", false));
+        list.Add(Flag("yld.useRealCurve", "Suggest rates from the real demand curve", false)); // SF3-YIELDTEST: default OFF, the Owner flips it after the before / after report
         // F12-MEAS2-C (M9): one setting per room type, keyed by the type code (prototype measSettingDefs builds the same keys from the rooms).
         list.Add(new SettingDefinition(OverbookPrefix + "*", "Overbooking allowance", SettingType.Integer)
         {

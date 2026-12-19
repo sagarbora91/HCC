@@ -29,7 +29,9 @@ public sealed record TariffRow(int RoomTypeId, DateOnly EffectiveFrom, long Rate
 
 /// <summary>What the engine reads from inventory: business date, types, every tariff row, which rows yield wrote, sellable/on-books per night, simulated forecast.</summary>
 public sealed record YieldInputs(DateOnly BusinessDate, IReadOnlyList<YieldRoomType> Types, IReadOnlyList<TariffRow> Tariffs, IReadOnlySet<TariffRow> Owned,
-    IReadOnlyDictionary<DateOnly, int> Sellable, IReadOnlyDictionary<DateOnly, int> OnBooks, IReadOnlyDictionary<DateOnly, int> Forecast);
+    IReadOnlyDictionary<DateOnly, int> Sellable, IReadOnlyDictionary<DateOnly, int> OnBooks, IReadOnlyDictionary<DateOnly, int> Forecast,
+    // SF3-YIELDTEST: forecast rooms of the real demand curve per night; null while the Master configuration switch yld.useRealCurve is OFF (the default).
+    IReadOnlyDictionary<DateOnly, int>? RealRooms = null);
 
 public sealed record YieldOcc(int OnBooks, int Forecast, int Sellable, int Pct, bool Simulated);
 

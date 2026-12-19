@@ -13,7 +13,7 @@ using Microsoft.Data.SqlClient;
 namespace Hcc.Infrastructure.SqlServer.Yield;
 
 /// <summary>SQL adapter for <see cref="IYieldStore"/> (schema yld). Reads inv.* only to learn rooms, tariffs and bookings; never writes it.</summary>
-public sealed class SqlYieldStore(SqlConnectionFactory connections) : IYieldStore
+public sealed class SqlYieldStore(SqlConnectionFactory connections, IYieldRealCurve? realCurve = null) : IYieldStore
 {
     private const string SeedSql = """
         IF NOT EXISTS (SELECT 1 FROM yld.settings WITH (UPDLOCK, HOLDLOCK) WHERE property_id = @p)
@@ -206,7 +206,9 @@ public sealed class SqlYieldStore(SqlConnectionFactory connections) : IYieldStor
                 }
 
                 // A tariff row counts as yield-owned only while it still holds the rate yield wrote (a manual schedule overwrote it otherwise).
-                return new YieldInputs(bd, types, tariffs, owned.Where(o => tariffs.Contains(o)).ToHashSet(), sellable, onBooks, forecast);
+                // SF3-YIELDTEST: null while the switch yld.useRealCurve is OFF (default) or no curve is wired: the inputs are then exactly today's.
+                var realRooms = realCurve is null ? null : await realCurve.RoomsAsync(propertyId, bd, sellable, ct).ConfigureAwait(false);
+                return new YieldInputs(bd, types, tariffs, owned.Where(o => tariffs.Contains(o)).ToHashSet(), sellable, onBooks, forecast, realRooms);
             }
             catch (SqlException ex) when (ex.Number == 52010)
             {

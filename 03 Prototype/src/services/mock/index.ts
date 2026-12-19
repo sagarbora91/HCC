@@ -22,6 +22,7 @@ export * from '../../domain/streams/closing';
 export * from '../../domain/streams/expenses-scc'; // DEC-120 SCC expense features
 export * from '../../domain/streams/udhaar-desk'; // DEC-130 Udhaar payments as desk receipts
 export * from '../../domain/streams/yield';
+export * from '../../domain/streams/yield-backtest'; // SF3-YIELDTEST
 export * from '../../domain/streams/groups';
 export * from '../../domain/streams/channels';
 export * from '../../domain/streams/maintenance';

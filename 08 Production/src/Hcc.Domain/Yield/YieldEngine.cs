@@ -50,9 +50,12 @@ public sealed class YieldEngine(YieldConfig config, YieldInputs inputs)
         var sellable = Inputs.Sellable.GetValueOrDefault(date);
         var onBooks = Inputs.OnBooks.GetValueOrDefault(date);
         var forecast = Inputs.Forecast.GetValueOrDefault(date);
+        // SF3-YIELDTEST: switch yld.useRealCurve ON (Inputs.RealRooms loaded): the forecast is the real demand curve, not the simulated figure.
+        var real = false;
+        if (Inputs.RealRooms is not null && Inputs.RealRooms.TryGetValue(date, out var realRooms)) { real = true; forecast = realRooms; }
         var sold = Math.Max(onBooks, forecast);
         var pct = sellable == 0 ? 0 : (int)Math.Min(100, MoneyMath.DivideRoundHalfAwayFromZero(sold * 100L, sellable));
-        return new YieldOcc(onBooks, forecast, sellable, pct, forecast > onBooks);
+        return new YieldOcc(onBooks, forecast, sellable, pct, !real && forecast > onBooks);
     }
 
     public YieldSeason? SeasonFor(int roomTypeId, DateOnly date)
@@ -74,6 +77,7 @@ public sealed class YieldEngine(YieldConfig config, YieldInputs inputs)
         var type = Type(roomTypeId);
         var b = Base(roomTypeId, date);
         var occ = Occ(date);
+        var real = Inputs.RealRooms is not null && Inputs.RealRooms.ContainsKey(date); // SF3-YIELDTEST
         var steps = new List<YieldStep>();
         var season = SeasonFor(roomTypeId, date);
         if (season is not null && season.AdjBps != 0)
@@ -84,7 +88,7 @@ public sealed class YieldEngine(YieldConfig config, YieldInputs inputs)
         if (dowBps != 0) steps.Add(new YieldStep("Day of week · " + YieldFormat.DowNames[dw], dowBps, "Weekday rule"));
         foreach (var r in OccRulesFor(occ.Pct).Where(r => r.AdjBps != 0))
             steps.Add(new YieldStep($"Forecast occupancy {occ.Pct}% {(r.Op == ">=" ? "≥" : "<")} {r.Occ}%", r.AdjBps,
-                $"{Math.Max(occ.OnBooks, occ.Forecast)} of {occ.Sellable} sellable rooms{(occ.Simulated ? " (simulated forecast)" : " on the books")}"));
+                $"{Math.Max(occ.OnBooks, occ.Forecast)} of {occ.Sellable} sellable rooms{(real ? " (real demand curve)" : occ.Simulated ? " (simulated forecast)" : " on the books")}"));
         var raw = steps.Sum(s => s.Bps);
         var applied = Math.Max(Config.Guard.FloorBps, Math.Min(Config.Guard.CeilBps, raw));
         var clamped = applied != raw ? (raw < applied ? "floor" : "ceiling") : null;
@@ -93,6 +97,7 @@ public sealed class YieldEngine(YieldConfig config, YieldInputs inputs)
         var suggested = over?.RatePaise ?? computed;
         var parts = new List<string> { "Base " + YieldFormat.Money(b.Rate) };
         parts.AddRange(steps.Select(s => $"{s.Label} {YieldFormat.Pct(s.Bps)}"));
+        if (real) parts.Add("occupancy source: real demand curve"); // SF3-YIELDTEST (only when the switch is ON)
         if (clamped is not null) parts.Add($"capped at {clamped} {YieldFormat.Pct(applied)}");
         parts.Add("rounded → " + YieldFormat.Money(computed));
         if (over is not null) parts.Add($"manual override {YieldFormat.Money(over.RatePaise)} ({over.Reason})");
