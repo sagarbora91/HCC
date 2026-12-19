@@ -40,6 +40,10 @@ export type CMXDismissal={id:string;nameA:string;nameB:string};
 export const CMX_REASON_MIN=5,CMX_REASON_MAX=300;
 export const cmxEmpty=():CMXSlice=>({aliases:{},merges:[],dismissed:[],seq:0});
 export const cmxSlice=(s:State):CMXSlice=>s.customerMergeX??cmxEmpty();
+/** SF3 screens fix (A3): one side of a pair in the list, so two customers with one name can be told apart: last four digits of the mobile (never the whole number) and the last stay. */
+export const cmxWho=(m:CMXMember)=>{const d=(m.phone||'').replace(/\D/g,'');return (d.length>=4?'mobile …'+d.slice(-4):'no mobile')+(m.lastStay?', last stay '+m.lastStay:'');};
+/** The second line of a pair in the list: why it is proposed, then both sides. */
+export const cmxPairDetail=(p:CMXPair)=>cmxReasonText[p.reason]+' · '+cmxWho(p.a)+' / '+cmxWho(p.b);
 export const cmxReasonText:Record<CMXReason,string>={'email':'Same e-mail address','name-without-phone':'Same name, one record has no mobile number'};
 export const cmxPairId=(x:string,y:string)=>[x,y].sort().join('|');
 /** Wording shared by the screens and the commands. */

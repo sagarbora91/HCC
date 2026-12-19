@@ -111,7 +111,9 @@ export async function register({test,M,assert}){
       // F8C (claude/f8c): phone bill routing, the "Who pays" card at phone check-in (new feature, not FIT layout); its styles are token-only (guarded in [CT-A])
       '03 Prototype/src/mobile/frontdesk/BillRouting.tsx','03 Prototype/src/mobile/frontdesk/routing.ts','03 Prototype/src/styles/mobile-frontdesk.css',
       // FX merge-ui: phone sheet of the customer merge screen (new feature, not FIT layout)
-      '03 Prototype/src/features/customers/MergeMobile.tsx']);
+      '03 Prototype/src/features/customers/MergeMobile.tsx',
+      // SF3 screens fix (yieldtest): the Rate back-test phone page, cards instead of tables (new feature page, not a FIT layout change); MergeMobile.tsx above also gains the pair detail line
+      '03 Prototype/src/features/yield/BacktestMobile.tsx']);
       // F5-int: phone OTA banner   // F4-T1: tariff card phone cards + its sheet (new feature, not FIT)
     const bad=out.split('\n').map(s=>s.trim()).filter(Boolean).filter(phone).filter(f=>!FROM_MAIN.has(f));
     assert.deepEqual(bad,[],'phone-layout files changed since '+FIT_BASE);

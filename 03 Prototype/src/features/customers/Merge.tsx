@@ -8,7 +8,7 @@ import {Pill,Empty} from '../../components/ui';
 import {ScrollPanel,SplitView,FitNote} from '../../components/fit';
 import {getLegacyLookup} from './legacy-source';
 import {ensurePairProfiles,getPairProfile,clearPairProfiles} from './profile-source';
-import {cmxView,cmxRows,cmxKeepLabels,cmxMoves,cmxReasonText,CMX_REASON_MIN,CMX_REASON_MAX,CMX_UNDO_TEXT,CMX_APPROVE_UNDO_TEXT,CMX_LIST_NOTE,cmxApproveToast,type CMXPair,type CMXMember,type CMXMerge,type CMXView,type CMXDismissal} from '../../domain/streams/customer-merge';
+import {cmxPairDetail,cmxView,cmxRows,cmxKeepLabels,cmxMoves,cmxReasonText,CMX_REASON_MIN,CMX_REASON_MAX,CMX_UNDO_TEXT,CMX_APPROVE_UNDO_TEXT,CMX_LIST_NOTE,cmxApproveToast,type CMXPair,type CMXMember,type CMXMerge,type CMXView,type CMXDismissal} from '../../domain/streams/customer-merge';
 
 /** What the user is confirming: a new request (keep = survivor), or a decision on a request. */
 export type MergeAsk={kind:'propose';pair:CMXPair;keep:string}|{kind:'decide';merge:CMXMerge;approve:boolean};
@@ -109,7 +109,7 @@ export function MergePanel(){
     {v.pending.length>0&&<><h3 className="gs-sub">Waiting for approval ({v.pending.length})</h3><ul className="cmx-list">{v.pending.map(m=><PendingCard key={m.id} m={m} uid={uid} onAsk={a=>{setAsk(a);setSel('');}}/>)}</ul></>}
     {v.pairs.length?<ul className="cust-list cmx-pairs">{v.pairs.map(p=><li key={p.id}><button type="button" className={'cust-item'+(sel===p.id?' active':'')} aria-pressed={sel===p.id} onClick={()=>{setSel(p.id);setAsk(null);}}>
       <span className="avatar" aria-hidden="true"><Users size={16}/></span>
-      <span className="cust-main"><strong>{p.a.name} · {p.b.name}</strong><small>{cmxReasonText[p.reason]}</small></span></button></li>)}</ul>
+      <span className="cust-main"><strong>{p.a.name} · {p.b.name}</strong><small>{cmxPairDetail(p)}</small></span></button></li>)}</ul>
       :<Empty title="No possible duplicates" body="No two customers share an e-mail address or a name without a mobile number."/>}
     <DismissedList items={v.dismissed}/>
     {v.recent.length>0&&<><h3 className="gs-sub">Recent decisions</h3><ul className="cmx-list">{v.recent.map(m=><li key={m.id} className="cmx-pending"><div className="cmx-pending-main"><strong>{m.sourceName} → {m.targetName}</strong>

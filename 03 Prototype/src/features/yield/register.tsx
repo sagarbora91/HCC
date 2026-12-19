@@ -4,6 +4,7 @@ import type {FeatureRegistration} from '../../app/registry';
 import {YieldPage} from './YieldPage';
 import {YieldMobile} from './YieldMobile';
 import {YieldBacktestPage} from './BacktestPage'; // SF3-YIELDTEST
+import {YieldBacktestMobile} from './BacktestMobile'; // SF3-YIELDTEST
 import {YldNightModal,YldPublishModal,YldEditModal} from './modals';
 export const registration:FeatureRegistration={
   pages:{'yield':YieldPage,'yield-backtest':YieldBacktestPage}, // SF3-YIELDTEST
@@ -17,5 +18,5 @@ export const registration:FeatureRegistration={
     'yld-edit':YldEditModal,       // id = season|occ|restriction|plan|dow|guard, room = record ID (empty = new)
   },
   wideModals:['yld-publish'],
-  mobile:{pages:{'yield':YieldMobile,'yield-backtest':YieldBacktestPage},modals:{}},
+  mobile:{pages:{'yield':YieldMobile,'yield-backtest':YieldBacktestMobile},modals:{}},
 };
