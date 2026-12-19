@@ -183,7 +183,7 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
         {
             tariff = posted.TariffPaise;
             g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(tariff), ct).ConfigureAwait(false);
-            if (g.Bps != posted.Bps) g = g with { Bps = posted.Bps };
+            if (g.Bps != posted.Bps) g = g with { Bps = posted.Bps, Rule = $"Slab of the room line of the night {night:yyyy-MM-dd}" }; // the snapshot says why
         }
         else
         {

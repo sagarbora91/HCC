@@ -198,18 +198,38 @@ public class LcoUpgSqlTests(BillingDb db) : IClassFixture<BillingDb>
     }
 
     [Fact]
-    public async Task SF3_LCOUPG_audit3_early_departure_takes_the_night_actually_departed_not_the_planned_last_night()
+    public async Task SF3_LCOUPG_audit3_after_the_early_departure_command_the_night_departed_is_the_last_night_and_before_it_the_planned_last_night()
     {
-        var rig = NewRig();
-        // booked 3 nights at Rs 8,000 (18 %); only night 1 is posted; the guest leaves on day 2: business date = day 2
+        var rig = NewRig(agreed: new Dictionary<DateOnly, long> { [BillingDb.Day.AddDays(1)] = 100_000, [BillingDb.Day.AddDays(2)] = 100_000 });
+        // booked 3 nights; night 1 posted at Rs 8,000 (18 %), nights 2-3 are Rs 1,000 (5 %); headline Rs 1,000
         var (rid, _, _) = await StayAsync(rig, 800_000, nights: 3, reservationRate: 100_000);
         try
         {
             await db.SetBusinessDateAsync(BillingDb.Day.AddDays(1));
-            var p = await PostAsync(rig, rid, "LCO2", 100_000);
-            Assert.Equal((BillingDb.Day, 1800, 800_000L), (p.Night, p.TaxBps, p.TariffPaise)); // the planned last night (day 3) is not posted: the old rule would price it at the headline Rs 1,000 = 5 %, or refuse
+            var before = await PostAsync(rig, rid, "LCO2", 100_000);
+            Assert.Equal((BillingDb.Day.AddDays(2), 500), (before.Night, before.TaxBps)); // early departure not recorded yet: the planned last night
+            await db.LongAsync("UPDATE inv.reservation SET departure = @d OUTPUT INSERTED.reservation_id WHERE reservation_id = @r;", ("@d", SqlDbType.Date, BillingDb.Day.AddDays(1).ToDateTime(TimeOnly.MinValue)), ("@r", SqlDbType.BigInt, rid)); // what EarlyDeparture does
+            var after = await PostAsync(rig, rid, "LCO1", 100_000);
+            Assert.Equal((BillingDb.Day, 1800, 800_000L), (after.Night, after.TaxBps, after.TariffPaise));
         }
         finally { await db.SetBusinessDateAsync(BillingDb.Day); }
+    }
+
+    [Fact]
+    public async Task SF3_LCOUPG_reaudit_A_a_late_checkout_recorded_before_the_departure_day_takes_the_LAST_night_slab_18_percent_not_the_current_nights_5_percent()
+    {
+        // 3 nights; night 1 posted at Rs 7,000 (5 %); the last night has an agreed rate of Rs 8,000 (18 %); recorded on day 0 (and on day 1: nothing changes)
+        var rig = NewRig(agreed: new Dictionary<DateOnly, long> { [BillingDb.Day.AddDays(2)] = 800_000 });
+        var (rid, _, _) = await StayAsync(rig, 700_000, nights: 3);
+        var p = await PostAsync(rig, rid, "LCO2", 100_000);
+        Assert.Equal((BillingDb.Day.AddDays(2), 1800, 800_000L), (p.Night, p.TaxBps, p.TariffPaise));
+        try
+        {
+            await db.SetBusinessDateAsync(BillingDb.Day.AddDays(1));
+            Assert.Equal(1800, (await PostAsync(rig, rid, "LCO1", 100_000)).TaxBps);
+        }
+        finally { await db.SetBusinessDateAsync(BillingDb.Day); }
+        Assert.Equal(500, (await PostAsync(rig, rid, "UPG", 100_000)).TaxBps); // control: an upgrade is for tonight (Rs 7,000)
     }
 
     [Fact]

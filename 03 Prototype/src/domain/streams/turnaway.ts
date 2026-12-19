@@ -49,11 +49,12 @@ export const mdSettingDefs=[
     help:'Leave empty until the owner decides. When empty the desk types the amount at posting; when set it is offered as the amount. The GST is the room slab of the stay, never 18 %.',
     affects:'The amount offered on the Upgrade / late check-out form; lines already posted are unchanged.'},
 ];
-/** The night a paid charge belongs to. Late check-out: the night actually departed = the earlier of the last planned night and the night before the business date (an early departure is not the planned last night), never before arrival.
+/** The night a paid charge belongs to. Late check-out: the last night of the stay as it stands (departure − 1, never before arrival). The early-departure command already moves the departure to the business date, so after it that IS the night departed;
+ *  the desk may also agree a late check-out days ahead, so the business date must not pick the night.
  *  Upgrade: the current business night, clamped into the stay (a booking not yet arrived: its first night). Server twin: MeasUpsellRules.Night. */
 export function mdUpsellNight(s:State,b:Pick<Booking,'arrival'|'departure'>,item:MdItemCode):string{
   const last=addDays(b.departure,-1),lastNight=last<b.arrival?b.arrival:last;
-  if(item!=='UPG'){const departed=addDays(s.date,-1),n=departed<lastNight?departed:lastNight;return n<b.arrival?b.arrival:n;}
+  if(item!=='UPG')return lastNight;
   const d=s.date<b.arrival?b.arrival:s.date;return d>lastNight?lastNight:d;
 }
 /** The slab the NIGHT ITSELF was taxed at: its live room line(s) (a capped pair carries the full-night slab on both lines, a bundled meal plan the composite slab, a re-posted night its new slab); the tariff is their sum.

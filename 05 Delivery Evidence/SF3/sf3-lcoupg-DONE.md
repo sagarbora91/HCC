@@ -163,3 +163,22 @@ Numbers follow the audit's findings 1–6 (the request's labels: BLOCKER = audit
 **Counts actually run at the final head** (heavy jobs through `Invoke-Serialized.ps1`): `npx tsc --noEmit` exit 0; `npm test` **3662/3662** (3657 + 5 new prototype tests), `npm run build` exit 0; `dotnet build Hcc.slnx` 0 warnings, 0 errors; `dotnet test` (no-build, one project at a time): Meas **209/209**, Billing **157/157**, Accounting **330/330**, Invoices **63/63**, Reporting **267/267**, Stays **110/110**, Platform **84/84**, Integration **125/125**; Architecture 3/3 (run before the last test-only edits). `Hcc.Configuration.Tests` was not re-run (the CRM merge-route failure noted in §8 is unrelated). Line endings: `git diff --shortstat` equals `--ignore-cr-at-eol` (19 files, +329 −55 before this file); two test files had been saved with LF while the repo holds CRLF — converted back to CRLF.
 
 **Not verified in this round:** no screen rendered (UpsellModal unchanged except its slab sentence now follows the night's slab); server mode against a live server with the real sync client; bill correction / cancel-and-reissue with these lines on the server; day close and locked periods; group members; the half-day-after-LCO case where the desk (not billing) records the LCO at the exact grace boundary (clock-dependent, covered by the 'late' test only through the real clock on the server and the simulated clock in the prototype).
+
+---
+
+# Fix round 2 (after `sf3-lcoupg-AUDIT2.md`, PASS WITH NOTES, finding A)
+
+**A — fixed on both twins.** The night of a paid late check-out is again **the last night of the stay as it stands (`departure − 1`, never before arrival)** (`MeasUpsellRules.Night`, `mdUpsellNight`); the business date no longer picks it. The early-departure command already moves the departure to the business date, so after it that is the night departed. The upgrade rule is unchanged (business night, clamped).
+* **Not built:** refusing a paid late check-out while the early departure is still unrecorded. It needs a "leaving early" signal the desk does not have (the business date being before the planned last night is also the normal "agreed in advance" case), so it is **listed, not guessed**: record the early departure first, then the late check-out.
+* Tests that fail without the fix: prototype "which night" restored to day 0, 1, 2, 3 (last night Rs 8,000 = 18 %, recorded on any day) and the early-departure test now runs the real `STAY_EARLY_DEPARTURE` (before it: planned last night 5 %; after it: night 1 = 18 %); server Meas `Night` rule (any day → last night; departure moved to the business date → night departed); Billing SQL `…reaudit_A…` (night 1 posted at Rs 7,000, last night agreed at Rs 8,000, recorded on day 0 and day 1 → 18 %, upgrade control 5 %) and `…after_the_early_departure_command…` (reservation departure moved as `EarlyDeparture` does). Mutation: the previous rule put back on the prototype → 2 failing; server mutation (old night rule put back): Meas 1 + Billing 2 failing.
+* The earlier "Fix round 1" text about finding 3 (night = earlier of last planned night and the night before the business date) is **superseded** by this rule.
+
+**B — done (one line).** When the night's own line overrides the master's slab, the snapshot rule text now says so (`Slab of the room line of the night yyyy-MM-dd`) instead of keeping the master's tariff text.
+
+**C — listed, not changed.** For a night not posted yet the prototype's tariff *figure* in the note is rate + bundled add-on, the server's is the rate alone (the slab is the same on both). Only the shown figure differs.
+
+**D — done.** The half-day command now refuses in the same order with the same words on both twins: not past due-out → already decided (half-day or waived) → paid late check-out line live.
+
+**E — listed, not changed.** The credit-note and discount tests use an upgrade whose rate equals its night's rate (by design every upsell line carries a night's slab), so they cannot tell "the line's rate" from "the night's rate"; making them differ needs a hand-edited line and was not done.
+
+**Counts run** (through `Invoke-Serialized.ps1`): `tsc` exit 0; `npm test` 3662/3662; `dotnet build Hcc.slnx` 0 warnings, 0 errors; Meas 209/209, Billing 158/158, Integration 125/125.

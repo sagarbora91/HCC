@@ -67,7 +67,7 @@ export async function register({test,M,assert}){
     const s1=structuredClone(s0);const b=bk(s1,id);
     const lastNight=addDays(s1.date,2);
     for(const l of b.lines)if(l.kind==='room'&&l.date===lastNight){l.amount=800000;l.taxBps=1800;} // only the last night is dear
-    assert.equal(last(execute(later(s1,3),'reception',LCO(id,100000)),id).taxBps,1800,'late check-out recorded on the departure day: last night Rs 8,000 -> 18 %');
+    for(const d of [0,1,2,3])assert.equal(last(execute(later(s1,d),'reception',LCO(id,100000)),id).taxBps,1800,'late check-out recorded on day '+d+' (agreed in advance or on the day): the LAST night Rs 8,000 -> 18 %');
     assert.equal(last(execute(s1,'reception',UPG(id,100000)),id).taxBps,500,'upgrade: tonight (first night) Rs 7,000 -> 5 %');
     const s2=structuredClone(s0);for(const l of bk(s2,id).lines)if(l.kind==='room'&&l.date===s2.date){l.amount=900000;l.taxBps=1800;}
     assert.equal(last(execute(s2,'reception',UPG(id,100000)),id).taxBps,1800,'upgrade: tonight Rs 9,000 -> 18 %');
@@ -91,11 +91,13 @@ export async function register({test,M,assert}){
     assert.equal(last(execute(s,'reception',LCO(id,100000)),id).taxBps,1800);assert.equal(last(execute(s,'reception',UPG(id,100000)),id).taxBps,1800);
     const plain=stay({rate:730000,nights:1});assert.equal(last(execute(plain.s,'reception',LCO(plain.id,100000)),plain.id).taxBps,500,'control: the same room without the plan is 5 %');
   });
-  test(T+'[audit 3] early departure: a 3-night stay leaves after night 1 -> the late check-out takes night 1 (the night actually departed), not the planned last night',()=>{
-    const {s:s0,id}=stay({rate:700000,nights:3});
-    const s=structuredClone(s0);for(const l of bk(s,id).lines)if(l.kind==='room'&&l.date===s.date){l.amount=800000;l.taxBps=1800;} // night 1 Rs 8,000, nights 2-3 Rs 7,000
-    assert.equal(last(execute(later(s,1),'reception',LCO(id,100000)),id).taxBps,1800,'recorded on day 2: night 1 = 18 %');
-    assert.equal(last(execute(later(s,3),'reception',LCO(id,100000)),id).taxBps,500,'control: on the planned departure day the last night (Rs 7,000) = 5 %');
+  test(T+'[audit 3 / re-check A] early departure: after the early-departure command the night departed is the last night of the stay; before it, the late check-out takes the planned last night (no guessing from the business date)',()=>{
+    const {s:s0,id}=stay({rate:700000,nights:3,post:false}); // night 1 posted at Rs 8,000 (18 %), nights 2-3 not posted (Rs 7,000 = 5 %)
+    const s=structuredClone(s0);bk(s,id).lines.push({id:'night:'+id+':'+s.date,label:'Room night · '+s.date,amount:800000,date:s.date,kind:'room',taxBps:1800});
+    const d1=later(s,1);
+    assert.equal(last(execute(d1,'reception',LCO(id,100000)),id).taxBps,500,'before the early departure is recorded: the planned last night (Rs 7,000) = 5 %');
+    const left=execute(d1,'owner',{type:'STAY_EARLY_DEPARTURE',id,reason:'Guest leaves early'});assert.equal(bk(left,id).departure,d1.date);
+    assert.equal(last(execute(left,'reception',LCO(id,100000)),id).taxBps,1800,'after it: the night departed is night 1 (Rs 8,000) = 18 %');
   });
   test(T+'[audit 3] a night not posted yet takes the stay rate + the bundled add-on through the dated rule (a Rs 7,300 CP night is 18 %); a posted night wins over the headline rate',()=>{
     const a=stay({rate:730000,nights:1,plan:'CP',post:false});

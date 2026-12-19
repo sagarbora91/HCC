@@ -52,18 +52,14 @@ public static class MeasUpsellRules
         },
     ]);
 
-    /// <summary>The night a paid charge belongs to. Late check-out: the night actually departed = the earlier of the last planned night and the night before the business date (an early departure is not the planned last night), never before arrival.
+    /// <summary>The night a paid charge belongs to. Late check-out: the last night of the stay as it stands (departure − 1, never before arrival). The early-departure command already moves the departure to the business date, so after it that IS the night departed;
+    /// the desk may also agree a late check-out days ahead, so the business date must not pick the night.
     /// Upgrade: the current business night, clamped into the stay (a booking not yet arrived: its first night).</summary>
     public static DateOnly Night(string item, DateOnly businessDate, DateOnly arrival, DateOnly departure)
     {
         var last = departure.AddDays(-1);
         var lastNight = last < arrival ? arrival : last;
-        if (item != ItemUpgrade)
-        {
-            var departed = businessDate.AddDays(-1);
-            var n = departed < lastNight ? departed : lastNight;
-            return n < arrival ? arrival : n;
-        }
+        if (item != ItemUpgrade) return lastNight;
 
         var d = businessDate < arrival ? arrival : businessDate;
         return d > lastNight ? lastNight : d;

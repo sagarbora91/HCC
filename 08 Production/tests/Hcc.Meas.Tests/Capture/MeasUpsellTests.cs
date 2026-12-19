@@ -166,10 +166,9 @@ public sealed class MeasUpsellTests
     public void SF3_LCOUPG_night_rule_late_checkout_is_the_last_night_upgrade_is_the_business_night_clamped_into_the_stay()
     {
         var arr = new DateOnly(2026, 10, 24); var dep = new DateOnly(2026, 10, 27);
-        Assert.Equal(arr, MeasUpsellRules.Night("LCO2", arr, arr, dep)); // recorded on the arrival day: the night before is not in the stay, so the first night
-        Assert.Equal(arr, MeasUpsellRules.Night("LCO2", new DateOnly(2026, 10, 25), arr, dep)); // EARLY departure on 25 Oct of a stay booked to 27 Oct: the night actually departed is 24 Oct, not the planned last night
-        Assert.Equal(new DateOnly(2026, 10, 25), MeasUpsellRules.Night("LCO2", new DateOnly(2026, 10, 26), arr, dep));
-        Assert.Equal(new DateOnly(2026, 10, 26), MeasUpsellRules.Night("LCO2", new DateOnly(2026, 11, 3), arr, dep)); // overstay: still the last planned night
+        foreach (var day in new[] { arr, arr.AddDays(1), arr.AddDays(2), dep, new DateOnly(2026, 11, 3) })
+            Assert.Equal(new DateOnly(2026, 10, 26), MeasUpsellRules.Night("LCO2", day, arr, dep)); // recorded any day (agreed in advance, on the day, overstay): the LAST night of the stay as it stands
+        Assert.Equal(new DateOnly(2026, 10, 24), MeasUpsellRules.Night("LCO2", new DateOnly(2026, 10, 25), arr, new DateOnly(2026, 10, 25))); // after the early-departure command (departure = business date): the night departed
         Assert.Equal(new DateOnly(2026, 10, 26), MeasUpsellRules.Night("LCO1", new DateOnly(2026, 10, 27), arr, dep));
         Assert.Equal(arr, MeasUpsellRules.Night("UPG", arr, arr, dep));
         Assert.Equal(new DateOnly(2026, 10, 25), MeasUpsellRules.Night("UPG", new DateOnly(2026, 10, 25), arr, dep));

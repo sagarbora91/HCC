@@ -87,9 +87,9 @@ export const handlers:Record<string,Handler>={
   STAY_LATE_CHARGE:k=>{
     const {s,cmd}=k;k.req('checkout');k.open();const x=k.b();
     k.assert(x.status==='In house','This stay is not in house.','INVALID_TRANSITION');
+    k.assert(stayLateCheckout(s,x).late,'This stay is not past its due-out time.','INVALID_TRANSITION'); // same order and words as the server (PostLateAsync): not late, decided, paid LCO
+    k.assert(!(x.lines.some(l=>l.id===deskLateLineId(x.id)||l.id===deskLateWaivedId(x.id))),'The late check-out charge is already decided for this stay.','INVALID_TRANSITION');
     k.assert(!deskPaidLateLive(x),MD_LCO_PAID_MSG,'INVALID_TRANSITION'); // SF3-B2
-    k.assert(!deskLateDecided(x),'The late check-out charge is already decided for this stay.','INVALID_TRANSITION');
-    k.assert(stayLateCheckout(s,x).late,'This stay is not past its due-out time.','INVALID_TRANSITION');
     const note=postLate(k,x,String(cmd.charge??''),String(cmd.reason??''));x.version++;
     return `${x.id}${note}`;
   },
