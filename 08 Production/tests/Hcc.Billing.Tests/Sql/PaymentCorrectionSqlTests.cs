@@ -319,9 +319,14 @@ public class PaymentCorrectionSqlTests(BillingDb db) : IClassFixture<BillingDb>
             """, ("@f", SqlDbType.BigInt, folio), ("@d", SqlDbType.Date, BillingDb.Day.AddDays(-1).ToDateTime(TimeOnly.MinValue)));
         var locked = NewRig(new LockedDay(BillingDb.Day)); // approval day = BillingDb.Day (the folio's business date)
         Assert.Equal("PC_LOCKED_PERIOD", await ReasonOf(() => locked.Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct)));
+        // fix round 2, finding 14: the words name the approval day (the prototype pins the same text)
+        Assert.Equal($"The correction would be booked on {BillingDb.Day:yyyy-MM-dd}, which is in a locked accounting day or GST month. Unlock it first (Owner), then correct the payment type.",
+            (await Assert.ThrowsAsync<HccException>(() => locked.Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct))).Message);
         Assert.Equal(0, await ChangesAsync(earlier));
         // control: the same receipt with only the RECEIPT day locked is refused too, and with neither day locked it passes
         Assert.Equal("PC_LOCKED_PERIOD", await ReasonOf(() => NewRig(new LockedDay(BillingDb.Day.AddDays(-1))).Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct)));
+        Assert.Equal($"The receipt dated {BillingDb.Day.AddDays(-1):yyyy-MM-dd} is in a locked accounting day or GST month. Unlock it first (Owner), then correct the payment type.",
+            (await Assert.ThrowsAsync<HccException>(() => NewRig(new LockedDay(BillingDb.Day.AddDays(-1))).Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct))).Message);
         Assert.Equal("Corrected", (await NewRig(new LockedDay(BillingDb.Day.AddDays(-30))).Svc.CorrectAsync(Ctx(Who.Manager), Req(earlier), Ct)).Value.Status);
     }
 

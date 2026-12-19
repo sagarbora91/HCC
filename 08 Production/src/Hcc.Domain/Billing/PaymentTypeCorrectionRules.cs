@@ -33,8 +33,10 @@ public static class PaymentTypeCorrectionRules
 
     public static string SameMethodText(string method) => $"The receipt is already recorded as {method}. Choose a different payment type.";
 
-    public static string LockedPeriodText(DateOnly date, string what) =>
-        $"The receipt dated {date:yyyy-MM-dd} is in a locked {what}. Unlock it first (Owner), then correct the payment type.";
+    /// <summary>The receipt's own day, or (approvalDay, when the receipt day is a different, open day) the day the correction would be booked on.</summary>
+    public static string LockedPeriodText(DateOnly date, string what, bool approvalDay = false) => approvalDay
+        ? $"The correction would be booked on {date:yyyy-MM-dd}, which is in a locked {what}. Unlock it first (Owner), then correct the payment type."
+        : $"The receipt dated {date:yyyy-MM-dd} is in a locked {what}. Unlock it first (Owner), then correct the payment type.";
 
     public static HccException Refuse(HccErrorCode code, string reason, string message) => SplitFolioRules.Refuse(code, reason, message);
 

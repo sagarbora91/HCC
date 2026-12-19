@@ -62,7 +62,7 @@ public sealed class Sf3PaymentCorrectionLocksTests
             """, ("@p", SqlDbType.Int, db.PropertyId), ("@d", SqlDbType.Date, approvalDay.ToDateTime(TimeOnly.MinValue)), ("@u", SqlDbType.Int, db.Users["OWN"]));
         var refused = await Assert.ThrowsAsync<HccException>(() => rig.Svc.CorrectAsync(Manager(db), Req(receipt), Ct));
         Assert.Equal("PC_LOCKED_PERIOD", refused.Details!["reason"].GetString());
-        Assert.Equal("The receipt dated 2026-10-25 is in a locked accounting day or GST month. Unlock it first (Owner), then correct the payment type.", refused.Message);
+        Assert.Equal("The correction would be booked on 2026-10-25, which is in a locked accounting day or GST month. Unlock it first (Owner), then correct the payment type.", refused.Message);
         Assert.Equal(0, await ChangesAsync(db, receipt));
         // control: back on the unlocked receipt day the same request passes (so the refusal above was the approval-day lock)
         await db.SetBusinessDateAsync(d);

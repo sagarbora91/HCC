@@ -99,8 +99,8 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
         // the receipt's day and the approval day (the books date) must not be in a locked accounting day / GST month / financial year
         foreach (var d in new[] { receipt.BusinessDate, folio.BusinessDate }.Distinct())
         {
-            if (dayHooks is not null && await dayHooks.IsLockedAsync(tx, propertyId, d, ct).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.LockedPeriod, Rules.LockedPeriodText(d, "accounting day or GST month"));
-            if (years is not null && await years.LockedFyAsync(tx, propertyId, d, ct).ConfigureAwait(false) is { } fy) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.LockedPeriod, Rules.LockedPeriodText(d, "financial year " + fy));
+            if (dayHooks is not null && await dayHooks.IsLockedAsync(tx, propertyId, d, ct).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.LockedPeriod, Rules.LockedPeriodText(d, "accounting day or GST month", d != receipt.BusinessDate));
+            if (years is not null && await years.LockedFyAsync(tx, propertyId, d, ct).ConfigureAwait(false) is { } fy) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.LockedPeriod, Rules.LockedPeriodText(d, "financial year " + fy, d != receipt.BusinessDate));
         }
 
         var fromCash = PaymentMethodBook.SettlesToTill(list, from);

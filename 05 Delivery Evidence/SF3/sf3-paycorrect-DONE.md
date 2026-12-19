@@ -161,3 +161,20 @@ Other changes in this round: new server rule text `TillText`; a harness helper (
 - `npm test` 3629 of 3630 (base 3619, +11: 5 new tests in `stream-sf3-paycorrect.mjs`, 6 in `sync-sf3-paycorrect.mjs`). The one failure was the timing test `[HIST-A] budgets` (generation 1.83 s against 1.5 s while the machine was loaded); it passes alone (455 ms).
 - Server: Billing 143 (+5), Invoices 63, Accounting 328 (+2), Closing 119, Reporting 267 (+1), Integration 112 (no new test; unchanged).
 - Not verified: no screen was rendered after this round either; no lock-order deadlock test; the real policy was not run against a request-only custom role (the fake policy models it).
+
+## 15. Fix round 2 (answers to the Opus re-check `sf3-paycorrect-AUDIT2.md`, 19 Dec 2026)
+
+| # | Finding | Result |
+|---|---|---|
+| 13 | Prototype approver read the coarse `approve` grant | **Fixed.** `handlers/payment-correction.ts`: one helper `pcApproves(s,uid)` = `authorize(s,uid,'PERM-APR-001',{amount:0}).decision==='allow'`, used in `pcDecide` and in the same-step branch. Same rule and the same refusal words (`PC_APPROVER_TEXT`) as the server's `ApprovesAsync`. Test `[fix2·13·18]`: a Manager copy narrowed to Request and one narrowed to Deny each hold the coarse `approve` grant, only file a request, and are refused with `FORBIDDEN` and the approver words when they decide a pending request (nothing booked); Manager and Owner still approve in the same step and decide a request. **Mutation tried:** putting back `can(...,'approve')` in both places → that test fails ("request: only files the request"). |
+| 18 | `pcDecide`'s own approver check not reached | **Closed by the same test.** **Mutation tried:** `pcDecide`'s check made always true → the test fails (the narrowed role's decision goes through). |
+| 14 | Approval-day lock said "The receipt dated" | **Fixed on both sides, identical text.** When the locked day is not the receipt's own day: "The correction would be booked on {date}, which is in a locked {accounting day or GST month / financial year YYYY-YY}. Unlock it first (Owner), then correct the payment type." The receipt day (also when both days are locked, and when receipt day = approval day) keeps "The receipt dated {date} is in a locked …". Reason code `PC_LOCKED_PERIOD` unchanged. Server: `PaymentTypeCorrectionRules.LockedPeriodText(date, what, approvalDay)`, service passes `d != receipt.BusinessDate`. Pinned: prototype test `[fix2·14]` (day, financial year, receipt day, both locked, same day) and the two updated assertions in `[fix1·5]`; server `Sf3PaymentCorrectionLocksTests` (updated text) and `PaymentCorrectionSqlTests` fix1_finding5 (approval-day-only and receipt-day-only, exact text). **Mutation tried (prototype):** old wording back → both tests fail. Server: exact-text asserts, not mutated separately. |
+| 16 | `_one.mjs` does not await async tests | **Fixed** (a few lines): tests are queued and awaited one after the other. Not used to judge the new tests; they ran through `tests/run.mjs`. |
+
+Findings 15 and 17 and the older owner notes: left alone. No migration, no new permission, no existing test removed (two assertions changed to the new words).
+
+### Checks at the final head (one at a time through the lock)
+- `npx tsc --noEmit` clean; `npm run build` exit 0; `dotnet build Hcc.slnx` 0 warnings, 0 errors.
+- `npm test` **3632 of 3632** (base 3630, +2: `[fix2·13·18]`, `[fix2·14]`). A first run at this head gave 3631 of 3632 with one failure whose name my output filter cut off (earlier rounds saw only the machine-load timing test `[HIST-A] budgets`); a clean rerun passed all. The focused file `stream-sf3-paycorrect` + sync file: 79 of 79 (3 async).
+- Server: `Hcc.Billing.Tests` 143 of 143, `Hcc.Accounting.Tests` 328 of 328 (no new test methods; four assertions added or changed). No other project touched.
+- Not verified: no screen rendered; the server wording mutation was not run (exact-text asserts only); no real-policy server test for a narrowed role (audit's optional extra in 13).

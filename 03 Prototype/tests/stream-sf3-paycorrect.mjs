@@ -256,7 +256,7 @@ export async function register({test,M,assert}){
     // (a) accounting day: the receipts were entered yesterday (open); TODAY, the approval day, is locked
     const a=lockDay(earlier(s0,id,prev),d);
     assert.equal(reason(()=>execute(a,'owner',CORR(id,cash.id))),'PC_LOCKED_PERIOD','approval day locked, receipt day open');
-    assert.match(msgOf(()=>execute(a,'owner',CORR(id,cash.id))),new RegExp('^The receipt dated '+d+' is in a locked accounting day or GST month\\.'));
+    assert.equal(msgOf(()=>execute(a,'owner',CORR(id,cash.id))),'The correction would be booked on '+d+', which is in a locked accounting day or GST month. Unlock it first (Owner), then correct the payment type.','[fix2·14] names the approval day (same words on the server)');
     assert.equal(bk(execute(earlier(s0,id,prev),'owner',CORR(id,cash.id)),id).methodChanges.length,1,'control: nothing locked passes');
     // (b) GST month: the receipt month (January 2025) is open, the month of the approval day is locked
     const m=earlier(s0,id,far);m.accountingX={...(m.accountingX??{}),monthLocks:{[d.slice(0,7)]:{lockedAt:'2026-01-01T00:00:00',lockedBy:'owner'}}};
@@ -265,7 +265,7 @@ export async function register({test,M,assert}){
     // (c) financial year: the receipt year open and today's year locked; and the other way round
     const y=lockFy(earlier(s0,id,far),fyOf(d));
     assert.equal(reason(()=>execute(y,'owner',CORR(id,cash.id))),'PC_LOCKED_PERIOD','approval day in a locked financial year, receipt year open');
-    assert.match(msgOf(()=>execute(y,'owner',CORR(id,cash.id))),new RegExp('^The receipt dated '+d+' is in a locked financial year '+fyOf(d)));
+    assert.equal(msgOf(()=>execute(y,'owner',CORR(id,cash.id))),'The correction would be booked on '+d+', which is in a locked financial year '+fyOf(d)+'. Unlock it first (Owner), then correct the payment type.','[fix2·14] names the approval day');
     const y2=lockFy(earlier(s0,id,far),fyOf(far));
     assert.equal(reason(()=>execute(y2,'owner',CORR(id,cash.id))),'PC_LOCKED_PERIOD','receipt in a locked financial year, today open');
     assert.match(msgOf(()=>execute(y2,'owner',CORR(id,cash.id))),new RegExp('^The receipt dated '+far+' is in a locked financial year '+fyOf(far)));
@@ -290,5 +290,44 @@ export async function register({test,M,assert}){
     // and it needs no open shift (no drawer leg)
     const closed=structuredClone(s);closed.shiftOpen=false;
     assert.equal(bk(execute(closed,'manager',CORR(id,cash.id,'Bar cash',{reference:''})),id).methodChanges.length,1);
+  });
+
+  // ── Fix round 2 (Opus re-check, findings 13, 14, 18) ──
+  // a Manager-based custom role (holds the coarse approve grant) whose PERM-APR-001 cell is narrowed by the Owner
+  const narrowed=(s0,effect)=>{
+    let s=execute(s0,'owner',{type:'ROL_CREATE',name:'Narrow approver',base:'Manager'});const rid=s.rolesX.roles.at(-1).id;
+    s=execute(s,'owner',{type:'ROL_GRANT_SET',id:rid,perm:'PERM-APR-001',effect});
+    s=M.rolSeedDemo(execute(s,'owner',{type:'USER_CREATE',name:'Narrow User',customRole:rid}));
+    return {s,uid:s.users.find(u=>u.customRole===rid).id};
+  };
+  test(T+'[fix2·13·18] the approver is the PERM-APR-001 cell: a copy of the Manager narrowed to Request or Deny files a request and cannot decide; Manager and Owner still approve',()=>{
+    const {s:s0,id,cash,card}=stay();
+    for(const effect of ['request','deny']){
+      const {s:s1,uid}=narrowed(s0,effect);
+      assert.ok(M.can(s1,uid,'approve'),effect+': the coarse approve grant is still held (this is what the old check read)');
+      assert.notEqual(M.authorize(s1,uid,'PERM-APR-001',{amount:0}).decision,'allow',effect);
+      const q=execute(s1,uid,CORR(id,cash.id));
+      assert.equal(q.approvals.at(-1).status,'Pending',effect+': only files the request');assert.equal(bk(q,id).methodChanges,undefined,effect);
+      // the approval step's own check (finding 18): another narrowed user decides a request filed by Reception
+      const p=execute(s1,'reception',CORR(id,cash.id)),a=p.approvals.at(-1);
+      assert.equal(codeOf(()=>execute(p,uid,{type:'APPROVAL',id:a.id,approve:true})),'FORBIDDEN',effect);
+      assert.equal(msgOf(()=>execute(p,uid,{type:'APPROVAL',id:a.id,approve:true})),M.PC_APPROVER_TEXT,effect+': the same words as the server');
+      assert.equal(bk(p,id).methodChanges,undefined,effect+': nothing was booked');
+    }
+    for(const u of ['manager','owner']){
+      const s=execute(s0,u,CORR(id,card.id));assert.equal(s.approvals.at(-1).status,'Executed',u);
+      const p=execute(s0,'reception',CORR(id,cash.id));
+      assert.equal(execute(p,u,{type:'APPROVAL',id:p.approvals.at(-1).id,approve:true}).approvals.at(-1).status,'Executed',u+' decides');
+    }
+  });
+
+  test(T+'[fix2·14] when only the approval day is locked the refusal names the approval day; the receipt day keeps its own words (and wins when both are locked)',()=>{
+    const {s:s0,id,cash}=stay(),d=day(s0),prev=addDays(d,-1);
+    const w=(date,what)=>'The correction would be booked on '+date+', which is in a locked '+what+'. Unlock it first (Owner), then correct the payment type.';
+    assert.equal(msgOf(()=>execute(lockDay(earlier(s0,id,prev),d),'owner',CORR(id,cash.id))),w(d,'accounting day or GST month'));
+    assert.equal(msgOf(()=>execute(lockFy(earlier(s0,id,'2025-01-15'),fyOf(d)),'owner',CORR(id,cash.id))),w(d,'financial year '+fyOf(d)));
+    assert.equal(msgOf(()=>execute(lockDay(earlier(s0,id,prev),prev),'owner',CORR(id,cash.id))),'The receipt dated '+prev+' is in a locked accounting day or GST month. Unlock it first (Owner), then correct the payment type.');
+    assert.equal(msgOf(()=>execute(lockDay(lockDay(earlier(s0,id,prev),prev),d),'owner',CORR(id,cash.id))),'The receipt dated '+prev+' is in a locked accounting day or GST month. Unlock it first (Owner), then correct the payment type.','both locked: the receipt day is named first');
+    assert.match(msgOf(()=>execute(lockDay(s0,d),'owner',CORR(id,cash.id))),/^The receipt dated /,'receipt day = approval day: the receipt wording');
   });
 }

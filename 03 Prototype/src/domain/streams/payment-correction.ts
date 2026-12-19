@@ -20,7 +20,10 @@ export const PC_METHOD_UNKNOWN_TEXT='Choose an active payment type from the paym
 export const PC_APPROVER_TEXT='A correction of a payment type is approved by a Manager or the Owner.';
 export const PC_COMPANY_TEXT='A company folio is not paid in cash (DEC-076): use bank transfer, UPI or card.';
 export const pcSameText=(method:string)=>`The receipt is already recorded as ${method}. Choose a different payment type.`;
-export const pcLockedText=(date:string,what:string)=>`The receipt dated ${date} is in a locked ${what}. Unlock it first (Owner), then correct the payment type.`;
+/** `approvalDay`: the locked day is the day the correction would be booked on, not the receipt's own (same words on the server). */
+export const pcLockedText=(date:string,what:string,approvalDay=false)=>approvalDay
+  ?`The correction would be booked on ${date}, which is in a locked ${what}. Unlock it first (Owner), then correct the payment type.`
+  :`The receipt dated ${date} is in a locked ${what}. Unlock it first (Owner), then correct the payment type.`;
 
 export const pcChangesOf=(b:Booking,receiptId?:string):MethodChange[]=>(b.methodChanges??[]).filter(c=>!receiptId||c.receiptId===receiptId);
 /** The method a receipt reads as NOW (its original method, or the `to` of its latest correction). */
