@@ -172,5 +172,9 @@ export function stayEarlyCheckinWarning(s:State,b:Booking,clock=s.clock):string|
 /** Id of the late check-out half-day line of a stay. */
 export const deskLateLineId=(bookingId:string)=>`late-half:${bookingId}`;
 export const deskLateWaivedId=(bookingId:string)=>`late-waived:${bookingId}`;
-export const deskLateDecided=(b:Booking)=>b.lines.some(l=>l.id===deskLateLineId(b.id)||l.id===deskLateWaivedId(b.id));
+/** SF3-B2: a live (not reversed) PAID late check-out line (LCO1 · / LCO2 ·) is the stay's late-check-out decision; server twin: IDeskFieldStore.PaidLateCheckoutLiveAsync. */
+export const deskPaidLateLive=(b:Booking)=>b.lines.some(l=>/^(LCO1|LCO2) ·/.test(l.label)&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id));
+/** SF3-B2: the check-out half-day line is on the stay and not reversed (a reversed one no longer blocks a paid late check-out). */
+export const deskHalfDayLive=(b:Booking)=>b.lines.some(l=>l.id===deskLateLineId(b.id)&&!b.lines.some(r=>r.reversalOf===l.id));
+export const deskLateDecided=(b:Booking)=>b.lines.some(l=>l.id===deskLateLineId(b.id)||l.id===deskLateWaivedId(b.id))||deskPaidLateLive(b);
 void addDays;

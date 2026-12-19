@@ -17,21 +17,24 @@ export async function register({test,M,assert}){
   const lines=(s,id,re)=>bk(s,id).lines.filter(l=>re.test(l.label));
   const live=(b,pred=()=>true)=>b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id)&&pred(l));
   /** In-house stay in room 106 (Suite), booked as Deluxe (so an upgrade exists), `nights` nights posted at `rate` paise. cap = company folio B pays the room up to cap; extras:true routes extras to B too. */
-  function stay({rate=190476,nights=2,cap,extras=false,limit=90000000}={}){
+  function stay({rate=190476,nights=2,cap,extras=false,limit=90000000,plan,post=true}={}){
     let s=seed();let co;
     if(cap!==undefined||extras){
       s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro Ltd (fictional)',gstin:GST_X,city:'Latur',creditLimit:limit});co=s.groupsX.companies.at(-1).id;
     }
-    s=execute(s,'owner',{type:'BOOK',guest:'Lcoupg Guest (fictional)',room:'106',arrival:s.date,departure:addDays(s.date,nights),people:1});
+    s=execute(s,'owner',{type:'BOOK',guest:'Lcoupg Guest (fictional)',room:'106',arrival:s.date,departure:addDays(s.date,nights),people:1,...(plan?{plan}:{})});
     const id=s.bookings.at(-1).id;
     s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
     s={...s,bookings:s.bookings.map(b=>b.id===id?{...b,rate}:b)};
     if(cap!==undefined||extras)s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes:extras?['room','extras']:['room'],reason:'Company pays',...(cap?{capPerNight:cap}:{})});
-    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    if(post)s=execute(s,'owner',{type:'POST_NIGHTS',id});
     s=execute(s,'reception',EXTRA(id,{bookedType:'Deluxe'}));
     return {s,id,co};
   }
   const last=(s,id)=>bk(s,id).lines.at(-1);
+  /** The same state `n` business days later (the clock follows). */
+  const later=(s,n)=>{const c=structuredClone(s);c.date=addDays(s.date,n);c.clock=c.date+c.clock.slice(10);return c;};
+  const withRate=(s,id,rate)=>({...s,bookings:s.bookings.map(b=>b.id===id?{...b,rate}:b)}); // the booking's headline rate set to a value that would give the OTHER slab
 
   // ───────── the rule: the line takes the room slab of the stay's night ─────────
   test(T+'golden: Deluxe night Rs 1,904.76 (5 %): paid upgrade Rs 1,904.76 net -> tax 9,524 (CGST 4,762 + SGST 4,762), line Rs 2,000.00; the old 18 % would be 34,286',()=>{
@@ -64,21 +67,69 @@ export async function register({test,M,assert}){
     const s1=structuredClone(s0);const b=bk(s1,id);
     const lastNight=addDays(s1.date,2);
     for(const l of b.lines)if(l.kind==='room'&&l.date===lastNight){l.amount=800000;l.taxBps=1800;} // only the last night is dear
-    assert.equal(last(execute(s1,'reception',LCO(id,100000)),id).taxBps,1800,'late check-out: last night Rs 8,000 -> 18 %');
+    assert.equal(last(execute(later(s1,3),'reception',LCO(id,100000)),id).taxBps,1800,'late check-out recorded on the departure day: last night Rs 8,000 -> 18 %');
     assert.equal(last(execute(s1,'reception',UPG(id,100000)),id).taxBps,500,'upgrade: tonight (first night) Rs 7,000 -> 5 %');
     const s2=structuredClone(s0);for(const l of bk(s2,id).lines)if(l.kind==='room'&&l.date===s2.date){l.amount=900000;l.taxBps=1800;}
     assert.equal(last(execute(s2,'reception',UPG(id,100000)),id).taxBps,1800,'upgrade: tonight Rs 9,000 -> 18 %');
-    assert.equal(last(execute(s2,'reception',LCO(id,100000)),id).taxBps,500,'late check-out: last night Rs 7,000 -> 5 %');
+    assert.equal(last(execute(later(s2,3),'reception',LCO(id,100000)),id).taxBps,500,'late check-out: last night Rs 7,000 -> 5 %');
   });
   test(T+'a night re-posted at a new rate (old line reversed) decides by the live line; a reversed line is not counted',()=>{
     let {s,id}=stay({rate:700000,nights:1});
     s=execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:800000,scope:'all',reason:'Rate fixed higher'});
     const b=bk(s,id);assert.deepEqual(live(b).map(l=>l.amount),[800000]);
-    assert.equal(last(execute(s,'reception',LCO(id,100000)),id).taxBps,1800);
+    assert.equal(last(execute(withRate(s,id,100000),'reception',LCO(id,100000)),id).taxBps,1800,'fixture: a booking rate of Rs 1,000 would say 5 %; the POSTED night decides');
     // the other way: Rs 8,000 re-posted at Rs 7,000: the reversed Rs 8,000 line must not be added to the live Rs 7,000 one (that would read 15,000 = 18 %)
     let d=stay({rate:800000,nights:1});d.s=execute(d.s,'owner',{type:'STAY_RATE_CHANGE',booking:d.id,rate:700000,scope:'all',reason:'Rate fixed lower'});
     assert.deepEqual(live(bk(d.s,d.id)).map(l=>l.amount),[700000]);
     assert.equal(last(execute(d.s,'reception',LCO(d.id,100000)),d.id).taxBps,500);
+    assert.equal(last(execute(withRate(d.s,d.id,900000),'reception',LCO(d.id,100000)),d.id).taxBps,500,'fixture: a booking rate of Rs 9,000 would say 18 %; the posted live line decides');
+  });
+
+  test(T+'[audit 2] a bundled meal-plan night (Rs 7,300 + CP Rs 300 = 18 % composite) gives the charge the NIGHT\'s 18 %, not 5 % on the Rs 7,300 room tariff',()=>{
+    const {s,id}=stay({rate:730000,nights:1,plan:'CP'});
+    const night=live(bk(s,id))[0];assert.deepEqual([night.amount,night.taxBps],[730000,1800],'the night itself is at the composite slab');
+    assert.equal(last(execute(s,'reception',LCO(id,100000)),id).taxBps,1800);assert.equal(last(execute(s,'reception',UPG(id,100000)),id).taxBps,1800);
+    const plain=stay({rate:730000,nights:1});assert.equal(last(execute(plain.s,'reception',LCO(plain.id,100000)),plain.id).taxBps,500,'control: the same room without the plan is 5 %');
+  });
+  test(T+'[audit 3] early departure: a 3-night stay leaves after night 1 -> the late check-out takes night 1 (the night actually departed), not the planned last night',()=>{
+    const {s:s0,id}=stay({rate:700000,nights:3});
+    const s=structuredClone(s0);for(const l of bk(s,id).lines)if(l.kind==='room'&&l.date===s.date){l.amount=800000;l.taxBps=1800;} // night 1 Rs 8,000, nights 2-3 Rs 7,000
+    assert.equal(last(execute(later(s,1),'reception',LCO(id,100000)),id).taxBps,1800,'recorded on day 2: night 1 = 18 %');
+    assert.equal(last(execute(later(s,3),'reception',LCO(id,100000)),id).taxBps,500,'control: on the planned departure day the last night (Rs 7,000) = 5 %');
+  });
+  test(T+'[audit 3] a night not posted yet takes the stay rate + the bundled add-on through the dated rule (a Rs 7,300 CP night is 18 %); a posted night wins over the headline rate',()=>{
+    const a=stay({rate:730000,nights:1,plan:'CP',post:false});
+    assert.equal(live(bk(a.s,a.id)).length,0);assert.equal(last(execute(a.s,'reception',UPG(a.id,100000)),a.id).taxBps,1800,'unposted CP night: 7,300 + 300 = 18 %');
+    const b=stay({rate:730000,nights:1,post:false});assert.equal(last(execute(b.s,'reception',UPG(b.id,100000)),b.id).taxBps,500,'unposted, no plan: 5 %');
+  });
+  test(T+'[audit 1, blocker] a live paid late check-out IS the late-check-out decision: check-out past due-out asks for no half-day and posts none; reversed, it is asked again; a manual half-day is refused with the lane\'s words',()=>{
+    const {s:s0,id}=stay({rate:190476,nights:1});
+    const out=addDays(s0.date,1),late=structuredClone(s0);late.date=out;late.clock=out+'T19:30';
+    let s=execute(late,'reception',LCO(id,100000)); // 19:30 -> LCO2, paid
+    const pay=x=>execute(x,'owner',{type:'PAYMENT',id,amount:totals(bk(x,id)).balance,method:'Cash'});
+    // control: the same stay with no paid LCO is refused at check-out until a decision is given
+    const c=pay(late);assert.match(msgOf(()=>execute(c,'owner',{type:'CHECKOUT',id})),/past the due-out time/);
+    s=pay(s);const done=execute(s,'owner',{type:'CHECKOUT',id});
+    assert.equal(bk(done,id).status,'Departed');assert.equal(bk(done,id).lines.some(l=>l.id===M.deskLateLineId(id)),false,'no half-day posted');
+    assert.equal(lines(done,id,/^LCO2/).length,1);
+    assert.equal(msgOf(()=>execute(s,'owner',{type:'STAY_LATE_CHARGE',id,charge:'half-day'})),M.MD_LCO_PAID_MSG);
+    // reversed: the paid LCO no longer decides
+    let r=execute(late,'reception',LCO(id,100000));const lco=last(r,id);
+    r=execute(r,'reception',{type:'CORRECTION_REQUEST',id,lineId:lco.id,reason:'Guest left on time'});r=execute(r,'owner',{type:'APPROVAL',id:r.approvals.at(-1).id,approve:true});
+    assert.ok(bk(r,id).lines.some(l=>l.reversalOf===lco.id),'the LCO line is reversed');
+    r=pay(r);assert.match(msgOf(()=>execute(r,'owner',{type:'CHECKOUT',id})),/past the due-out time/,'asked again');
+    r=pay(execute(r,'owner',{type:'STAY_LATE_CHARGE',id,charge:'half-day'}));assert.equal(bk(execute(r,'owner',{type:'CHECKOUT',id}),id).status,'Departed','the half-day can now be chosen and paid');
+  });
+  test(T+'[audit 4] the half-day guard ignores a REVERSED half-day line (same as the server) and is tested through the real desk command, not an injected line',()=>{
+    const {s:s0,id}=stay({rate:190476,nights:1});
+    const out=addDays(s0.date,1),late=structuredClone(s0);late.date=out;late.clock=out+'T19:30';
+    let s=execute(late,'reception',{type:'STAY_LATE_CHARGE',id,charge:'half-day'});
+    assert.ok(bk(s,id).lines.some(l=>l.id===M.deskLateLineId(id)),'the desk posted the half-day');
+    assert.equal(msgOf(()=>execute(s,'reception',LCO(id,5000))),M.MD_LCO_HALF_DAY_MSG);
+    const half=bk(s,id).lines.find(l=>l.id===M.deskLateLineId(id));
+    s=execute(s,'reception',{type:'CORRECTION_REQUEST',id,lineId:half.id,reason:'Charged by mistake'});s=execute(s,'owner',{type:'APPROVAL',id:s.approvals.at(-1).id,approve:true});
+    assert.ok(bk(s,id).lines.some(l=>l.reversalOf===half.id));
+    assert.equal(last(execute(s,'reception',LCO(id,5000)),id).amount,5000,'the half-day is reversed: a paid late check-out is allowed again');
   });
 
   // ───────── capped night, split folio routing, D7 ─────────
@@ -89,10 +140,12 @@ export async function register({test,M,assert}){
     assert.deepEqual([l.amount,l.taxBps,M.lineTax(l),l.folio],[100000,1800,18000,'A']);
     assert.equal(500000*500/10000,25000);assert.equal(M.gstForRoomNight(r,r.date,500000).bps,500,'the cap part alone would be 5 %: that is NOT what decides');
     assert.equal(last(execute(s,'reception',UPG(id,100000)),id).taxBps,1800);
+    assert.equal(last(execute(withRate(s,id,500000),'reception',LCO(id,100000)),id).taxBps,1800,'fixture: a booking rate equal to the cap (Rs 5,000 = 5 %) must not decide');
   });
   test(T+'capped night below the slab on its pair sum stays 5 % even though one share is smaller: Rs 7,000 night, Rs 3,000 cap',()=>{
     const {s,id}=stay({rate:700000,cap:300000,nights:1});
     assert.equal(last(execute(s,'reception',LCO(id,100000)),id).taxBps,500);
+    assert.equal(last(execute(withRate(s,id,900000),'reception',LCO(id,100000)),id).taxBps,500,'fixture: a booking rate of Rs 9,000 must not decide');
   });
   test(T+'split folio: the charge follows the EXTRAS route (not the room route): room to company B, extras default to guest A; with extras routed to B it lands on B',()=>{
     const a=stay({rate:300000,cap:undefined,extras:false,nights:1});

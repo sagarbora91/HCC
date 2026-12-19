@@ -102,13 +102,86 @@ public sealed class Sf3LcoUpgTests
         await Wire.CommandAsync<ShiftResult>(staff.Reception, "OpenShift", new OpenShiftRequest(till.TillId, 500000), Ct);
         await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(st.FolioA, "payment", "Cash", f.Totals.BalancePaise, null, till.TillId), Ct);
         await Wire.CommandAsync<CheckoutStayResult>(staff.Reception, "CheckoutStay", new CheckoutStayRequest(st.CheckIn.StayId, st.CheckIn.StayVersion), Ct);
-        await Wire.CommandAsync<Hcc.Contracts.Invoices.IssueInvoiceResult>(staff.Reception, "IssueInvoice", new Hcc.Contracts.Invoices.IssueInvoiceRequest("folio", st.FolioA), Ct);
+        var issued = await Wire.CommandAsync<Hcc.Contracts.Invoices.IssueInvoiceResult>(staff.Reception, "IssueInvoice", new Hcc.Contracts.Invoices.IssueInvoiceRequest("folio", st.FolioA), Ct);
         var inv = $"FROM ivc.invoice_line l JOIN ivc.invoice i ON i.invoice_id = l.invoice_id WHERE i.source_kind = 'folio' AND i.source_id = {st.FolioA} AND l.description LIKE 'UPG%'";
         Assert.Equal(1L, await LongAsync(s, $"SELECT COUNT(*) FROM ivc.invoice WHERE source_kind = 'folio' AND source_id = {st.FolioA}"));
         Assert.Equal((190_476L, 500L, 4_762L, 4_762L, 9_524L), (await LongAsync(s, $"SELECT l.taxable_paise {inv}"), await LongAsync(s, $"SELECT l.tax_bps {inv}"),
             await LongAsync(s, $"SELECT l.cgst_paise {inv}"), await LongAsync(s, $"SELECT l.sgst_paise {inv}"), await LongAsync(s, $"SELECT l.tax_paise {inv}")));
         Assert.Equal("996311", (string)(await s.ScalarAsync($"SELECT l.sac {inv}", Ct))!);
         Assert.Equal(1L, await LongAsync(s, $"SELECT COUNT(*) {inv}")); // once on the document
+        // a credit note naming the line takes the line's own rate: Rs 500.00 of the upgrade at 5 % = Rs 25.00 tax (CGST 12.50 + SGST 12.50)
+        var cn = await Wire.CommandAsync<Hcc.Contracts.Invoices.CreditNoteRequestResult>(staff.Owner, "RequestCreditNote",
+            new Hcc.Contracts.Invoices.RequestCreditNoteRequest(issued.InvoiceId, "lines", "Upgrade part-refund (test)", Lines: [new Hcc.Contracts.Invoices.CreditLineRequest(0, 50_000, line.ChargeId)]), Ct);
+        Assert.Equal("Issued", cn.Outcome);
+        var cnl = $"FROM ivc.credit_note_line WHERE credit_note_id = {cn.CreditNoteId}";
+        Assert.Equal((500L, 50_000L, 2_500L, 1_250L, 1_250L), (await LongAsync(s, $"SELECT tax_bps {cnl}"), await LongAsync(s, $"SELECT taxable_paise {cnl}"), await LongAsync(s, $"SELECT tax_paise {cnl}"),
+            await LongAsync(s, $"SELECT cgst_paise {cnl}"), await LongAsync(s, $"SELECT sgst_paise {cnl}")));
+    }
+
+    [Fact]
+    public async Task SF3_LCOUPG_a_discount_naming_the_upgrade_line_takes_the_lines_own_5_percent_and_links_to_it()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "215", 190_476);
+        await UpgradeAsync(staff, st, 190_476);
+        var line = await UpsellLineAsync(staff, st.FolioA, "UPG");
+        var f = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct);
+        var r = await Wire.CommandAsync<AdjustmentResult>(staff.Owner, "RequestAdjustment", new RequestAdjustmentRequest("discount", st.FolioA, null, 40_000, "Goodwill (test)", f.Version, line.ChargeId), Ct);
+        Assert.Equal(-40_000L, await LongAsync(s, $"SELECT amount_paise FROM bill.charge WHERE charge_id = {r.ChargeId}"));
+        Assert.Equal((500L, -2_000L, line.ChargeId), (await LongAsync(s, $"SELECT tax_bps FROM bill.charge WHERE charge_id = {r.ChargeId}"), await LongAsync(s, $"SELECT tax_paise FROM bill.charge WHERE charge_id = {r.ChargeId}"),
+            await LongAsync(s, $"SELECT adjusts_charge_id FROM bill.charge WHERE charge_id = {r.ChargeId}")));
+    }
+
+    private async Task<(CheckoutStayResult? Done, string? Refusal)> TryCheckoutAsync(HccServer s, EndToEndTests.Staff staff, Stay st)
+    {
+        var till = await s.CountAsync("SELECT COUNT(*) FROM pay.till", Ct) == 0 ? await Wire.CommandAsync<TillResult>(staff.Owner, "CreateTill", new CreateTillRequest("FD-1", "Front desk"), Ct) : null;
+        var f = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct);
+        if (till is not null) await Wire.CommandAsync<ShiftResult>(staff.Reception, "OpenShift", new OpenShiftRequest(till.TillId, 500000), Ct);
+        var tillId = till?.TillId ?? await s.CountAsync("SELECT TOP 1 till_id FROM pay.till", Ct);
+        if (f.Totals.BalancePaise > 0) await Wire.CommandAsync<ReceiptResult>(staff.Reception, "RecordReceipt", new RecordReceiptRequest(st.FolioA, "payment", "Cash", f.Totals.BalancePaise, null, tillId), Ct);
+        using var resp = await Wire.PostAsync(staff.Reception, "/commands/CheckoutStay", new CheckoutStayRequest(st.CheckIn.StayId, st.CheckIn.StayVersion, Desk: true), Wire.NewKey("co"), Ct);
+        var text = await resp.Content.ReadAsStringAsync(Ct);
+        if (resp.IsSuccessStatusCode) return (System.Text.Json.JsonSerializer.Deserialize<CheckoutStayResult>(text, HccServer.Json), null);
+        return (null, System.Text.Json.JsonSerializer.Deserialize<ErrorResponse>(text, HccServer.Json)!.Message);
+    }
+
+    [Fact]
+    public async Task SF3_LCOUPG_a_live_paid_late_checkout_IS_the_late_decision_check_out_asks_for_no_half_day_and_posts_none_a_manual_half_day_is_refused_with_the_lane_words()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        // the stay was due out on 25 Oct 2026; the server clock is later, so the stay is past due-out + grace
+        var control = await OpenAsync(s, staff, "201", 190_476);
+        var (none, asked) = await TryCheckoutAsync(s, staff, control);
+        Assert.Null(none);
+        Assert.Contains("past the due-out time", asked, StringComparison.Ordinal); // control: with no paid late check-out the half-day decision is asked
+        var st = await OpenAsync(s, staff, "215", 190_476);
+        await LateAsync(staff, st, 100_000);
+        var refused = await Wire.CommandFailsAsync(staff.Reception, "PostLateCheckoutCharge", new LateCheckoutChargeRequest(st.CheckIn.StayId, st.CheckIn.StayVersion, "half-day"), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("This stay already has a paid late check-out charge. A half-day charge would bill the same lateness twice.", refused.Message);
+        var (done, why) = await TryCheckoutAsync(s, staff, st);
+        Assert.True(done is not null, why);
+        Assert.Equal(0, await CountLinesAsync(s, st.ReservationId, "Late check-out · half day"));
+        Assert.Equal(1, await CountLinesAsync(s, st.ReservationId, "LCO2"));
+    }
+
+    [Fact]
+    public async Task SF3_LCOUPG_a_reversed_paid_late_checkout_no_longer_decides_check_out_asks_for_the_half_day_again()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "201", 190_476);
+        await LateAsync(staff, st, 100_000);
+        var lco = await UpsellLineAsync(staff, st.FolioA, "LCO2");
+        var f = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct);
+        var req = await Wire.CommandAsync<AdjustmentResult>(staff.Reception, "RequestAdjustment", new RequestAdjustmentRequest("correction", st.FolioA, lco.ChargeId, lco.AmountPaise, "Guest left on time (test)", f.Version), Ct);
+        if (req.ApprovalId is not null)
+            await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(req.ApprovalId.Value, true, null, req.ApprovalVersion!), Ct);
+        Assert.True(await s.CountAsync($"SELECT COUNT(*) FROM bill.charge WHERE reverses_charge_id = {lco.ChargeId}", Ct) == 1, "the LCO line is reversed");
+        var (none, asked) = await TryCheckoutAsync(s, staff, st);
+        Assert.Null(none);
+        Assert.Contains("past the due-out time", asked, StringComparison.Ordinal);
     }
 
     private static async Task<long> LongAsync(HccServer s, string sql) => Convert.ToInt64(await s.ScalarAsync(sql, Ct), CultureInfo.InvariantCulture);

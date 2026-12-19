@@ -39,7 +39,7 @@ public sealed class LcoUpgLedgerTests(AccountingDb db) : IClassFixture<Accountin
         Assert.True(await db.ProjectAsync() >= 1);
         var day = await db.Queries.DayAsync(db.As("ACC"), D, Ct);
         Assert.Equal([("1100", 200_000L, 0L), ("4100", 0L, 190_476L), ("2110", 0L, 4_762L), ("2120", 0L, 4_762L)],
-            day.Vouchers.Single(v => v.Sub == "service").Entries.Select(e => (e.Account, e.DebitPaise, e.CreditPaise)));
+            day.Vouchers.Single(v => v.Sub == "service" && v.Entries.Any(e => e.Account == "4100" && e.CreditPaise == 190_476)).Entries.Select(e => (e.Account, e.DebitPaise, e.CreditPaise)));
         var tb = await db.Queries.TrialBalanceAsync(db.As("MGR"), D, cumulative: false, Ct);
         Assert.True(tb.Balanced);
         var now = tb.Rows.ToDictionary(r => r.Account, r => (r.DebitPaise, r.CreditPaise));
@@ -49,12 +49,12 @@ public sealed class LcoUpgLedgerTests(AccountingDb db) : IClassFixture<Accountin
         Assert.Equal((0L, 4_762L), Move("2110"));
         Assert.Equal((0L, 4_762L), Move("2120"));
         Assert.Equal((0L, 0L), Move("4000")); // the room revenue ledger did not move
-        Assert.Equal(1, day.Vouchers.Count(v => v.Sub == "service"));
+        Assert.Equal(1, day.Vouchers.Count(v => v.Sub == "service" && v.Entries.Any(e => e.Account == "4100" && e.CreditPaise == 190_476)));
         Assert.All(day.Vouchers, v => Assert.True(v.Balanced, v.Number));
     }
 
     [Fact]
-    public async Task SF3_LCOUPG_the_upgrade_on_an_18_percent_night_books_CGST_SGST_of_9000_each_and_a_late_checkout_on_a_night_not_posted_yet_with_no_agreed_rate_is_refused()
+    public async Task SF3_LCOUPG_the_upgrade_on_an_18_percent_night_books_CGST_SGST_of_9000_each_and_so_does_the_late_checkout_on_the_night_departed()
     {
         var f = await db.NewFolioAsync(ratePaise: 800_000);
         await db.SetBusinessDateAsync(Y);
@@ -65,8 +65,11 @@ public sealed class LcoUpgLedgerTests(AccountingDb db) : IClassFixture<Accountin
         await db.ProjectAsync();
         var service = (await db.Queries.DayAsync(db.As("ACC"), D, Ct)).Vouchers.Where(v => v.Sub == "service").Single(v => v.Entries.Any(e => e.Account == "4100" && e.CreditPaise == 100_000));
         Assert.Equal([("1100", 118_000L, 0L), ("4100", 0L, 100_000L), ("2110", 0L, 9_000L), ("2120", 0L, 9_000L)], service.Entries.Select(e => (e.Account, e.DebitPaise, e.CreditPaise)));
-        // the late check-out belongs to the last night (25 Oct), which is not posted and has no agreed rate in this fixture: refused, nothing booked
-        var refused = await Assert.ThrowsAsync<Hcc.Domain.Errors.HccException>(() => PostUpsellAsync(f, "LCO2", 100_000));
-        Assert.Equal("This stay has no agreed rate for that night. Amend the reservation to price it.", refused.Message);
+        // the late check-out belongs to the night actually departed (the business date is 24 Oct: night 23 Oct, posted at the same Rs 8,000 = 18 %): it books the same way
+        await PostUpsellAsync(f, "LCO2", 100_000);
+        await db.ProjectAsync();
+        var vouchers = (await db.Queries.DayAsync(db.As("ACC"), D, Ct)).Vouchers.Where(v => v.Sub == "service" && v.Entries.Any(e => e.Account == "4100" && e.CreditPaise == 100_000)).ToList();
+        Assert.Equal(2, vouchers.Count);
+        Assert.All(vouchers, v => Assert.Equal([("1100", 118_000L, 0L), ("4100", 0L, 100_000L), ("2110", 0L, 9_000L), ("2120", 0L, 9_000L)], v.Entries.Select(e => (e.Account, e.DebitPaise, e.CreditPaise))));
     }
 }

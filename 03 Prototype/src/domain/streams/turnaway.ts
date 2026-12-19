@@ -8,6 +8,7 @@ import {customerIndex} from './customers';
 import {MEAS_ALLOWANCE_DEFAULTS} from '../../fixtures/ext/meas-desk';
 import {nights,addDays} from '../money';
 import {gstForRoomNight} from '../gst';
+import {catPlanNightLine} from './catalogue';
 
 /** Switch keys of the desk captures (contract §1.2). */
 export const MD_KEY={turnaway:'meas.daily.regrets',walked:'meas.rev.overbooking',allowance:'meas.daily.adjustments',extra:'meas.guest.upsell',preference:'meas.guest.preferences'} as const;
@@ -38,6 +39,7 @@ export function mdFeeDefault(s:State,item:MdItemCode):number|undefined{
 }
 export const MD_NO_FEE_UPG='Enter the upgrade charge in paise. No default fee is set in Master configuration › Front desk, so the amount must be typed.';
 export const MD_NO_FEE_LCO='Enter the late check-out charge in paise. No default fee is set in Master configuration › Front desk, so the amount must be typed.';
+export const MD_LCO_PAID_MSG='This stay already has a paid late check-out charge. A half-day charge would bill the same lateness twice.';
 export const MD_LCO_HALF_DAY_MSG='This stay already has the late check-out half-day charge. A second late check-out charge would bill the same lateness twice.';
 export const mdSettingDefs=[
   {key:MD_FEE_KEY.UPG,label:'Paid upgrade fee (default)',type:'money' as const,money:true,min:1,max:10000000,unit:'₹ before GST',effective:'immediate' as const,
@@ -47,21 +49,24 @@ export const mdSettingDefs=[
     help:'Leave empty until the owner decides. When empty the desk types the amount at posting; when set it is offered as the amount. The GST is the room slab of the stay, never 18 %.',
     affects:'The amount offered on the Upgrade / late check-out form; lines already posted are unchanged.'},
 ];
-/** The night a paid charge belongs to. Late check-out: the night being departed (the last night of the stay). Upgrade: the night of the stay it is charged for = the current business night (clamped into the stay; a booking not yet arrived: its first night). */
+/** The night a paid charge belongs to. Late check-out: the night actually departed = the earlier of the last planned night and the night before the business date (an early departure is not the planned last night), never before arrival.
+ *  Upgrade: the current business night, clamped into the stay (a booking not yet arrived: its first night). Server twin: MeasUpsellRules.Night. */
 export function mdUpsellNight(s:State,b:Pick<Booking,'arrival'|'departure'>,item:MdItemCode):string{
   const last=addDays(b.departure,-1),lastNight=last<b.arrival?b.arrival:last;
-  if(item!=='UPG')return lastNight;
+  if(item!=='UPG'){const departed=addDays(s.date,-1),n=departed<lastNight?departed:lastNight;return n<b.arrival?b.arrival:n;}
   const d=s.date<b.arrival?b.arrival:s.date;return d>lastNight?lastNight:d;
 }
-/** The unit tariff of a night: the live room lines of that date summed (a capped night = company share + guest share = the whole night, SF2B-CAP); a night not posted yet: the stay's rate. */
-export function mdNightTariff(b:Booking,night:string):number{
+/** The slab the NIGHT ITSELF was taxed at: its live room line(s) (a capped pair carries the full-night slab on both lines, a bundled meal plan the composite slab, a re-posted night its new slab); the tariff is their sum.
+ *  A night not posted yet is priced as posting would: the stay's rate plus the bundled plan add-on, through the dated room rule. Server twin: MeasUpsellRules.NightSlab + BillingService.PostUpsellChargeAsync. */
+export function mdNightSlab(s:State,b:Booking,night:string):{tariff:number;bps:number}{
   const live=b.lines.filter(l=>l.kind==='room'&&l.date===night&&!l.reversalOf&&!l.planCode&&!b.lines.some(r=>r.reversalOf===l.id));
-  return live.length?live.reduce((a,l)=>a+l.amount,0):b.rate;
+  if(live.length)return {tariff:live.reduce((a,l)=>a+l.amount,0),bps:[...live].sort((x,y)=>y.amount-x.amount)[0].taxBps};
+  const plan=catPlanNightLine(s,b,night),tariff=b.rate+(plan?.planBundled?plan.amount:0);
+  return {tariff,bps:gstForRoomNight(s,night,tariff).bps};
 }
-/** GST slab of the charge: the dated room rule (gstForRoomNight, DEC-069) on the tariff of that night. */
+/** GST slab of the charge: the night's own slab (mdNightSlab, DEC-069). */
 export function mdUpsellSlab(s:State,b:Booking,item:MdItemCode):{night:string;tariff:number;bps:number}{
-  const night=mdUpsellNight(s,b,item),tariff=mdNightTariff(b,night);
-  return {night,tariff,bps:gstForRoomNight(s,night,tariff).bps};
+  const night=mdUpsellNight(s,b,item);return {night,...mdNightSlab(s,b,night)};
 }
 
 export const mdSlice=(s:State):MeasState=>s.measX??{};

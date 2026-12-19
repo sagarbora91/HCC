@@ -3,6 +3,7 @@ using Hcc.Application.Billing;
 using Hcc.Application.Commands;
 using Hcc.Application.Groups;
 using Hcc.Application.Meas;
+using Hcc.Application.Reservations;
 using Hcc.Billing.Tests.Harness;
 using Hcc.Contracts;
 using Hcc.Contracts.Billing;
@@ -33,9 +34,21 @@ public class LcoUpgSqlTests(BillingDb db) : IClassFixture<BillingDb>
             Task.FromResult(new CompanyExposure(Paise.Zero, Paise.Zero, Paise.Zero, []));
     }
 
+    private sealed class FakeBundle(long addOn) : IRoomNightBundle
+    {
+        public Task<Paise> BundledAddOnAsync(ICommandTransaction tx, long folioId, DateOnly serviceDate, CancellationToken ct = default) => Task.FromResult(new Paise(addOn));
+    }
+
+    /// <summary>A per-night agreed rate (inv.reservation_night in production); a night not in the table has none.</summary>
+    private sealed class FakeAgreed(Dictionary<DateOnly, long> rates) : IAgreedNightRateSource
+    {
+        public Task<Hcc.Application.Reservations.AgreedNight?> GetAsync(ICommandTransaction tx, int propertyId, long reservationId, DateOnly night, CancellationToken ct = default) =>
+            Task.FromResult<Hcc.Application.Reservations.AgreedNight?>(rates.TryGetValue(night, out var r) ? new Hcc.Application.Reservations.AgreedNight(reservationId, night, r, 0, 0) : null);
+    }
+
     private sealed record Rig(SplitFolioService Folios, BillingService Billing);
 
-    private Rig NewRig(long limit = 900_000_000)
+    private Rig NewRig(long limit = 900_000_000, long bundle = 0, Dictionary<DateOnly, long>? agreed = null)
     {
         var cf = new SqlConnectionFactory(db.Options);
         var billingStore = new SqlBillingStore(cf);
@@ -43,7 +56,7 @@ public class LcoUpgSqlTests(BillingDb db) : IClassFixture<BillingDb>
         var guard = new LimitGuard(limit);
         var store = new SqlSplitFolioStore(cf, billingStore, guard);
         var mover = new FolioChargeMoveService(db.Runner, db.Policy, store, billingStore, db.Clock, gst);
-        var billing = new BillingService(db.Runner, billingStore, db.Policy, db.Stays, new Hcc.Application.Tax.GstRateResolver(gst), db.Clock, gst, lf: new LfApprovalDecisions([mover]), split: store, credit: guard);
+        var billing = new BillingService(db.Runner, billingStore, db.Policy, db.Stays, new Hcc.Application.Tax.GstRateResolver(gst), db.Clock, gst, lf: new LfApprovalDecisions([mover]), split: store, credit: guard, bundles: bundle > 0 ? new FakeBundle(bundle) : null, agreed: agreed is null ? null : new FakeAgreed(agreed));
         return new Rig(new SplitFolioService(db.Runner, db.Policy, store, db.Clock), billing);
     }
 
@@ -55,9 +68,10 @@ public class LcoUpgSqlTests(BillingDb db) : IClassFixture<BillingDb>
         """, ("@p", SqlDbType.Int, db.PropertyId), ("@n", SqlDbType.NVarChar, "Upsell Co " + Guid.NewGuid().ToString("N")[..6]));
 
     /// <summary>A one-night in-house stay at <paramref name="rate"/> with its night posted; a company folio B (room, optionally extras) with <paramref name="cap"/> when <paramref name="company"/>.</summary>
-    private async Task<(long Rid, long FolioA, long FolioB)> StayAsync(Rig rig, long rate, bool company = false, long? cap = null, bool extras = false)
+    private async Task<(long Rid, long FolioA, long FolioB)> StayAsync(Rig rig, long rate, bool company = false, long? cap = null, bool extras = false, int nights = 1, bool postNight = true, long? reservationRate = null)
     {
-        var (rid, fa) = await db.NewFolioAsync("InHouse", BillingDb.Day, BillingDb.Day.AddDays(1));
+        var (rid, fa) = await db.NewFolioAsync("InHouse", BillingDb.Day, BillingDb.Day.AddDays(nights));
+        if (reservationRate is { } rr) await db.LongAsync("UPDATE inv.reservation SET nightly_rate_paise = @n OUTPUT INSERTED.reservation_id WHERE reservation_id = @r;", ("@n", SqlDbType.BigInt, rr), ("@r", SqlDbType.BigInt, rid));
         db.Stays[rid] = (fa, rate);
         long fb = 0;
         if (company)
@@ -66,7 +80,7 @@ public class LcoUpgSqlTests(BillingDb db) : IClassFixture<BillingDb>
             fb = (await rig.Folios.OpenAsync(Ctx(SplitFolioService.OpOpen), new OpenFolioRequest(rid, "company", co, null, null, null, extras ? ["room", "extras"] : ["room"], "Company pays", cap), Ct)).Value.FolioId;
         }
 
-        await rig.Billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid, BillingDb.Day), Ct);
+        if (postNight) await rig.Billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid, BillingDb.Day), Ct);
         return (rid, fa, fb);
     }
 
@@ -123,7 +137,7 @@ public class LcoUpgSqlTests(BillingDb db) : IClassFixture<BillingDb>
     public async Task SF3_LCOUPG_capped_night_the_pair_sum_800000_decides_18_percent_and_the_charge_goes_to_folio_A_the_extras_route()
     {
         var rig = NewRig();
-        var (rid, fa, fb) = await StayAsync(rig, 800_000, company: true, cap: 500_000);
+        var (rid, fa, fb) = await StayAsync(rig, 800_000, company: true, cap: 500_000, reservationRate: 500_000); // the reservation's headline rate would say 5 %: only the posted pair (800,000) gives 18 %
         var p = await PostAsync(rig, rid, "LCO2", 100_000);
         Assert.Equal((800_000L, 1800, 18_000L, fa), (p.TariffPaise, p.TaxBps, p.TaxPaise, p.FolioId));
         Assert.NotEqual(fb, (await RowAsync(p.ChargeId)).Folio);
@@ -158,5 +172,57 @@ public class LcoUpgSqlTests(BillingDb db) : IClassFixture<BillingDb>
         Assert.Equal(HccErrorCode.FORBIDDEN, (await Assert.ThrowsAsync<HccException>(() => PostAsync(rig, rid, "LCO2", 5_000, Who.Housekeeper))).Code);
         Assert.Equal(HccErrorCode.VALIDATION, (await Assert.ThrowsAsync<HccException>(() => PostAsync(rig, rid, "LCO2", 0))).Code);
         Assert.Equal(0L, await db.LongAsync("SELECT COUNT(*) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = @r AND c.label LIKE 'LCO2%'", ("@r", SqlDbType.BigInt, rid)));
+    }
+
+    [Fact]
+    public async Task SF3_LCOUPG_audit2_a_bundled_plan_night_is_taxed_at_18_percent_and_so_is_the_charge_not_5_percent_on_the_room_tariff()
+    {
+        var rig = NewRig(bundle: 60_000);
+        var (rid, _, _) = await StayAsync(rig, 730_000);
+        Assert.Equal(1800, (await RoomRowAsync(rid)).Bps); // 7,300 + 600 = 7,900 > 7,500: the night itself is at the composite slab
+        var p = await PostAsync(rig, rid, "LCO2", 100_000);
+        Assert.Equal((1800, 18_000L, 730_000L), (p.TaxBps, p.TaxPaise, p.TariffPaise));
+        var plain = NewRig();
+        var (rid2, _, _) = await StayAsync(plain, 730_000);
+        Assert.Equal(500, (await PostAsync(plain, rid2, "LCO2", 100_000)).TaxBps); // control: no plan = 5 %
+    }
+
+    private async Task<(int Bps, long Amount)> RoomRowAsync(long rid)
+    {
+        await using var conn = await new SqlConnectionFactory(db.Options).OpenAsync(Ct);
+        await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("SELECT TOP 1 c.tax_bps, c.amount_paise FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = @r AND c.kind = 'room' ORDER BY c.charge_id", conn);
+        cmd.Parameters.Add("@r", SqlDbType.BigInt).Value = rid;
+        await using var rd = await cmd.ExecuteReaderAsync(Ct);
+        Assert.True(await rd.ReadAsync(Ct));
+        return (rd.GetInt32(0), rd.GetInt64(1));
+    }
+
+    [Fact]
+    public async Task SF3_LCOUPG_audit3_early_departure_takes_the_night_actually_departed_not_the_planned_last_night()
+    {
+        var rig = NewRig();
+        // booked 3 nights at Rs 8,000 (18 %); only night 1 is posted; the guest leaves on day 2: business date = day 2
+        var (rid, _, _) = await StayAsync(rig, 800_000, nights: 3, reservationRate: 100_000);
+        try
+        {
+            await db.SetBusinessDateAsync(BillingDb.Day.AddDays(1));
+            var p = await PostAsync(rig, rid, "LCO2", 100_000);
+            Assert.Equal((BillingDb.Day, 1800, 800_000L), (p.Night, p.TaxBps, p.TariffPaise)); // the planned last night (day 3) is not posted: the old rule would price it at the headline Rs 1,000 = 5 %, or refuse
+        }
+        finally { await db.SetBusinessDateAsync(BillingDb.Day); }
+    }
+
+    [Fact]
+    public async Task SF3_LCOUPG_audit3_a_night_not_posted_yet_uses_that_nights_agreed_rate_plus_the_bundled_add_on_not_the_headline_rate()
+    {
+        var agreed = new Dictionary<DateOnly, long> { [BillingDb.Day] = 730_000 };
+        var rig = NewRig(bundle: 60_000, agreed: agreed);
+        var (rid, _, _) = await StayAsync(rig, 100_000, nights: 2, postNight: false, reservationRate: 100_000); // headline Rs 1,000 would say 5 %
+        var p = await PostAsync(rig, rid, "UPG", 100_000);
+        Assert.Equal((BillingDb.Day, 1800, 730_000L), (p.Night, p.TaxBps, p.TariffPaise)); // 7,300 + 600 = 7,900 > 7,500
+        var none = NewRig();
+        var (rid2, _, _) = await StayAsync(none, 100_000, nights: 2, postNight: false);
+        var e = await Assert.ThrowsAsync<HccException>(() => PostAsync(none, rid2, "UPG", 100_000));
+        Assert.Equal((HccErrorCode.INVALID_TRANSITION, "This stay has no agreed rate for that night. Amend the reservation to price it."), (e.Code, e.Message));
     }
 }

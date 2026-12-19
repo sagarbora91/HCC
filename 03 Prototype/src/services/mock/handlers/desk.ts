@@ -5,9 +5,10 @@ import type {Booking,FormC} from '../../../domain/types';
 import {guestById} from '../../../domain/streams/guests';
 import {gstForRoomNight} from '../../../domain/gst';
 import {money} from '../../../domain/money';
+import {MD_LCO_PAID_MSG} from '../../../domain/streams/turnaway'; // SF3-B2
 import {
   deskPurposeProblem,deskPurposeRequired,deskVehicleOf,deskFormCNeeded,deskFormCValidate,deskFormCClean,deskIsForeign,deskDefaultBasis,
-  stayLateCheckout,deskLateLineId,deskLateWaivedId,deskLateDecided,stayDueOut,deskFormCRequired,deskBasis,
+  stayLateCheckout,deskPaidLateLive,deskLateLineId,deskLateWaivedId,deskLateDecided,stayDueOut,deskFormCRequired,deskBasis,
 } from '../../../domain/streams/desk-fields';
 
 const BASIS=['fixed','24h'];
@@ -86,6 +87,7 @@ export const handlers:Record<string,Handler>={
   STAY_LATE_CHARGE:k=>{
     const {s,cmd}=k;k.req('checkout');k.open();const x=k.b();
     k.assert(x.status==='In house','This stay is not in house.','INVALID_TRANSITION');
+    k.assert(!deskPaidLateLive(x),MD_LCO_PAID_MSG,'INVALID_TRANSITION'); // SF3-B2
     k.assert(!deskLateDecided(x),'The late check-out charge is already decided for this stay.','INVALID_TRANSITION');
     k.assert(stayLateCheckout(s,x).late,'This stay is not past its due-out time.','INVALID_TRANSITION');
     const note=postLate(k,x,String(cmd.charge??''),String(cmd.reason??''));x.version++;

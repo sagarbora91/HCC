@@ -62,6 +62,9 @@ public interface IDeskFieldStore
 
     Task SetLateDecisionAsync(ICommandTransaction tx, long stayId, string decision, CancellationToken ct = default);
 
+    /// <summary>SF3-B2: a live (not reversed) PAID late check-out line (LCO1 · / LCO2 ·) is on the stay's folios: it is the stay's late-check-out decision, so check-out asks for no half-day and a half-day is refused.</summary>
+    Task<bool> PaidLateCheckoutLiveAsync(ICommandTransaction tx, long reservationId, CancellationToken ct = default) => Task.FromResult(false);
+
     /// <summary>Foreign stays arriving or staying in the range, with their Form C (own connection).</summary>
     Task<IReadOnlyList<FormCRegisterRaw>> FormCRangeAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct = default);
 }

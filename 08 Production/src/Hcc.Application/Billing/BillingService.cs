@@ -32,7 +32,7 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
     IGstRateResolver gst, TimeProvider clock, IGstChargeSnapshots? gstSnapshots = null, Closing.IBusinessDayGuard? days = null,
     ICashOutDecisions? cashOut = null, Groups.ICompanyCreditGuard? credit = null, MoneyMasters.IPaymentMethodSource? methods = null,
     IRoomNightBundle? bundles = null, Accounting.CashGuardService? cashGuard = null, ILfApprovalDecisions? lf = null,
-    IGuestCreditReceivables? guestCredit = null, ISplitFolioStore? split = null) // F8-INT: split = the stay's folios (receipt-folio rules, SF-CONTRACT §3)
+    IGuestCreditReceivables? guestCredit = null, ISplitFolioStore? split = null, Reservations.IAgreedNightRateSource? agreed = null) // F8-INT: split = the stay's folios (receipt-folio rules, SF-CONTRACT §3)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -175,10 +175,26 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
             lines.AddRange(await store.LinesAsync(tx, id, ct).ConfigureAwait(false));
         if (item != Meas.MeasUpsellRules.ItemUpgrade && Meas.MeasUpsellRules.HalfDayPosted(lines)) throw new HccException(HccErrorCode.INVALID_TRANSITION, Meas.MeasUpsellRules.HalfDayAlreadyPosted);
         var night = Meas.MeasUpsellRules.Night(item, f.BusinessDate, f.Arrival, f.Departure);
-        var tariff = Meas.MeasUpsellRules.NightTariff(lines, night)
-            ?? (await store.ReservationNightlyRateAsync(tx, reservationId, ct).ConfigureAwait(false))?.Value
-            ?? throw new HccException(HccErrorCode.INVALID_TRANSITION, "This stay has no agreed rate for that night. Amend the reservation to price it.");
-        var g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(tariff), ct).ConfigureAwait(false);
+        // the slab is the one the night itself was taxed at (its live room line(s): a capped pair and a bundled meal plan carry the full-night / composite slab); a night not posted yet is priced as
+        // PostRoomNightAsync would: the agreed rate of THAT night (the reservation's rate only when no per-night rate exists) plus the bundled add-on
+        long tariff;
+        GstRate g;
+        if (Meas.MeasUpsellRules.NightSlab(lines, night) is { } posted)
+        {
+            tariff = posted.TariffPaise;
+            g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(tariff), ct).ConfigureAwait(false);
+            if (g.Bps != posted.Bps) g = g with { Bps = posted.Bps };
+        }
+        else
+        {
+            var rate = (agreed is null ? null : (await agreed.GetAsync(tx, caller.PropertyId, reservationId, night, ct).ConfigureAwait(false))?.RatePaise)
+                ?? (await store.ReservationNightlyRateAsync(tx, reservationId, ct).ConfigureAwait(false))?.Value
+                ?? throw new HccException(HccErrorCode.INVALID_TRANSITION, "This stay has no agreed rate for that night. Amend the reservation to price it.");
+            var bundled = bundles is null ? Paise.Zero : await bundles.BundledAddOnAsync(tx, f.FolioId, night, ct).ConfigureAwait(false);
+            tariff = rate;
+            g = await gst.RoomNightAsync(tx, caller.PropertyId, night, new Paise(rate) + bundled, ct).ConfigureAwait(false);
+        }
+
         var line = new NewCharge(f.FolioId, ChargeKind.Service, f.BusinessDate, label, amount, g.Bps, GstMath.LineTax(amount, g.Bps), null, null, caller.PrincipalId, Now);
         var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, caller.PropertyId, f.ReservationId, ct).ConfigureAwait(false);
         var chargeId = await store.InsertChargeAsync(tx, line, ct).ConfigureAwait(false);

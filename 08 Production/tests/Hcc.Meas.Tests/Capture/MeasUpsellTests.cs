@@ -166,7 +166,10 @@ public sealed class MeasUpsellTests
     public void SF3_LCOUPG_night_rule_late_checkout_is_the_last_night_upgrade_is_the_business_night_clamped_into_the_stay()
     {
         var arr = new DateOnly(2026, 10, 24); var dep = new DateOnly(2026, 10, 27);
-        Assert.Equal(new DateOnly(2026, 10, 26), MeasUpsellRules.Night("LCO2", arr, arr, dep));
+        Assert.Equal(arr, MeasUpsellRules.Night("LCO2", arr, arr, dep)); // recorded on the arrival day: the night before is not in the stay, so the first night
+        Assert.Equal(arr, MeasUpsellRules.Night("LCO2", new DateOnly(2026, 10, 25), arr, dep)); // EARLY departure on 25 Oct of a stay booked to 27 Oct: the night actually departed is 24 Oct, not the planned last night
+        Assert.Equal(new DateOnly(2026, 10, 25), MeasUpsellRules.Night("LCO2", new DateOnly(2026, 10, 26), arr, dep));
+        Assert.Equal(new DateOnly(2026, 10, 26), MeasUpsellRules.Night("LCO2", new DateOnly(2026, 11, 3), arr, dep)); // overstay: still the last planned night
         Assert.Equal(new DateOnly(2026, 10, 26), MeasUpsellRules.Night("LCO1", new DateOnly(2026, 10, 27), arr, dep));
         Assert.Equal(arr, MeasUpsellRules.Night("UPG", arr, arr, dep));
         Assert.Equal(new DateOnly(2026, 10, 25), MeasUpsellRules.Night("UPG", new DateOnly(2026, 10, 25), arr, dep));
@@ -190,6 +193,22 @@ public sealed class MeasUpsellTests
         Assert.Equal(800000, MeasUpsellRules.NightTariff(reposted, d));
         var service = new PostedLine(4, ChargeKind.Service, d, "Laundry", new Paise(99999), 1800, new Paise(0), null);
         Assert.Equal(500000, MeasUpsellRules.NightTariff([Room(1, d, 500000), service], d));
+    }
+
+    private static PostedLine RoomAt(long id, DateOnly d, long amount, int bps) =>
+        new(id, ChargeKind.Room, d, "Room night", new Paise(amount), bps, new Paise(0), null);
+
+    [Fact]
+    public void SF3_LCOUPG_the_slab_is_the_one_the_night_itself_was_taxed_at_a_bundled_plan_night_a_pair_and_a_booking_rate_that_differs()
+    {
+        var d = new DateOnly(2026, 10, 24);
+        // CP stay Rs 7,000 + bundled Rs 600: the night line carries the composite 18 % although its own amount is under Rs 7,500
+        Assert.Equal((700000L, 1800), MeasUpsellRules.NightSlab([RoomAt(1, d, 700000, 1800)], d));
+        // capped pair: both lines carry the full-night slab; the tariff is their sum
+        Assert.Equal((800000L, 1800), MeasUpsellRules.NightSlab([RoomAt(1, d, 500000, 1800), RoomAt(2, d, 300000, 1800)], d));
+        Assert.Null(MeasUpsellRules.NightSlab([RoomAt(1, d, 500000, 500)], d.AddDays(1)));
+        var reposted = new[] { RoomAt(1, d, 800000, 1800), new PostedLine(9, ChargeKind.Correction, d, "rev", new Paise(-800000), 1800, new Paise(0), 1), RoomAt(10, d, 700000, 500) };
+        Assert.Equal((700000L, 500), MeasUpsellRules.NightSlab(reposted, d));
     }
 
     [Fact]
@@ -219,6 +238,7 @@ public sealed class MeasUpsellTests
         Assert.Equal(MeasUpsellRules.NoFeeUpgrade, Lit("MD_NO_FEE_UPG"));
         Assert.Equal(MeasUpsellRules.NoFeeLateCheckout, Lit("MD_NO_FEE_LCO"));
         Assert.Equal(MeasUpsellRules.HalfDayAlreadyPosted, Lit("MD_LCO_HALF_DAY_MSG"));
+        Assert.Equal(MeasUpsellRules.PaidLateAlreadyPosted, Lit("MD_LCO_PAID_MSG"));
         Assert.Contains($"UPG:'{MeasUpsellRules.UpgFeeKey}'", src);
         Assert.Contains($"LCO:'{MeasUpsellRules.LcoFeeKey}'", src);
         Assert.Contains("'Late check-out · half day'", File.ReadAllText(Path.Combine(Root(), "03 Prototype", "src", "domain", "streams", "desk-fields.ts")));

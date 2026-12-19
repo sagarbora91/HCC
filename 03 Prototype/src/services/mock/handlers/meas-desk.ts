@@ -5,7 +5,7 @@ import type {Handler,Kit} from '../commands';
 import {HccError} from '../../../domain/errors';
 import type {MeasState,TurnawayReason} from '../../../domain/streams/measure-types';
 import {MD_KEY,MD_ERR_OFF,MD_ITEMS,TURNAWAY_REASONS,mdOn,mdLeadDays,mdAllowanceReasons,mdLateCheckoutItem,mdFeeDefault,mdUpsellSlab,MD_NO_FEE_UPG,MD_NO_FEE_LCO,MD_LCO_HALF_DAY_MSG,type MdItemCode} from '../../../domain/streams/turnaway';
-import {deskLateLineId} from '../../../domain/streams/desk-fields';
+import {deskHalfDayLive} from '../../../domain/streams/desk-fields';
 import {customerIndex} from '../../../domain/streams/customers';
 import {chargeAtSlab} from './folio';
 import {money} from '../../../domain/money';
@@ -112,7 +112,7 @@ const MEAS_BOOKING_EXTRA_SET:Handler=k=>{
       }else{
         const amount=cmd.amount===undefined||cmd.amount===null?mdFeeDefault(s,item):cmd.amount;
         assert(Number.isSafeInteger(amount)&&(amount as number)>0,cmd.amount===undefined||cmd.amount===null?MD_NO_FEE_LCO:'Enter the late check-out charge in paise.');
-        assert(!x.lines.some(l=>l.id===deskLateLineId(x.id)),MD_LCO_HALF_DAY_MSG,'INVALID_TRANSITION');
+        assert(!deskHalfDayLive(x),MD_LCO_HALF_DAY_MSG,'INVALID_TRANSITION');
         const slab=mdUpsellSlab(s,x,item);
         notes.push(chargeAtSlab(k,{label:`${item} · ${def.label}`,amount:amount as number,taxBps:slab.bps})+` · GST ${slab.bps/100} % (room slab, night ${slab.night}, tariff ${money(slab.tariff)})`);
       }
