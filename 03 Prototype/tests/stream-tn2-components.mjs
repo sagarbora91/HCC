@@ -1,0 +1,111 @@
+// TN2 · inventory note 12: component-state tests with the small React harness (tests/react-harness-entry.tsx: react-dom/client on a fake DOM, no new package).
+// The harness changes a select, types into an input, clicks and submits by calling the handler React stored on the node inside act(). It proves state:
+// what the component shows after the change and which command it sends to run(); it is not a browser (no layout, no CSS, no native events).
+//   · the phone "who pays" card MfBillRouting (mobile/frontdesk/BillRouting.tsx)
+//   · the desktop Open-folio submit path (SplitBillModal, features/folio/Split.tsx)
+// Fictional data on the BASE fixture; company GSTIN 27AAPFU0939F1ZV (fictional). Money is integer paise.
+import {build} from 'esbuild';
+export async function register({test,assert}){
+  await build({entryPoints:['tests/react-harness-entry.tsx'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/react-harness.mjs',logLevel:'error',
+    jsx:'transform',loader:{'.tsx':'tsx'}});
+  const H=await import('./.generated/react-harness.mjs?'+Date.now());
+  const T='[TN2-UI] ',React=H.React;
+  // the runner starts async tests together; they share one fake document and React's act() cannot overlap, so these tests run one after another
+  let chain=Promise.resolve();
+  let queued=0,done=0;
+  const tt=(name,fn)=>{queued++;test(T+name,()=>{const r=chain.then(fn).finally(()=>{if(++done===queued)H.uninstallDom();});chain=r.catch(()=>{});return r;});}; // the fake browser globals go away after the last of these tests
+  const addDays=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
+  const bk=(s,id)=>s.bookings.find(b=>b.id===id);
+  /** In-house stay (3 nights, room 105), one folio, and a company account with a Rs 50,000 limit. */
+  function stay(){
+    let s=H.seed();
+    s=H.execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro Ltd (fictional)',gstin:'27AAPFU0939F1ZV',city:'Latur',creditLimit:5000000});
+    const co=s.groupsX.companies.at(-1).id;
+    s=H.execute(s,'owner',{type:'BOOK',guest:'Harness Guest',room:'105',arrival:s.date,departure:addDays(s.date,3),people:1});
+    const id=s.bookings.at(-1).id;s=H.execute(s,'owner',{type:'REGISTER',id});s=H.execute(s,'owner',{type:'CHECKIN',id});
+    return {s,id,co};
+  }
+  const host=(s,uid,log,child)=>React.createElement(H.Host,{init:s,uid,log,exec:H.execute,permission:(st,u,p)=>H.can(st,u,p)},child);
+
+  // ── the phone card ──
+  tt('phone card: change the room select to a company, the hint shows its credit, Save sends one SF_FOLIO_OPEN and the card shows the result',async()=>{
+    const {s,id,co}=stay(),log=[];
+    const m=await H.mount(host(s,'owner',log,React.createElement(H.MfBillRouting,{b:bk(s,id)})));
+    assert.match(H.textOf(m.root),/Who pays/);
+    assert.match(H.textOf(m.root),/One folio: the guest pays everything/);
+    await m.click(H.button(m.root,'Split the bill…'));
+    const room=H.byLabel(m.root,'select','Room'),extras=H.byLabel(m.root,'select','Extras');
+    assert.equal(H.selectValue(room),'guest');assert.equal(H.selectValue(extras),'guest');
+    assert.ok(H.optionValues(room).includes('company:'+co),'the company is offered');
+    await assert.rejects(()=>m.click(H.button(m.root,'Save routing')),/disabled/,'Save is disabled while nothing is changed');
+    await m.change(room,'company:'+co);
+    assert.equal(H.selectValue(H.byLabel(m.root,'select','Room')),'company:'+co,'the select shows the choice');
+    assert.match(H.textOf(m.root),/Limit .* used .* left /,'the credit hint of the chosen company');
+    assert.equal(log.length,0,'nothing is sent before Save');
+    await m.click(H.button(m.root,'Save routing'));
+    assert.deepEqual(log.map(c=>c.type),['SF_FOLIO_OPEN']);
+    assert.deepEqual([log[0].payer.kind,log[0].payer.ref,log[0].routes],['company',co,['room']]);
+    assert.match(H.textOf(m.root),/Bill routing saved\. Later postings follow it/);
+    await m.unmount();
+  });
+
+  tt('phone card: a typed cap goes with the command (whole rupees to paise); a bad cap shows its refusal and disables Save',async()=>{
+    const {s,id,co}=stay(),log=[];
+    const m=await H.mount(host(s,'owner',log,React.createElement(H.MfBillRouting,{b:bk(s,id)})));
+    await m.click(H.button(m.root,'Split the bill…'));
+    await m.change(H.byLabel(m.root,'select','Room'),'company:'+co);
+    const cap=H.byLabel(m.root,'input','Company pays up to, per night');
+    await m.change(cap,'0');
+    assert.ok(H.all(m.root,'div').some(n=>n.attrs.role==='alert'),'a refusal text is shown for a cap of 0');
+    const save=H.button(m.root,'Save routing');
+    await assert.rejects(()=>m.click(save),/disabled/,'Save is disabled while the cap is bad');
+    await m.change(H.byLabel(m.root,'input','Company pays up to, per night'),'2500');
+    await m.click(H.button(m.root,'Save routing'));
+    assert.equal(log[0].type,'SF_FOLIO_OPEN');assert.equal(log[0].capPerNight,250000,'Rs 2,500 a night = 250000 paise');
+    await m.unmount();
+  });
+
+  tt('phone card: Cancel leaves the stay alone, and a role without the billing permission sees no card',async()=>{
+    const {s,id,co}=stay(),log=[];
+    const m=await H.mount(host(s,'owner',log,React.createElement(H.MfBillRouting,{b:bk(s,id)})));
+    await m.click(H.button(m.root,'Split the bill…'));
+    await m.change(H.byLabel(m.root,'select','Room'),'company:'+co);
+    await m.click(H.button(m.root,'Cancel'));
+    assert.match(H.textOf(m.root),/One folio: the guest pays everything/,'back to the read-only card with the old routing');
+    assert.equal(log.length,0);
+    await m.unmount();
+    const none=await H.mount(host(s,'housekeeper',[],React.createElement(H.MfBillRouting,{b:bk(s,id)})));
+    assert.equal(H.textOf(none.root),'','no billing permission, no card');
+    await none.unmount();
+  });
+
+  // ── the desktop Open-folio form ──
+  tt('desktop Open folio: pick the company, type a cap, submit; the command carries payer, route and cap; a bad cap sends nothing',async()=>{
+    const {s,id,co}=stay(),log=[];
+    const m=await H.mount(host(s,'owner',log,React.createElement(H.SplitBillModal,{id})));
+    const form=H.pick(m.root,n=>n.nodeName==='FORM','the Open a folio form');
+    const company=H.byLabel(m.root,'select','Company account');
+    assert.ok(H.optionValues(company).includes(co));
+    await m.change(company,co);
+    await m.change(H.byLabel(m.root,'input','Company pays up to per night, new folio'),'abc');
+    assert.ok(H.all(m.root,'small').some(n=>n.attrs.role==='alert'),'the cap refusal is shown');
+    await m.submit(form);
+    assert.equal(log.length,0,'a bad cap sends nothing');
+    await m.change(H.byLabel(m.root,'input','Company pays up to per night, new folio'),'3000');
+    await m.submit(H.pick(m.root,n=>n.nodeName==='FORM','the form'));
+    assert.deepEqual(log.map(c=>c.type),['SF_FOLIO_OPEN']);
+    assert.deepEqual([log[0].id,log[0].payer.kind,log[0].payer.ref,log[0].routes,log[0].capPerNight],[id,'company',co,['room'],300000]);
+    await m.unmount();
+  });
+
+  tt('desktop Open folio: switching Who pays to a guest asks for the payer name, and the command carries the name, not a company',async()=>{
+    const {s,id}=stay(),log=[];
+    const m=await H.mount(host(s,'owner',log,React.createElement(H.SplitBillModal,{id})));
+    await m.change(H.pick(m.root,n=>n.nodeName==='SELECT'&&H.optionValues(n).includes('guest'),'the Who pays select'),'guest');
+    assert.equal(H.all(m.root,'select').some(n=>n.attrs['aria-label']==='Company account'),false);
+    await m.change(H.byLabel(m.root,'input','Payer name'),'Brother (fictional)');
+    await m.submit(H.pick(m.root,n=>n.nodeName==='FORM','the form'));
+    assert.equal(log[0].type,'SF_FOLIO_OPEN');assert.deepEqual([log[0].payer.kind,log[0].payer.name],['guest','Brother (fictional)']);
+    await m.unmount();
+  });
+}
