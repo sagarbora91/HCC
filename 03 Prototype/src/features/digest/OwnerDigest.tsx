@@ -24,7 +24,7 @@ export function OwnerDigest(){
   const drafts=dgsSlice(s).drafts.filter(x=>x.date===date);
   const row=(k:string,v:React.ReactNode)=><tr key={k}><td>{k}</td><td className="number">{v}</td></tr>;
   return <FitPage title="Owner digest" sub="One page for a closed business day" actions={<button className="btn" onClick={()=>void printDocument()}><Printer size={15}/> Print</button>}
-    toolbar={<label>Business date <select value={date} onChange={e=>setDate(e.target.value)}>{dates.map(d=><option key={d}>{d}</option>)}</select></label>}>
+    toolbar={<label className="dgs-date">Business date <select value={date} onChange={e=>setDate(e.target.value)}>{dates.map(d=><option key={d}>{d}</option>)}</select></label>}>
     {!c?<Empty title="No closed day yet" body="The digest is written when a business day is closed."/>:<>
       <ScrollPanel title={`Digest for ${c.date}`} label="Digest figures"><div className="table-wrap"><table className="dgs-table"><tbody>
         {row('Occupancy',`${c.occupancy.pct} · ${c.occupancy.sold} of ${c.occupancy.sellable} rooms`)}{row('ADR / RevPAR',`${c.occupancy.adr} / ${c.occupancy.revpar}`)}
