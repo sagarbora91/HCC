@@ -36,7 +36,7 @@ Server: `Hcc.Domain/Invoices/PaperInvoiceRules.cs` (new; `GstIdentity.cs`: `Invo
 
 | Suite | New | Result |
 |---|---|---|
-| prototype `npm test` (4 processes) | 22 (17 stream + 5 sync) | **3770/3770** after the last fix (base 3748); the full run before the last test-only fix was 3769/3770, the one failure being the test's own arithmetic, re-run alone afterwards (see "Run") |
+| prototype `npm test` (4 processes) | 22 (17 stream + 5 sync) | full run **3769/3770** (base 3748 + 22); the one failure was a test's own arithmetic (round-off 12 instead of 14 in the golden-refusals test); fixed, and the two PAP suites re-run alone with the other core suites: all pass (78/78 in the filtered run). **The full run was not repeated after that one-line test fix**, so 3770/3770 is expected, not measured |
 | `Hcc.Invoices.Tests` | 13 (6 rule tests incl. the golden, 7 SQL) | 79/79 (66 before) |
 | `Hcc.Closing.Tests` | 0 | 120/120 (CloseRules / preflight touched) |
 | `Hcc.FrontDeskMasters.Tests` | 0 | 20/20 (document list gained `MAN`) |
