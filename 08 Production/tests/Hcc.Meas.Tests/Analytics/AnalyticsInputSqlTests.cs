@@ -103,7 +103,35 @@ public sealed class AnalyticsInputSqlFixture : IAsyncLifetime
         await Db.ExecAsync($"UPDATE bill.charge SET reversed_by_charge_id = {v9} WHERE charge_id = {o9};");
         await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({f9}, 'room', '2026-11-02', N'Room night', 200000, 1200, 24000);");
         await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({f9}, 'room', '2026-11-03', N'Room night', 0, 0, 0);");
+
+        // TN1: a property of its own whose invoice was credited: 2 room nights at Rs 3,000 + one meal at Rs 1,000, then a credit note of Rs 1,000 on a night and Rs 200 on the meal, and a bill
+        // correction's replacement line for the night (Rs 500 more). As production writes them (FolioInvoiceSource.PostCreditAsync / BillCorrectionService): kind 'correction', NO reverses_charge_id,
+        // the GST category of the credited line in tax.charge_gst.
+        C = (int)await IdAsync("INSERT inv.property(code, name, time_zone, business_date) OUTPUT INSERTED.property_id VALUES ('ANC', N'Analytics credit note test (fictional)', 'Asia/Kolkata', '2026-11-05');");
+        var cdlx = await IdAsync($"INSERT inv.room_type(property_id, code, max_occupancy, name) OUTPUT INSERTED.room_type_id VALUES ({C}, 'CDLX', 2, N'Deluxe');");
+        var r401 = await IdAsync($"INSERT inv.room(property_id, room_no, room_type_id) OUTPUT INSERTED.room_id VALUES ({C}, '401', {cdlx});");
+        var resC = await IdAsync($"""
+            INSERT inv.reservation(property_id, public_no, guest_name, arrival, departure, status, room_id, room_type_id, adults, children, nightly_rate_paise)
+            OUTPUT INSERTED.reservation_id VALUES ({C}, 'T-C', N'Guest Credit (fictional)', '2026-11-01', '2026-11-03', 'Departed', {r401}, {cdlx}, 2, 0, 300000);
+            """);
+        var fC = await IdAsync($"INSERT bill.folio(reservation_id) OUTPUT INSERTED.folio_id VALUES ({resC});");
+        async Task Snap(long charge, string category, int bps, long tax) =>
+            await Db.ExecAsync($"INSERT tax.charge_gst(charge_id, category, tax_bps, itc, tax_paise, cgst_paise, sgst_paise, rule_text) VALUES ({charge}, '{category}', {bps}, 0, {tax}, {tax / 2}, {tax - tax / 2}, N'test');");
+        await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({fC}, 'room', '2026-11-01', N'Room night', 300000, 500, 15000);");
+        await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({fC}, 'room', '2026-11-02', N'Room night', 300000, 500, 15000);");
+        await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({fC}, 'food', '2026-11-02', N'Dinner', 100000, 500, 5000);");
+        var crRoom = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({fC}, 'correction', '2026-11-04', N'Credit note CRN/1 · rate fixed', -100000, 500, -5000);");
+        await Snap(crRoom, "room", 500, -5000);
+        var crFood = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({fC}, 'correction', '2026-11-04', N'Credit note CRN/1 · dinner', -20000, 500, -1000);");
+        await Snap(crFood, "food", 500, -1000);
+        var corRoom = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({fC}, 'correction', '2026-11-04', N'Bill correction 1 · Room night', 50000, 500, 2500);");
+        await Snap(corRoom, "room", 500, 2500);
+        var crLaundry = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({fC}, 'correction', '2026-11-04', N'Credit note CRN/1 · laundry', -30000, 1800, -5400);");
+        await Snap(crLaundry, "laundry", 1800, -5400);
     }
+
+    /// <summary>TN1: the credit-note property (one stay, two room nights, one meal, credit-note and bill-correction lines).</summary>
+    public int C { get; private set; }
 
     /// <summary>F12-MEAS2-E: the re-post property (one stay, night 2 re-posted, night 3 at zero).</summary>
     public int R { get; private set; }
@@ -195,6 +223,31 @@ public sealed class AnalyticsInputSqlTests(AnalyticsInputSqlFixture f) : IClassF
 
         var nights = await new SqlStudyPackFacts(f.Db.Platform).RoomNightsAsync(f.R, new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 5), Ct);
         Assert.Equal(200000L, Assert.Single(nights, n => n.Night == new DateOnly(2026, 11, 2)).AmountPaise);
+    }
+
+    [Fact]
+    public async Task TN1_credit_note_and_bill_correction_lines_count_under_the_category_they_credit_not_in_other()
+    {
+        var inp = await new SqlAnalyticsInputSource(f.Db.Platform).LoadAsync(f.C, new DateOnly(2026, 12, 31), Ct);
+        var b = Assert.Single(inp.Bills);
+        // room = 2 x 300,000 - 100,000 (credit note) + 50,000 (the corrected night) = 550,000; food = 100,000 - 20,000 = 80,000; the laundry credit (-30,000) is the only thing in "other"
+        Assert.Equal(("B-T-C", 550000L, 80000L, -30000L, 0L), (b.Id, b.RoomChargePaise, b.FnbPaise, b.OtherPaise, b.DiscountPaise));
+        Assert.Equal(2, b.ChargedNights);                                                // a credit note reverses no night, a corrected line replaces one: still two charged nights
+        Assert.Equal(550000L + 80000L - 30000L, b.RoomChargePaise + b.FnbPaise + b.OtherPaise); // the bill's net is unchanged by where the lines are filed
+    }
+
+    [Fact]
+    public async Task TN1_a_zero_amount_night_is_slept_not_charged_in_the_pack_summary()
+    {
+        // the re-post property: nights 1-3 of one room, night 3 at Rs 0 (a zero-rate / complimentary night): slept 3, charged 2, ADR over the 2 charged nights
+        var facts = new SqlStudyPackFacts(f.Db.Platform);
+        var nights = await facts.RoomNightsAsync(f.R, new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 5), Ct);
+        Assert.Equal(3, nights.Count);
+        var (months, fy) = Hcc.Reporting.Reports.StudyPack.PackRules.Summary(1, nights, new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+        var nov = Assert.Single(months);
+        Assert.Equal((3, 2, 450000L), (nov.RoomNights, nov.ChargedNights, nov.RoomRevenue));
+        Assert.Equal(225000L, nov.Adr);                                                   // 450,000 / 2 charged nights (before: 150,000 over 3)
+        Assert.Equal((3, 2), (fy.RoomNights, fy.ChargedNights));
     }
 
     [Fact]

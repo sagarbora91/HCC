@@ -50,7 +50,10 @@ public static class PaymentMethodBook
     /// <summary>The stored list, or the defaults when the property has none.</summary>
     public static IReadOnlyList<TenderMethod> Effective(IReadOnlyList<TenderMethod>? stored) => stored is { Count: > 0 } ? stored : Defaults;
 
-    /// <summary>Row of a value: its name, its code, an earlier name of the row (rename history), or its name ignoring case (retired rows resolve).</summary>
+    /// <summary>
+    /// Row of a value. TN1 (CU leftover): every CURRENT spelling is tried before any earlier name: the name, the code, the name ignoring case; only then an earlier name of a row
+    /// (rename history), so a row that took over a spelling (a new row named "wallet") is never shadowed by another row's old name (retired rows resolve too).
+    /// </summary>
     public static TenderMethod? Find(IReadOnlyList<TenderMethod> methods, string? value)
     {
         ArgumentNullException.ThrowIfNull(methods);
@@ -58,8 +61,8 @@ public static class PaymentMethodBook
         if (t.Length == 0) return null;
         return methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.Ordinal))
             ?? methods.FirstOrDefault(m => string.Equals(m.Code, t.ToUpperInvariant(), StringComparison.Ordinal))
-            ?? methods.FirstOrDefault(m => m.FormerNames is { Count: > 0 } f && f.Contains(t, StringComparer.Ordinal))
-            ?? methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.OrdinalIgnoreCase));
+            ?? methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.OrdinalIgnoreCase))
+            ?? methods.FirstOrDefault(m => m.FormerNames is { Count: > 0 } f && f.Contains(t, StringComparer.Ordinal));
     }
 
     /// <summary>AF2-PAYMETHODS: do two values (e.g. a refund's method and the original receipt's stored method) name the same row?</summary>

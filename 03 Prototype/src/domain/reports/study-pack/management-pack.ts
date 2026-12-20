@@ -55,7 +55,7 @@ export function packSummary(s:State,from:string,to:string){
   const acc=new Map(months.map(m=>[m,{slept:new Set<string>(),charged:0,rev:0}]));
   for(const b of s.bookings??[]){if(b.status==='Cancelled'||b.status==='Expired')continue;
     for(const l of b.lines??[]){if(l.kind!=='room'||l.date<from||l.date>to)continue;const a=acc.get(l.date.slice(0,7));if(!a)continue;
-      a.slept.add(b.room+'|'+l.date);if(!l.nightRestOf)a.charged++;a.rev+=l.amount;}} // SF2B-CAP: a rest line adds revenue, not a charged night
+      a.slept.add(b.room+'|'+l.date);if(!l.nightRestOf&&l.amount>0)a.charged++;a.rev+=l.amount;}} // SF2B-CAP: a rest line adds revenue, not a charged night
   const out=months.map(m=>{const a=acc.get(m)!;const f=m+'-01'<from?from:m+'-01',t=monthEnd(m)>to?to:monthEnd(m);const cap=rooms*days(f,t);
     return {month:m,label:MON[+m.slice(5,7)-1]+' '+m.slice(2,4),roomNights:a.slept.size,chargedNights:a.charged,roomRevenue:a.rev,cap,
       occupancy:div1(a.slept.size,cap),adr:divP(a.rev,a.charged),revpar:divP(a.rev,cap)};});

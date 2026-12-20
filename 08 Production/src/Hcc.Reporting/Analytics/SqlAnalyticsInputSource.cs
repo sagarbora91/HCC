@@ -156,6 +156,10 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
     // F12-MEAS2-E N1: a reversal is posted as kind 'correction' (StayRateCommands rate re-post, BillingService void), so it is summed under the kind of
     // the line it reverses (k.kind): a re-posted night's room revenue = the new rate only, and "other" is not pushed negative. Bill totals are unchanged.
     // M5/N1 (owner 7 Nov): charged nights = live room lines above zero, the same rule as the flash ADR divisor.
+    // TN1 (MEAS owed, "credit-note correction counting"): a credit note's lines and the corrected lines of a bill correction are kind 'correction' with NO reverses_charge_id; they carry the GST
+    // category of the line they credit / replace (tax.charge_gst). They are summed under that category (room -> room, food -> food, laundry / banquet / other -> other), so a credited night
+    // lowers the ROOM column (net sales; the rulebook books credit notes to 4910, a contra of sales, A5) instead of pushing "other" negative. Bill totals are unchanged; charged nights still count
+    // the live 'room' lines only (a credit note does not reverse a night, and a corrected line replaces its night, never adds one).
     private const string LiveChargeSql = """
         SELECT pf.folio_id,
                SUM(CASE WHEN k.kind = 'room' THEN c.amount_paise ELSE 0 END),
@@ -167,7 +171,8 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
                COUNT(*)
           FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
           LEFT JOIN bill.charge o ON c.kind = 'correction' AND o.charge_id = c.reverses_charge_id
-         CROSS APPLY (SELECT COALESCE(o.kind, c.kind) AS kind) k
+          LEFT JOIN tax.charge_gst cg ON c.kind = 'correction' AND c.reverses_charge_id IS NULL AND cg.charge_id = c.charge_id
+         CROSS APPLY (SELECT COALESCE(o.kind, CASE WHEN cg.category = 'room' THEN 'room' WHEN cg.category = 'food' THEN 'food' ELSE c.kind END) AS kind) k
          -- F8-INT (R1 / R9): every folio of a split stay is summed under the stay's primary folio (folio_seq = 1, the one LiveStaySql joins),
          -- so the stay's billed total is counted once; a single-folio stay is unchanged (its primary folio is its folio).
          CROSS APPLY (SELECT TOP (1) p1.folio_id FROM bill.folio p1 WHERE p1.reservation_id = f.reservation_id ORDER BY p1.folio_seq) pf

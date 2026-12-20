@@ -200,6 +200,17 @@ export async function register({test,assert,M}){
     assert.equal(rtC.r.reason,'precheck');assert.match(rtC.r.text,/no open folio C/);
     assert.equal(rtShort.r.reason,'precheck');assert.match(rtShort.r.text,/3–200 characters/);
   });
+  // [TN1] note 12 R4: the cap field of SF_ROUTE_SET on the wire: a number -> nightCapPaise, null -> clearNightCap:true, absent -> neither (the cap is left alone)
+  const capSet=await run({type:'SF_ROUTE_SET',id:'1201',folio:'B',routes:['room'],reason:'Company pays up to 2,000',capPerNight:200000,key:'sf:cap-set'});
+  const capClear=await run({type:'SF_ROUTE_SET',id:'1201',folio:'B',routes:['room'],reason:'No cap any more',capPerNight:null,key:'sf:cap-clear'});
+  const capKeep=await run({type:'SF_ROUTE_SET',id:'1201',folio:'B',routes:['room'],reason:'Cap stays as it is',key:'sf:cap-keep'});
+  test('[TN1] SF_ROUTE_SET capPerNight: a number sends nightCapPaise, null sends clearNightCap:true, absent sends neither',()=>{
+    assert.ok(capSet.r.ok&&capClear.r.ok&&capKeep.r.ok,JSON.stringify([capSet.r,capClear.r,capKeep.r]));
+    assert.deepEqual(capSet.calls[0].body,{reservationId:1201,folioSeq:2,routes:['room'],reason:'Company pays up to 2,000',nightCapPaise:200000});
+    assert.deepEqual(capClear.calls[0].body,{reservationId:1201,folioSeq:2,routes:['room'],reason:'No cap any more',clearNightCap:true});
+    assert.equal('nightCapPaise' in capClear.calls[0].body,false);
+    assert.deepEqual(capKeep.calls[0].body,{reservationId:1201,folioSeq:2,routes:['room'],reason:'Cap stays as it is'});
+  });
   const rmD=await run({type:'SF_FOLIO_REMOVE',id:'1201',folio:'D',key:'sf:rm'});
   const rmA=await run({type:'SF_FOLIO_REMOVE',id:'1201',folio:'A',key:'sf:rm-a'});
   test('[F8C-SYNC] SF_FOLIO_REMOVE → RemoveFolio {folioSeq}; folio A refused before any request',()=>{

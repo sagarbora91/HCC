@@ -364,10 +364,10 @@ public sealed class Sf3QrSurveyTests
 
         // 5: the address limit runs before the body is read, and the body is capped
         using var big = Phone(s, "192.168.21.2");
-        var huge = new string('x', 200_000);
+        var huge = new string('x', 5_000);   // TN1 note 6: just over the 4 KB cap (QrSurveyEndpoints.MaxBodyBytes). A 200,000-character body made the server drop the connection while the client was still sending: a socket error under load, not a 422
         var one = await PostAsync(big, Answers(cards[1].Token, huge));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, one.Status);
-        Assert.Contains("could not be read", one.Body, StringComparison.Ordinal);   // refused as too big, NOT parsed and judged as a 200,000-character comment
+        Assert.Contains("could not be read", one.Body, StringComparison.Ordinal);   // refused as too big, NOT parsed and judged as a 5,000-character comment
         for (var i = 1; i < GuestRulesIpMax; i++) await PostAsync(big, Answers(cards[1].Token, huge));
         Assert.Equal(HttpStatusCode.TooManyRequests, (await PostAsync(big, Answers(cards[1].Token, huge))).Status);
         Assert.Equal(2, await s.CountAsync("SELECT COUNT(*) FROM meas.survey WHERE via = 'qr'", Ct));
