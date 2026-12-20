@@ -52,7 +52,7 @@ public sealed class PickupPaceReport(SqlPlatform platform, IYieldStore yield, IS
             var lead = Math.Max(0, x.From.DayNumber - x.BookedOn.DayNumber);
             foreach (var d in MeasRevenueData.Nights(x)) {
                 if (!memo.TryGetValue((d, x.Rate), out var gross)) memo[(d, x.Rate)] = gross = GrossOf(master, d, x.Rate);
-                list.Add(new Night(d, x.BookedOn, x.CancelledOn, x.Rate, gross, lead));
+                list.Add(new Night(d, x.BookedOn, x.Status == "NoShow" ? x.From : x.CancelledOn, x.Rate, gross, lead)); // TN1 F-2: nobody slept a no-show night; it leaves the books on the arrival date (as of an earlier date it still counts)
             }
         }
         return list;

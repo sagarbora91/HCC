@@ -22,6 +22,36 @@ export async function register({test,M,assert}){
   }
   const folioB=(s,id)=>bk(s,id).folios.find(f=>f.id==='B');
 
+  // ── TN1 measurement twins (prototype side of the server fixes F-2 and the zero-amount night) ──
+  await build({stdin:{contents:`export {pickupNights} from './src/domain/reports/meas-revenue/pickup-pace.ts';export {packSummary} from './src/domain/reports/study-pack/management-pack.ts';`,
+    resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/tn1-meas.mjs',logLevel:'error'});
+  const X=await import('./.generated/tn1-meas.mjs?'+Date.now());
+  test('[TN1-F2] pickup pace: a no-show booking leaves the books on its arrival date (as of an earlier date it still counts)',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'BOOK',guest:'No Show Guest (fictional)',room:'105',arrival:s.date,departure:addDays(s.date,2),people:1});
+    const id=s.bookings.at(-1).id;
+    s={...s,bookings:s.bookings.map(b=>b.id===id?{...b,arrival:addDays(s.date,-1),departure:addDays(s.date,1)}:b)}; // the arrival day has passed
+    const arr=bk(s,id).arrival,dep=bk(s,id).departure;
+    const released=st=>X.pickupNights(st,'').filter(n=>n.night>=arr&&n.night<dep&&n.cancelled===arr).length;
+    const before=released(s);
+    s={...s,bookings:s.bookings.map(b=>b.id===id?{...b,status:'No show'}:b)};
+    assert.equal(released(s)-before,2,'both nights of the no-show are released on the arrival date');
+  });
+  test('[TN1-ZERO] management pack summary: a Rs 0 room line is slept but not a charged night (ADR over charged nights)',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'BOOK',guest:'Zero Night Guest (fictional)',room:'105',arrival:s.date,departure:addDays(s.date,2),people:1});
+    const id=s.bookings.at(-1).id;
+    const d0=addDays(s.date,-2),d1=addDays(s.date,-1);
+    s={...s,bookings:s.bookings.map(b=>b.id===id?{...b,status:'Departed',lines:[{id:'z1',kind:'room',label:'Room night',amount:200000,date:d0,taxBps:500},{id:'z2',kind:'room',label:'Room night',amount:0,date:d1,taxBps:0}]}:b)};
+    const sm=X.packSummary(s,d0,d1);
+    const mine=sm.months.reduce((a,m)=>({n:a.n+m.roomNights,c:a.c+m.chargedNights,r:a.r+m.roomRevenue}),{n:0,c:0,r:0});
+    assert.ok(mine.n>=2);
+    const before=X.packSummary({...s,bookings:s.bookings.filter(b=>b.id!==id)},d0,d1).fy;
+    assert.equal(sm.fy.roomNights-before.roomNights,2,'both nights slept');
+    assert.equal(sm.fy.chargedNights-before.chargedNights,1,'only the Rs 2,000 night is charged');
+    assert.equal(sm.fy.roomRevenue-before.roomRevenue,200000);
+  });
+
   test(T+'a swap of the room company plans give-back, open, and the removal of the old folio LAST',()=>{
     const {s,id,y}=stay();
     const plan=R.mfRoutingPlan(bk(s,id),{room:y,extras:'guest'},'k');
