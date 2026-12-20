@@ -13,7 +13,7 @@ export async function register({test,M,assert}){
   test(T+'the sheet is a sheet of its own, tokens only: no hex colour, no font-size below 10 px, nothing of the phone shell',()=>{
     const c=css();
     assert.doesNotMatch(c.replace(/\/\*[\s\S]*?\*\//g,''),/#[0-9a-fA-F]{3,8}\b/,'colours are tokens');
-    assert.doesNotMatch(c,/\.m-shell/);
+    assert.doesNotMatch(c.replace(/\/\*[\s\S]*?\*\//g,''),/\.m-shell/);
     for(const m of c.matchAll(/font-size:\s*(\d+)px/g))assert.ok(+m[1]>=10,'font size '+m[1]);
     for(const f of ['y-scrfix.css','z-themefix.css'])assert.ok(!c.includes(f.replace('.css','')+'{'),'does not edit '+f);
   });
@@ -37,12 +37,12 @@ export async function register({test,M,assert}){
   test(T+'D28-T8: the folio tab buttons take the dialog button size (10 px, as .booking-actions .btn), not the 16 px of the touch rule',()=>{
     assert.match(css(),/\.modal \.sf-switcher button,\.app-shell \.sf-switcher button\{font-size:10px\}/);
     assert.match(src('src/styles/folio.css'),/\.sf-switcher button\{/);
-    assert.match(src('src/styles/z-tablet.css'),/\.modal button[^{]*\{\s*min-height:var\(--hcc-touch-dense\) !important; font-size: 16px;/);
+    assert.match(src('src/styles/z-tablet.css'),/\.modal button[^{]*\{\s*min-height:\s*var\(--hcc-touch-dense\)\s*!important;\s*font-size:\s*16px;/);
     assert.match(src('src/styles.css'),/\.booking-actions \.btn\{font-size:10px\}/);
   });
   test(T+'D28-T4: 48 px for touch screens below 1024 px (chips, search field, row links, icon buttons, breadcrumb), a 48 px label area for tick boxes and radios, the closing banner is 11 px',()=>{
     const c=css();
-    const b=block(c,'@media screen and (pointer:coarse) and (max-width:1023.98px){\n  .app-shell .filters button');
+    const b=block(c,'@media screen and (pointer:coarse) and (max-width:1023.98px){\n  .app-shell button,.modal button');
     for(const s of ['.app-shell button,.modal button','.filters button','.m-chips button','input:not([type=checkbox]):not([type=radio])','.guest-link','.icon-btn','.crumbs button'])assert.ok(b.includes(s),s);
     assert.match(b,/min-height:48px!important/);
     assert.match(b,/label:has\(>input\[type=checkbox\]\)[\s\S]*label:has\(>input\[type=radio\]\)[\s\S]*\{min-height:48px/);
