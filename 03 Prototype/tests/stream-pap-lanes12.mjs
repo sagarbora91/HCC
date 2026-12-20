@@ -63,7 +63,7 @@ export function register({test,M,assert}){
     if(process.env.HCC_WRITE_GOLDEN){mkdirSync(dir,{recursive:true});writeFileSync(new URL('pap-golden.json',dir),JSON.stringify(golden,null,1)+'\n');}
     assert.deepEqual(JSON.parse(readFileSync(new URL('pap-golden.json',dir),'utf8')),JSON.parse(JSON.stringify(golden)),'pap-golden.json is the shared twin case');
   });
-  test(T+'GOLDEN refusals on the same data: M0012 typed twice, wrong FY, paper total 7,509.98, round-off 0.11',()=>{
+  test(T+'GOLDEN refusals on the same data: M0012 typed twice, wrong FY, paper total 7,509.98, round-off 0.14',()=>{
     const [s0,id]=Object.values(stay(base()));
     const s=out(s0,id,'owner',paper(s0));
     const [s1,id2]=Object.values(stay(s,{room:'106'}));
@@ -74,7 +74,7 @@ export function register({test,M,assert}){
     assert.match(msgOf(()=>out(s1,id2,'owner',short)),/7,509\.98/);assert.match(msgOf(()=>out(s1,id2,'owner',short)),/folio ₹7,510,/);
     assert.equal(reason(()=>out(s1,id2,'owner',paper(s1,{no:NO(13),total:750998,roundOff:0}))),'PAPER_ARITH','lines and written total disagree');
     assert.equal(reason(()=>out(s1,id2,'owner',paper(s1,{no:NO(13),roundOff:11,total:751009}))),'PAPER_ARITH','the lines then do not add up to the total');
-    assert.equal(reason(()=>out(s1,id2,'owner',paper(s1,{no:NO(13),lines:[{...LINES[0],cgst:16666-6,sgst:16666-6,taxable:666666},LINES[1],LINES[2]],roundOff:12,total:751000}))),'PAPER_ROUNDOFF');
+    assert.equal(reason(()=>out(s1,id2,'owner',paper(s1,{no:NO(13),lines:[{...LINES[0],cgst:16666-6,sgst:16666-6,taxable:666666},LINES[1],LINES[2]],roundOff:14,total:751000}))),'PAPER_ROUNDOFF'); // parts 7,509.86 + round-off 0.14 = 7,510.00, but 14 paise is over the bound of 5 per slab (2 slabs = 10)
   });
 
   // ───────── Pending, confirm, reject, the day ─────────
