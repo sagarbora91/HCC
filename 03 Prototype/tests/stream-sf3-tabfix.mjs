@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {readFileSync,mkdirSync} from 'node:fs';
 export async function register({test,M,assert}){
   const T='[SF3-TABFIX] ';
-  const src=f=>readFileSync(f,'utf8');
+  const src=f=>readFileSync(f,'utf8').replace(/\r\n/g,'\n');
   const css=()=>src('src/styles/z-tabfix.css');
   mkdirSync('tests/.generated',{recursive:true});
   await build({entryPoints:['src/app/native.ts'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/tabfix-native.mjs',logLevel:'error',external:['react']});
