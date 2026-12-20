@@ -88,11 +88,11 @@ export function register({test,assert}){
     assert.ok(q.includes('<action android:name="android.media.action.IMAGE_CAPTURE" />'));
     assert.ok(m.indexOf('<queries>')>m.indexOf('</application>'),'<queries> is a child of <manifest>, after <application>');
   });
-  test('[STATUSBAR] Java plugin: name, setColors, API 35 gate, draws the decor top padding, registered before super.onCreate',()=>{
+  test('[STATUSBAR] Java plugin: name, setColors, paints on every API level (D28-T2), draws the decor top padding, registered before super.onCreate',()=>{
     const j=read('StatusBarColorPlugin.java');assert.ok(j.length>0);
     assert.match(j,/@CapacitorPlugin\(name\s*=\s*"StatusBarColor"\)/);
     assert.match(j,/@PluginMethod\s+public void setColors/);
-    assert.match(j,/VANILLA_ICE_CREAM/);assert.match(j,/setBackgroundDrawable\(/);assert.match(j,/getPaddingTop\(\)/);
+    assert.match(j,/static boolean needed\(\)\s*\{\s*return true;\s*\}/,'D28-T2: Capacitor SystemBars fills the padded decor with #FAFAFA on every Android version, so the band is painted on all of them');assert.match(j,/setBackgroundDrawable\(/);assert.match(j,/getPaddingTop\(\)/);
     assert.match(j,/setAppearanceLightStatusBars/);assert.match(j,/setAppearanceLightNavigationBars/);
     const m=read('MainActivity.java');const reg=m.indexOf('registerPlugin(StatusBarColorPlugin.class)'),sup=m.indexOf('super.onCreate(savedInstanceState)');
     assert.ok(reg>=0&&sup>=0&&reg<sup);

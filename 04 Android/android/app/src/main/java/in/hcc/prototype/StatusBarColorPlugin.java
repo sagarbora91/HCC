@@ -32,15 +32,18 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * (the strip behind the gesture bar) in the bottom colour. The web view stays exactly where it was, so the app-bar layout does not change.
  * (windowOptOutEdgeToEdgeEnforcement was rejected: it is ignored once targetSdk is 36 and on Android 16 devices.)
  *
- * Below API 35 this plugin does nothing ({applied:false}): the StatusBar plugin's setBackgroundColor still works there, and Android 13 / 14 are untouched.
+ * D28-T2 (real tablet, Android 9): Capacitor's SystemBars plugin fills the padded decor view with the theme's windowBackground (#FAFAFA) on every version, so the band is painted here on every
+ * Android version (needed() is always true); setStatusBarColor alone left the bar #FAFAFA while StatusBar.getInfo() reported the colour we had set.
  * JS name: "StatusBarColor" (prototype: src/app/native.ts styleStatusBar()). Icon colours follow the luminance of each colour.
  */
 @CapacitorPlugin(name = "StatusBarColor")
 public class StatusBarColorPlugin extends Plugin {
 
-    /** True on the Android versions where setStatusBarColor is ignored and this plugin has to draw the colour. */
+    /** D28-T2: true on every Android version. Capacitor's SystemBars plugin pads the decor view with the bar insets and fills it with the theme's windowBackground (#FAFAFA),
+     *  so the status bar shows that fill whatever Window.setStatusBarColor says: on Android 15+ the colour is ignored, and on the Galaxy Tab A (Android 9) the bar stayed
+     *  #FAFAFA although StatusBar.getInfo() reported the colour we set. This plugin paints the band itself, so it is needed on every version. */
     static boolean needed() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM;
+        return true;
     }
 
     /** {top:'#rrggbb', bottom?:'#rrggbb'} (bottom defaults to top). Resolves {applied:boolean}. */

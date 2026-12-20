@@ -119,4 +119,6 @@ export function roomOnNight(b:Booking,date:string):string{
 export const csMemoText=(nights:number,memo:number)=>`Nights covered: ${nights} · value not charged: ${money(memo)}`;
 
 /** Part 2: the pending-approval decision (APPROVAL kind 'stay-complimentary') lives in handlers/folio.ts (csDecide). */
+/** D28-T6: the toast after the Make / Stop complimentary dialog. A Manager or the Owner approves in the same step; anyone else only files a request that waits for one of them. */
+export const csToastText=(approves:boolean,revoke:boolean):string=>approves?(revoke?'Complimentary stay stopped':'Complimentary stay approved'):(revoke?'Stopping the complimentary stay was requested - it waits for a Manager or the Owner':'Complimentary stay requested - it waits for a Manager or the Owner to approve it');
 export const CS_PENDING_WIRED=true; // part 2: a non-approver files a pending approval; handlers/folio.ts decides it (csDecide)
