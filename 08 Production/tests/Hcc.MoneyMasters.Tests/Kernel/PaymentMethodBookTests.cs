@@ -21,6 +21,22 @@ public class PaymentMethodBookTests
     ];
 
     [Fact]
+    public void TN1_current_name_code_and_name_ignoring_case_all_win_over_another_rows_earlier_name()
+    {
+        IReadOnlyList<TenderMethod> list =
+        [
+            new("QR", "UPI QR", MoneyMasterValues.Upi, false, true, true, true, true, true, "1010", FormerNames: ["Wallet", "Counter UPI"]),
+            new("WALLET2", "wallet", MoneyMasterValues.Upi, false, true, true, true, true, true, "1010"),
+            new("COUNTER", "Counter", MoneyMasterValues.Cash, true, false, true, true, true, true, "1000"),
+        ];
+        Assert.Equal("WALLET2", PaymentMethodBook.Find(list, "Wallet")!.Code);       // the current name (ignoring case) beats QR's earlier name "Wallet"
+        Assert.Equal("COUNTER", PaymentMethodBook.Find(list, "counter")!.Code);      // the current name ignoring case, before any earlier name
+        Assert.Equal("QR", PaymentMethodBook.Find(list, "Counter UPI")!.Code);       // an earlier name still resolves when no current spelling matches
+        Assert.Equal("COUNTER", PaymentMethodBook.Find(list, "COUNTER")!.Code);      // code
+        Assert.Equal("QR", PaymentMethodBook.Find(list, "QR")!.Code);
+    }
+
+    [Fact]
     public void Empty_list_uses_the_defaults_with_the_old_messages()
     {
         Assert.Equal("Select a payment method (Cash, UPI, Card or Bank transfer).",

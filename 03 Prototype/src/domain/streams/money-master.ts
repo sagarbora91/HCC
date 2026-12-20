@@ -78,7 +78,7 @@ function index<T extends MasterRow>(rows:T[],h:MSTHistory[]|undefined,master:str
   for(const r of rows){byName.set(r.name,r);byCode.set(r.code,r);if(!byLower.has(r.name.toLowerCase()))byLower.set(r.name.toLowerCase(),r);}
   const old=renames(h,master);
   const get=(v:string)=>{if(v===undefined||v===null)return undefined;const t=String(v);
-    return byName.get(t)??byCode.get(t.toUpperCase())??(old.has(t)?rows.find(r=>r.id===old.get(t)):undefined)??byLower.get(t.trim().toLowerCase());};
+    return byName.get(t)??byCode.get(t.toUpperCase())??byLower.get(t.trim().toLowerCase())??(old.has(t)?rows.find(r=>r.id===old.get(t)):undefined);}; // TN1: every current spelling (name, code, name ignoring case) before any earlier name
   return {rows,byName,get};
 }
 // One cached index per list, rebuilt only when its rows (or the history) change: drawer() and the closing figures call these per record.
