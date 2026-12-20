@@ -91,4 +91,23 @@ export async function register({test,M,assert}){
     assert.ok(rep2.rows.length>=1,'a real discount appears');
     assert.ok(!JSON.stringify(rep2.rows).includes('Moved to folio'),'and the moved pair still does not');
   });
+
+  // D27-2 (APK v27, tablet): the folio dialog's preview (and the Android print of it) and the phone checkout preview drew `l.label` only, so a moved charge printed without the words.
+  test(T+'D27-2 the folio preview and the phone checkout preview use the document builder\'s line description: A "Laundry (Moved to folio B · approved by Sagar)", B "(Moved from folio A · …)", the same strings as folioDocument',()=>{
+    const {s,id}=moved(),whole=bk(s,id);
+    const prev=(folio)=>M.sfView(whole,folio).lines.map(l=>D.folioLineDesc(s,whole,l,true));
+    for(const f of ['A','B'])assert.deepEqual([...prev(f),'Total'],descs(s,id,f),'preview = document (plus its Total row), folio '+f);
+    assert.ok(prev('A').includes('Laundry (Moved to folio B · approved by Sagar)'),JSON.stringify(prev('A')));
+    assert.ok(prev('B').includes('Laundry (Moved from folio A · approved by Sagar)'),JSON.stringify(prev('B')));
+    // a stay that never moved anything is unchanged
+    const g=golden();assert.deepEqual(M.sfView(bk(g.s,g.id),'A').lines.map(l=>D.folioLineDesc(g.s,bk(g.s,g.id),l,true)),M.sfView(bk(g.s,g.id),'A').lines.map(l=>l.label));
+    // the screens call the shared function (no second copy of the words)
+    for(const f of ['src/features/folio/modals.tsx','src/mobile/money/Checkout.tsx']){
+      const src=readFileSync(new URL('../'+f,import.meta.url),'utf8');
+      assert.ok(/folioLineDesc\(s,b0,l,sfIsSplit\(b0\)\)/.test(src),f+' renders the line through folioLineDesc');
+    }
+    // the move dialog never says "on folio the chosen folio"
+    const mv=readFileSync(new URL('../src/features/folio/SplitMove.tsx',import.meta.url),'utf8');
+    assert.ok(!/on folio \{to\|\|/.test(mv)&&/on the folio you choose/.test(mv),'move sentence reads correctly before a folio is chosen');
+  });
 }

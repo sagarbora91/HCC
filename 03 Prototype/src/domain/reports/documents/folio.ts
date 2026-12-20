@@ -1,7 +1,7 @@
 // F7-R7 · folio, tax invoice, credit note, receipt and quotation documents (prototype). Figures are the folio's own (totals / gstLineSplit / gstStayTax);
 // nothing is re-derived. Viewed with the folio rights ('billing' or 'payments'; 'reservations' for the quotation). Housekeeping / maintenance / stock roles never.
 // Invoice number only if issued; the QR text is a plain string (hotel | number | date | total) - no IRN (the hotel is below the e-invoice threshold, DEC-197).
-import type {State,Booking} from '../../types';
+import type {State,Booking,Line} from '../../types';
 import {HccError} from '../../errors';
 import {money,nights} from '../../money';
 import {totals} from '../../selectors';
@@ -19,13 +19,19 @@ const find=(s:State,id0:string):Booking=>{const id=splitId(id0)[0];const b=s.boo
 const prod=()=>process.env.HCC_BUILD==='production';
 const qr=(s:State,no:string,date:string,total:number)=>`HCC|${s.settings.hotel}|${no}|${date}|${(total/100).toFixed(2)}`;
 
+/** SF3-A1 / D27-2: the words of one charge line on every printed or previewed folio and invoice: the label, "(reduces X)" for a line-by-line discount or credit, and on a split stay the
+ *  moved-charge words. The folio dialog's preview and the phone checkout preview use THIS function, so the screen, the Android print of it and the document builder read the same. */
+export function folioLineDesc(s:State,whole:Booking,l:Line,split:boolean):string{
+  const red=l.adjusts?whole.lines.find(x=>x.id===l.adjusts):undefined;
+  return (red?`${l.label} (reduces ${red.label})`:l.label)+(split?sfMoveDocSuffix(s,whole,l):'');
+}
 /** Folio summary (no invoice number yet) or the tax invoice of a checked-out stay. */
 export function folioDocument(s:State,uid:string,bookingId:string,kind:'folio'|'invoice'='folio'):DocModel{
   docRequire(s,uid,canAny(s,uid,[...FOLIO_PERMS]),kind==='invoice'?'tax invoice':'folio');
   const whole=find(s,bookingId),fol=sfIsSplit(whole)?(splitId(bookingId)[1]??SF_PRIMARY):undefined; // F8-SF-UI
   const b=fol?sfView(whole,fol):whole,t=totals(b),sp=gstSplitLines(b.lines),inv=!!b.invoiceNo&&kind==='invoice';
-  const lines=b.lines.map(l=>{const g=gstLineSplit(l);const red=l.adjusts?b.lines.find(x=>x.id===l.adjusts):undefined; // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit prints the charge it reduces
-    return R({desc:(red?`${l.label} (reduces ${red.label})`:l.label)+(fol?sfMoveDocSuffix(s,whole,l):''),date:l.date,net:l.amount,rate:l.taxBps/100,cgst:g.cgst,sgst:g.sgst,total:l.amount+g.tax});});
+  const lines=b.lines.map(l=>{const g=gstLineSplit(l); // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit prints the charge it reduces (in folioLineDesc)
+    return R({desc:folioLineDesc(s,whole,l,!!fol),date:l.date,net:l.amount,rate:l.taxBps/100,cgst:g.cgst,sgst:g.sgst,total:l.amount+g.tax});});
   lines.push(R({desc:'Total',date:null,net:t.net,rate:null,cgst:sp.cgst,sgst:sp.sgst,total:t.total},'total'));
   const credit=b.receipts.filter(r=>r.kind==='company-credit').reduce((a,r)=>a+r.amount,0);
   const sum=[R({item:'Net charges',amount:t.net}),R({item:'CGST',amount:sp.cgst}),R({item:'SGST',amount:sp.sgst}),R({item:'Total including GST',amount:t.total},'total'),R({item:'Payments received (net)',amount:t.paid}),

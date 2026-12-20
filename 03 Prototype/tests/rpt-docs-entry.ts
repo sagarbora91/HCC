@@ -2,3 +2,4 @@
 export * from '../src/services/mock/index';
 export {DOCUMENTS,docDef,docCatalogue,buildDocument,docResult,docHtml,folioDocument,creditNoteDocument,receiptDocument,quotationDocument,payslipDocument,kotDocument,outletBillDocument,rateCardDocument,handoverPackDocument} from '../src/domain/reports/documents';
 export {totals} from '../src/domain/selectors';
+export {folioLineDesc} from '../src/domain/reports/documents/folio'; // D27-2

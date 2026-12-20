@@ -12,6 +12,7 @@ import {IssueInvoiceAction} from '../../features/folio/modals';
 import {CompanyCreditPanel} from '../../features/groups/credit';
 import {ApplyDepositPanel,useOtaCredit} from '../../features/folio/deposit'; // ACC-2
 // F8-SF-UI
+import {folioLineDesc} from '../../domain/reports/documents/folio'; // D27-2
 import {sfIsSplit,sfView} from '../../services/mock';
 import {SfSwitcher,SfCheckoutSheet,SfInvoiceList,SfApplyDeposits} from '../../features/folio/Split';
 import {sfSettleSheet,sfOpen,sfFolioOfModal,sfCurrent,sfDepositFolio} from '../../features/folio/SplitLogic';
@@ -69,7 +70,7 @@ export function MmInvoice({id}:{id?:string}){
         <div><small>{b.invoiceNo?(process.env.HCC_BUILD==='production'?'TAX INVOICE NO.':'SAMPLE INVOICE NO.'):'FOLIO PREVIEW'}</small><strong>{b.invoiceNo??'Not yet issued'}</strong><span>{shortDate(b.arrival)} — {shortDate(b.departure)}</span><span>{process.env.HCC_BUILD==='production'?(b.invoiceNo?'Issued by the hotel server':'Issued after checkout'):b.invoiceNo?'Allocated once at checkout':'Number allocated once at checkout'}</span><IssueInvoiceAction b={b} className="btn small-btn no-print"/></div>
       </div>
       <table className="mm-inv-table"><thead><tr><th>Description</th><th>Date</th><th className="number">Net</th><th className="number">CGST</th><th className="number">SGST</th></tr></thead>
-        <tbody>{b.lines.map(l=><tr key={l.id}><td data-label="Description">{l.label}</td><td data-label="Date">{shortDate(l.date)}</td><td className="number" data-label="Net">{money(l.amount)}</td>{(()=>{const g=gstLineSplit(l);return <><td className="number" data-label="CGST"><span>{money(g.cgst)} <small>@{gstHalfPct(l.taxBps)}</small></span></td><td className="number" data-label="SGST"><span>{money(g.sgst)} <small>@{gstHalfPct(l.taxBps)}</small></span></td></>;})()}</tr>)}</tbody></table>
+        <tbody>{b.lines.map(l=><tr key={l.id}><td data-label="Description">{folioLineDesc(s,b0,l,sfIsSplit(b0))}</td><td data-label="Date">{shortDate(l.date)}</td><td className="number" data-label="Net">{money(l.amount)}</td>{(()=>{const g=gstLineSplit(l);return <><td className="number" data-label="CGST"><span>{money(g.cgst)} <small>@{gstHalfPct(l.taxBps)}</small></span></td><td className="number" data-label="SGST"><span>{money(g.sgst)} <small>@{gstHalfPct(l.taxBps)}</small></span></td></>;})()}</tr>)}</tbody></table>
       <div className="mm-inv-sum">
         <div><span>Net charges</span><strong className="number">{money(t.net)}</strong></div>
         <div><span>CGST</span><strong className="number">{money(gstSplitLines(b.lines).cgst)}</strong></div>
