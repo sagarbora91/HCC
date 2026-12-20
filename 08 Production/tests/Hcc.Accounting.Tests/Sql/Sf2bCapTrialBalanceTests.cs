@@ -34,7 +34,7 @@ public sealed class Sf2bCapTrialBalanceTests
             Task.FromResult(new CompanyExposure(Paise.Zero, Paise.Zero, Paise.Zero, []));
     }
 
-    private sealed record Built(long FolioA, long? FolioB, long ReservationId);
+    private sealed record Built(long FolioA, long? FolioB, long ReservationId, BillingService Billing);
 
     /// <summary>Opens (when `cap` is given) the company folio through SplitFolioService, posts the three nights through BillingService (split-aware), projects every event.</summary>
     private static async Task<Built> StayAsync(AccountingDb db, long? cap)
@@ -67,7 +67,7 @@ public sealed class Sf2bCapTrialBalanceTests
         }
 
         await db.ProjectAsync();
-        return new Built(fa, fb, rid);
+        return new Built(fa, fb, rid, billing);
     }
 
     private static async Task<(List<(string, long, long)> Rows, bool Balanced, int[] VouchersPerDay, bool AllBalanced)> ReadAsync(AccountingDb db)
@@ -125,5 +125,39 @@ public sealed class Sf2bCapTrialBalanceTests
             finally { await control.DisposeAsync(); }
         }
         finally { await capped.DisposeAsync(); }
+    }
+
+    /// <summary>
+    /// [TN1] note 13: the cap split is visible in the books at settlement. Folio B (the company, 3 x Rs 2,100 gross = Rs 6,300) is settled on company credit (request, Owner approval, execute):
+    /// the receivable control 1100 is cleared by exactly that amount and the company's receivable 1110 (party 1110/CMP-n) is debited with it; folio A (3 x Rs 1,050) stays on 1100.
+    /// The totals of 1100 + 1110 are still the uncapped control's Rs 9,450.
+    /// </summary>
+    [Fact]
+    public async Task TN1_CAP_company_credit_settlement_of_folio_B_moves_the_company_share_from_1100_to_1110()
+    {
+        var db = new AccountingDb();
+        await db.InitializeAsync();
+        try
+        {
+            var c = await StayAsync(db, 200_000);
+            var b = c.FolioB!.Value;
+            var share = 3 * 210_000L;
+            var req = (await c.Billing.RequestAdjustmentAsync(db.As("MGR"), AccountingDb.Key(),
+                new RequestAdjustmentRequest("credit", b, null, share, "Company account", await db.FolioVersionAsync(b)), Ct)).Value;
+            Assert.Equal("PendingApproval", req.Outcome);
+            var dec = (await c.Billing.DecideApprovalAsync(db.As("OWN"), AccountingDb.Key(), new DecideApprovalRequest(req.ApprovalId!.Value, true, null, req.ApprovalVersion!), Ct)).Value;
+            await c.Billing.ExecuteAdjustmentAsync(db.As("MGR"), AccountingDb.Key(), new ExecuteAdjustmentRequest(req.ApprovalId.Value, dec.Version, null, null, null), Ct);
+            await db.ProjectAsync();
+
+            var policy = new SqlAccessPolicy(db.Platform.Connections, db.Clock, [new SqlShiftScopeResolver(db.Platform.Connections)]);
+            var reports = new AccountingReportQueries(db.Store, policy);
+            var tb = await reports.TrialBalanceAsync(db.As("ACC"), First, First.AddDays(2), detail: false, Ct);
+            Assert.True(tb.Balanced);
+            long Net(string code) => tb.Rows.Where(r => r.Account == code).Sum(r => r.DebitPaise - r.CreditPaise);
+            Assert.Equal(share, Net("1110"));                    // the company's share sits on the company receivable
+            Assert.Equal(3 * 105_000L, Net("1100"));              // folio A's share is all that is left on the guest ledger
+            Assert.Equal(3 * 315_000L, Net("1100") + Net("1110")); // together the uncapped control's total
+        }
+        finally { await db.DisposeAsync(); }
     }
 }
