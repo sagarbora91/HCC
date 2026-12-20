@@ -22,3 +22,8 @@
 .modal.m-sheet .modal-actions.mm-foot .btn{flex:1 1 auto;min-width:max-content}
 .modal.m-sheet .modal-actions.mm-foot .btn.mm-foot-main{flex:1.6 1 auto}
 .mm-inline-btn{min-height:48px}
+
+/* D28-1 / D28-2 (APK v28 report): the Owner digest "Business date" select and the "… are also in Master configuration" link (Rate back-test) were 24 / 44 px high on the phone.
+   The digest's check boxes are inside 48 px labels, so the label is the target and nothing changes there. */
+.m-shell .fit-page-toolbar select{min-height:48px;box-sizing:border-box}
+.m-shell .cfg-hublink,.modal.m-sheet .cfg-hublink{min-height:48px}

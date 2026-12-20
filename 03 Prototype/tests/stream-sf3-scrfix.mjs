@@ -30,4 +30,10 @@ export async function register({test,assert}){
     assert.match(css,/\.mm-inline-btn\{min-height:48px\}/);
     assert.doesNotMatch(css,/#[0-9a-fA-F]{3,8}\b/,'no hex colours');
   });
+  test(T+'D28-1 / D28-2: the digest date select and the "are also in Master configuration" link get a 48 px minimum on the phone',()=>{
+    const css=src('src/styles/y-scrfix.css');
+    assert.match(css,/\.m-shell \.fit-page-toolbar select\{min-height:48px/);
+    assert.match(css,/\.m-shell \.cfg-hublink,\.modal\.m-sheet \.cfg-hublink\{min-height:48px\}/);
+    assert.match(src('src/features/overview/DigestMeasurement.tsx'),/minHeight:48/,'the digest check boxes sit in 48 px labels');
+  });
 }
