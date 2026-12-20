@@ -1,0 +1,24 @@
+/* SCRFIX (Dec 2026): small phone-screen defects older than SF3. Loads after the feature sheets, before z-touch.css.
+   D27-1 folio action bar wraps instead of clipping (rules in mobile-money.css) · F11 Owner digest rows become cards · F4/O27-1 phone targets 48 px. */
+
+/* F11: the Owner digest table (550 px wide) shows as stacked rows below 900 px: label on top, value under it; never wider than its panel. */
+@media(max-width:899.98px){
+  .table-wrap .dgs-table,.dgs-table tbody,.dgs-table tr,.dgs-table td{display:block;width:100%;min-width:0;box-sizing:border-box}
+  .dgs-table tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  .dgs-table td{border:0;padding:2px 0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  .dgs-table td:first-child{font-weight:600;color:var(--muted)}
+}
+
+/* O27-1 / F4: phone touch targets of 48 px for the actions the acceptance reports measured below it. */
+.m-shell .sf-bar .btn,.modal.m-sheet .sf-bar .btn,
+.m-shell .cs-note .btn,.modal.m-sheet .cs-note .btn,
+.m-shell .qs-renew,.m-sheet .qs-renew,
+.m-shell .cmx-pending .btn,.modal.m-sheet .cmx-pending .btn{min-height:48px}
+.m-toast.toast button{min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;margin:-8px -10px -8px 0}
+
+/* D27-1: phone folio action bar (the base rules stay in mobile-money.css, pinned by the CT-A test). The bar may wrap and a button never shrinks below its text,
+   so "Record payment" is whole at text 1.0 and 1.3 from 360 px up; the ≤ 400 px rule there still gives the main action its own row. */
+.modal.m-sheet .modal-actions.mm-foot{flex-wrap:wrap}
+.modal.m-sheet .modal-actions.mm-foot .btn{flex:1 1 auto;min-width:max-content}
+.modal.m-sheet .modal-actions.mm-foot .btn.mm-foot-main{flex:1.6 1 auto}
+.mm-inline-btn{min-height:48px}
