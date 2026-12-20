@@ -313,7 +313,7 @@ public sealed class MeasReportSqlTests(MeasReportSqlFixture f) : IClassFixture<M
         var id = Convert.ToInt64(await f.Db.ScalarAsync($"""
             INSERT ops.expense(property_id, vendor, category, amount_paise, method, business_date, status, submitted_by, created_utc, decided_by, decided_utc)
             OUTPUT INSERTED.expense_id VALUES ({f.P}, N'Power company (fictional)', N'Utilities', 3000000, 'Bank', '2026-11-20', 'Posted', {f.Clerk}, '2026-11-20', {f.Manager}, '2026-11-20');
-            """), CultureInfo.InvariantCulture);
+            """, Ct), CultureInfo.InvariantCulture);
         try
         {
             var month = Assert.Single((await Run("rpt.rooms.utilities-per-room")).Rows, x => x.Kind == ReportRowKind.Total);
@@ -321,7 +321,7 @@ public sealed class MeasReportSqlTests(MeasReportSqlFixture f) : IClassFixture<M
         }
         finally
         {
-            await f.Db.ExecAsync($"DELETE FROM ops.expense WHERE expense_id = {id};");
+            await f.Db.ExecAsync($"DELETE FROM ops.expense WHERE expense_id = {id};", Ct);
         }
     }
 
