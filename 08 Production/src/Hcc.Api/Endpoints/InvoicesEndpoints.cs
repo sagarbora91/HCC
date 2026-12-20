@@ -22,6 +22,7 @@ public static class InvoicesEndpoints
         services.AddSingleton<InvoiceService>();
         services.AddSingleton<IPaperInvoiceStore>(sp => new SqlPaperInvoiceStore()); // PAP lanes 1-2: paper bills re-entry (the manual bill-book series typed from paper)
         services.AddSingleton<PaperInvoiceService>();
+        services.AddSingleton<Hcc.Application.Stays.IPaperCheckoutPort, Hcc.Application.Stays.PaperCheckoutPort>(); // PAP FIX1 2: CheckoutStay {PaperBill} marks the stay in its own transaction
         services.AddSingleton<InvoiceQueries>();
         return services;
     }
@@ -50,6 +51,11 @@ public static class InvoicesEndpoints
             http.HccReply(await s.RecordBookAsync(http.HccCommand(PaperInvoiceService.OpBook), body, ct)));
         g.MapPost("/commands/" + PaperInvoiceService.OpCancel, async (HttpContext http, CancelPaperNumberRequest body, PaperInvoiceService s, CancellationToken ct) =>
             http.HccReply(await s.CancelNumberAsync(http.HccCommand(PaperInvoiceService.OpCancel), body, ct)));
+
+        g.MapPost("/commands/" + PaperInvoiceService.OpUncancel, async (HttpContext http, UncancelPaperNumberRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.UncancelNumberAsync(http.HccCommand(PaperInvoiceService.OpUncancel), body, ct)));
+        g.MapPost("/commands/" + PaperInvoiceService.OpRelease, async (HttpContext http, ReleasePaperStayRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.ReleaseStayAsync(http.HccCommand(PaperInvoiceService.OpRelease), body, ct)));
 
         g.MapGet("/invoices", async (HttpContext http, InvoiceQueries q, DateOnly from, DateOnly to, CancellationToken ct) =>
         {

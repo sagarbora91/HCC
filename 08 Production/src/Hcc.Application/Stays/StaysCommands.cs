@@ -20,7 +20,7 @@ namespace Hcc.Application.Stays;
 /// without the service a number is refused (never stored in clear).
 /// </summary>
 public sealed class StaysCommands(ICommandRunner runner, IAccessPolicy policy, IStaysStore store, IStayFolioPort folios, TimeProvider clock,
-    GuestIdService? guestIds = null, DeskFieldService? desk = null, IStaySplitCheckoutPort? split = null) // F8-INT: split = split-folio checkout
+    GuestIdService? guestIds = null, DeskFieldService? desk = null, IStaySplitCheckoutPort? split = null, IPaperCheckoutPort? paper = null) // F8-INT: split = split-folio checkout
 {
     public const string OpRegisterGuest = "RegisterGuest";
     public const string OpCheckIn = "CheckIn";
@@ -221,6 +221,8 @@ public sealed class StaysCommands(ICommandRunner runner, IAccessPolicy policy, I
             // F8-INT: a split stay settles every folio (null = single folio: today's path, I1)
             var splitFolios = split is null ? null : await split.SettleSplitAsync(tx, check, req.CreditApprovalIds, c).ConfigureAwait(false);
             if (splitFolios is null) await folios.AssertCheckoutSettledAsync(tx, check, c).ConfigureAwait(false);
+            // PAP FIX1 3: a split stay takes no paper number: refused before any folio is numbered (the transaction rolls back, nothing is settled or numbered)
+            if (req.PaperBill && splitFolios is not null) throw Hcc.Domain.Invoices.PaperInvoiceRules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Invoices.PaperInvoiceRules.SplitV1, Hcc.Domain.Invoices.PaperInvoiceRules.SplitV1Text);
 
             var version = await store.CheckOutStayAsync(tx, stay.StayId, expected, bd, ctx.PrincipalId, UtcNow, c).ConfigureAwait(false);
             await store.SetReservationStatusAsync(tx, res.ReservationId, res.Version, ReservationStatus.Departed, c).ConfigureAwait(false);
@@ -231,6 +233,12 @@ public sealed class StaysCommands(ICommandRunner runner, IAccessPolicy policy, I
                 new StayDepartedEvent(stay.StayId, res.ReservationId, ctx.PropertyId, room.RoomId, StayDates.ToWire(bd)), c).ConfigureAwait(false);
             // F8-INT: the folio invoices of a split stay in the same transaction, after Departed (FolioInvoiceSource needs a checked-out folio)
             var invoiceNos = splitFolios is null ? null : await split!.IssueFolioInvoicesAsync(tx, splitFolios, c).ConfigureAwait(false);
+            // PAP FIX1 2: the stay is marked "needs a paper invoice" in the SAME transaction as the check-out, so the day close sees it whatever happens next
+            if (req.PaperBill)
+            {
+                if (paper is null) throw new InvalidOperationException("Paper bills are not wired.");
+                await paper.MarkNeededAsync(tx, ctx.PropertyId, stay.FolioId, bd, c).ConfigureAwait(false);
+            }
             return new CheckoutStayResult(stay.StayId, res.ReservationId, room.RoomId, room.RoomNo, RoomHk.Dirty, StayDates.ToWire(bd), outboxId, VersionToken.ToWire(version), invoiceNos);
         }, ct).ConfigureAwait(false);
     }

@@ -30,9 +30,9 @@ import {sfCurrent,sfFolioOfModal,sfOpen,sfWithFolio,sfSettleSheet,sfFolioPayer,s
 const useBooking=(id:string)=>{const c=useHcc();return {...c,b:c.s.bookings.find(b=>b.id===id)};};
 /** Production only (W4 D1): issue the tax invoice for a departed stay that has none — the step after checkout was refused (e.g. no hotel
  *  GSTIN yet) or the checkout user could not issue invoices. Maps to IssueInvoice (sync/money.ts INVOICE_ISSUE) with a stable key. */
-export function IssueInvoiceAction({b,className='btn primary'}:{b:{id:string;status:string;invoiceNo?:string;folios?:Booking['folios'];lines?:Booking['lines']};className?:string}){
+export function IssueInvoiceAction({b,className='btn primary'}:{b:{id:string;status:string;invoiceNo?:string;folios?:Booking['folios'];lines?:Booking['lines'];paperInvoice?:Booking['paperInvoice'];paperInvoiceNeeded?:Booking['paperInvoiceNeeded']};className?:string}){
   const {run,busy,permission}=useHcc();
-  if(process.env.HCC_BUILD!=='production'||!sfIssueInvoiceDue(b)||!permission('checkout'))return null; // SF2B-INV: shown while a folio with lines has no number
+  if(process.env.HCC_BUILD!=='production'||!sfIssueInvoiceDue(b)||!permission('checkout')||b.paperInvoice||b.paperInvoiceNeeded)return null; // PAP FIX1 1: never offered on a paper stay; // SF2B-INV: shown while a folio with lines has no number
   return <button className={className} disabled={busy} onClick={()=>run({type:'INVOICE_ISSUE',id:b.id,key:'invoice:'+b.id},'Tax invoice issued')}><Receipt size={16}/> Issue invoice</button>;
 }
 const Missing=()=><Empty title="This record is unavailable" body="The booking may have been removed when a scenario was reloaded."/>;

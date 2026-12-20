@@ -33,6 +33,8 @@ export async function register({test,assert}){
     'POST /commands/RejectPaperInvoice':()=>({outcome:'Rejected'}),
     'POST /commands/RecordPaperBook':()=>({outcome:'Recorded'}),
     'POST /commands/CancelPaperNumber':()=>({outcome:'Cancelled'}),
+    'POST /commands/UncancelPaperNumber':()=>({outcome:'Restored'}),
+    'POST /commands/ReleasePaperStay':()=>({outcome:'Released'}),
     'POST /commands/IssueInvoice':()=>({invoiceId:1,invoiceNo:'SHOULD-NOT-BE-CALLED',docType:'INV',invoiceDate:BD,totalPaise:420000,created:true}),
   });
   const rt=await startRuntime(S,srv,{areas:S.AREAS.filter(a=>a.id!=='channels')});
@@ -76,8 +78,36 @@ export async function register({test,assert}){
     assert.deepEqual([cancel.calls[0].path,cancel.calls[0].body],['/commands/CancelPaperNumber',{no:'HPE/2627/M0013',reason:'form torn while writing',date:null}]);
   });
   test(T+'CHECKOUT {paper} checks out and enters the paper invoice; CHECKOUT {paperNeeded} marks the stay as waiting; neither calls IssueInvoice',()=>{
-    assert.deepEqual(coPaper.calls.map(c=>c.path),['/commands/CheckoutStay','/commands/EnterPaperInvoice']);assert.deepEqual(coPaper.calls[1].body,BODY);assert.ok(coPaper.r.ok,coPaper.r.text);
-    assert.deepEqual(coNeeded.calls.map(c=>c.path),['/commands/CheckoutStay','/commands/MarkPaperInvoiceNeeded']);assert.deepEqual(coNeeded.calls[1].body,{folioId:7101});
+    // FIX1 2: the server marks the stay "needs a paper invoice" inside CheckoutStay (paperBill:true), so a refused entry afterwards leaves it marked; the mapper sends no separate mark
+    assert.deepEqual(coPaper.calls.map(c=>c.path),['/commands/CheckoutStay','/commands/EnterPaperInvoice']);assert.equal(coPaper.calls[0].body.paperBill,true);assert.deepEqual(coPaper.calls[1].body,BODY);assert.ok(coPaper.r.ok,coPaper.r.text);
+    assert.deepEqual(coNeeded.calls.map(c=>c.path),['/commands/CheckoutStay']);assert.equal(coNeeded.calls[0].body.paperBill,true);
+    assert.equal(coPlain.calls[0].body.paperBill,undefined,'an ordinary checkout does not carry the flag');
     assert.deepEqual(coPlain.calls.map(c=>c.path),['/commands/CheckoutStay','/commands/IssueInvoice'],'an ordinary checkout still issues the system invoice, as before');
+  });
+
+  // FIX1 1 / 3 / 4 / 7: prechecks and the two new commands
+  const cmdOf=type=>S.AREAS.flatMap(a=>a.commands).find(c=>c.type===type);
+  const base=rt.get().state,me={permIds:['PERM-INV-002','PERM-INV-007']};
+  const stayWith=over=>({...base,bookings:base.bookings.map(b=>b.id==='1301'?{...b,...over}:b)});
+  const un=await run({type:'PAPER_NO_UNCANCEL',no:'HPE/2627/M0013',reason:'cancelled the wrong number by mistake',key:'pap:u'});
+  const rel=await run({type:'PAPER_STAY_RELEASE',id:'1301',reason:'not a paper bill, ordinary system invoice',key:'pap:r'});
+  test(T+'FIX1 1: INVOICE_ISSUE is refused before any request on a stay that is Needed / Pending / Confirmed as a paper bill (the server refuses too)',()=>{
+    const pre=over=>cmdOf('INVOICE_ISSUE').precheck({type:'INVOICE_ISSUE',id:'1301'},stayWith({status:'Departed',...over}),me);
+    assert.match(pre({paperInvoiceNeeded:BD}),/waiting for its paper invoice|no system number|needs its invoice/i);
+    assert.ok(pre({paperInvoice:{no:'X',status:'Pending'}}));assert.ok(pre({paperInvoice:{no:'X',status:'Confirmed'},invoiceNo:'X'}));
+  });
+  test(T+'FIX1 3: CHECKOUT {paper} / {paperNeeded} on a split stay is refused before any request, in the prototype\'s words',()=>{
+    const folio=(id,kind)=>({id,payer:{kind,name:'Payer '+id},routes:[],invoiceNo:undefined});
+    const st=stayWith({folios:[folio('A','guest'),folio('B','company')]});
+    for(const cmd of [{type:'CHECKOUT',id:'1301',paper:PAPER},{type:'CHECKOUT',id:'1301',paperNeeded:true}])assert.match(cmdOf('CHECKOUT').precheck(cmd,st,me),/more than one folio/);
+    assert.equal(cmdOf('CHECKOUT').precheck({type:'CHECKOUT',id:'1301',paper:PAPER},base,me),undefined,'a single-folio stay is fine');
+  });
+  test(T+'FIX1 7: CREDIT_NOTE on a paper stay is refused before any request',()=>{
+    const r=cmdOf('CREDIT_NOTE').precheck({type:'CREDIT_NOTE',id:'1301',amount:1000,reason:'goodwill'},stayWith({status:'Departed',paperInvoice:{no:'X',status:'Confirmed'}}),me);
+    assert.match(r,/billed on paper/);
+  });
+  test(T+'FIX1 4: PAPER_NO_UNCANCEL and PAPER_STAY_RELEASE send UncancelPaperNumber and ReleasePaperStay',()=>{
+    assert.deepEqual([un.calls[0].path,un.calls[0].body],['/commands/UncancelPaperNumber',{no:'HPE/2627/M0013',reason:'cancelled the wrong number by mistake'}]);
+    assert.deepEqual([rel.calls[0].path,rel.calls[0].body],['/commands/ReleasePaperStay',{folioId:7101,reason:'not a paper bill, ordinary system invoice'}]);
   });
 }

@@ -32,6 +32,18 @@ public interface IPaperInvoiceStore
 
     Task InsertCancelledAsync(ICommandTransaction tx, int propertyId, string invoiceNo, string fyCode, int seq, string reason, int by, DateTime utc, CancellationToken ct);
 
+    /// <summary>True when the folio has any paper row (Needed, Pending or Confirmed): IssueInvoice refuses it (audit FIX1 1).</summary>
+    Task<bool> HasRowAsync(ICommandTransaction tx, int propertyId, long folioId, CancellationToken ct);
+
+    /// <summary>Serialises everything that decides the fate of one paper number (enter, cancel, take back) until the transaction ends.</summary>
+    Task LockNumberAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct);
+
+    /// <summary>Takes a cancelled number back; false when it was not cancelled.</summary>
+    Task<bool> DeleteCancelledAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct);
+
+    /// <summary>Deletes a Needed row (the stay goes back to an ordinary system invoice); false when the row is not Needed.</summary>
+    Task<bool> DeleteNeededAsync(ICommandTransaction tx, long paperId, CancellationToken ct);
+
     /// <summary>The stay checked out on paper: the row is created (or kept) as Needed with the check-out date.</summary>
     Task SetNeededAsync(ICommandTransaction tx, int propertyId, long folioId, DateOnly neededDate, CancellationToken ct);
 

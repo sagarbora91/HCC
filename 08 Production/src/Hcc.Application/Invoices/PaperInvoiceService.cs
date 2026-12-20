@@ -26,7 +26,7 @@ namespace Hcc.Application.Invoices;
 public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy policy, IPaperInvoiceStore store, IInvoiceStore invoices, IEnumerable<IInvoiceSource> sources, IBillingStore billing,
     InvoiceService core, TimeProvider clock, IBusinessDayGuard? days = null, IAccountingDayHooks? dayHooks = null, IYearLockGuard? years = null)
 {
-    public const string OpEnter = "EnterPaperInvoice", OpConfirm = "ConfirmPaperInvoice", OpReject = "RejectPaperInvoice", OpNeeded = "MarkPaperInvoiceNeeded", OpBook = "RecordPaperBook", OpCancel = "CancelPaperNumber";
+    public const string OpEnter = "EnterPaperInvoice", OpConfirm = "ConfirmPaperInvoice", OpReject = "RejectPaperInvoice", OpNeeded = "MarkPaperInvoiceNeeded", OpBook = "RecordPaperBook", OpCancel = "CancelPaperNumber", OpUncancel = "UncancelPaperNumber", OpRelease = "ReleasePaperStay";
 
     public const string EventConfirmed = "PaperInvoiceConfirmed";
 
@@ -73,7 +73,9 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
     {
         var prefix = await core.PaperPrefixAsync(tx, propertyId, date, ct).ConfigureAwait(false);
         var no = Rules.Normalise(raw);
+        if (no.Length > Rules.NoMax) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}; the whole number is at most {Rules.NoMax} characters.");
         if (Rules.Parse(prefix, no) is not { } p) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}.");
+        await store.LockNumberAsync(tx, propertyId, no, ct).ConfigureAwait(false); // audit FIX1 5: two entries / a cancel and an entry of one number are serialised; the second sees the first's result
         if (p.Fy != InvoiceNumbering.FyCode(date)) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFy, Rules.NoFyText);
         if (p.Seq < 1) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, Rules.NoFormatText);
         if (await store.NumberInUseAsync(tx, propertyId, no, folioId, ct).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NoDuplicate, $"{Rules.NoDuplicateText} {no} is held by another document.");
@@ -124,13 +126,14 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
             if (await invoices.InvoiceIdForSourceAsync(tx, ctx.PropertyId, FolioInvoiceSource.FolioKind, req.FolioId, c).ConfigureAwait(false) is not null) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.Status, Rules.StatusText);
             var row = await store.ForFolioAsync(tx, ctx.PropertyId, req.FolioId, c).ConfigureAwait(false);
             if (row is { Status: Rules.Pending }) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.PendingCode, Rules.PendingText);
-            if (row is { Status: Rules.Confirmed }) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.Status, Rules.StatusText);
+            // audit FIX1 2: the stay must already be marked "needs a paper invoice" (CheckoutStay with PaperBill, or MarkPaperInvoiceNeeded): a refused entry then leaves it marked, visible to the day close
+            if (row is not { Status: Rules.Needed }) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.Status, "This stay is not marked as checked out on paper: check it out as a paper bill (or mark it) first.");
 
             // the date: not ahead of the business date; an earlier day only when it is the day the stay checked out (recorded as Needed) and the Owner reopened it; D4: the day the guest left
             var date = req.Date;
             if (date > bd) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.DateAhead, Rules.DateAheadText);
             if (date < bd && (days is null || !await days.IsReopenedAsync(tx, ctx.PropertyId, date, c).ConfigureAwait(false))) throw CloseRules.DayClosed(date);
-            var leftOn = row?.NeededDate ?? bd;
+            var leftOn = row.NeededDate ?? bd;
             if (date != leftOn) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.DateStay, Rules.DateStayText);
             await EnsureNotLockedAsync(tx, ctx.PropertyId, date, c).ConfigureAwait(false);
 
@@ -272,12 +275,51 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
             var on = req.Date ?? bd;
             var prefix = await core.PaperPrefixAsync(tx, ctx.PropertyId, on, c).ConfigureAwait(false);
             var no = Rules.Normalise(req.No);
-            if (Rules.Parse(prefix, no) is not { } p) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}.");
+            if (no.Length > Rules.NoMax || Rules.Parse(prefix, no) is not { } p) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}.");
+            await store.LockNumberAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false); // audit FIX1 5
             if (await store.NumberInUseAsync(tx, ctx.PropertyId, no, 0, c).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NoDuplicate, Rules.NoDuplicateText);
             if (await store.IsCancelledAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NoCancelled, "This number is already marked cancelled.");
             await store.InsertCancelledAsync(tx, ctx.PropertyId, no, p.Fy, p.Seq, reason, ctx.PrincipalId, Now, c).ConfigureAwait(false);
             await tx.AuditAsync("PAPER_NUMBER_CANCELLED", "paper-number:" + no, reason, c).ConfigureAwait(false);
             return new PaperAckResult("Cancelled");
+        }, ct).ConfigureAwait(false);
+    }
+
+    // ── UncancelPaperNumber / ReleasePaperStay (audit FIX1 4) ──
+
+    /// <summary>A number cancelled by mistake is taken back (Manager / Owner, reason, audit-logged): it can carry its invoice again.</summary>
+    public async Task<CommandResult<PaperAckResult>> UncancelNumberAsync(CommandContext ctx, UncancelPaperNumberRequest req, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(req);
+        await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, InvoicePermissions.PaperConfirm, ct: ct).ConfigureAwait(false);
+        var reason = Rules.CleanReason(req.Reason);
+        return await runner.RunAsync(ctx with { Operation = OpUncancel }, req, async (tx, c) =>
+        {
+            var no = Rules.Normalise(req.No);
+            await store.LockNumberAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false);
+            if (!await store.DeleteCancelledAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NoNotCancelled, Rules.NoNotCancelledText);
+            await tx.AuditAsync("PAPER_NUMBER_RESTORED", "paper-number:" + no, reason, c).ConfigureAwait(false);
+            return new PaperAckResult("Restored");
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A stay marked "needs a paper invoice" by mistake goes back to an ordinary system invoice: the row is deleted (Manager / Owner, reason, audit-logged); IssueInvoice then numbers it as for any stay. A Pending entry is rejected first.</summary>
+    public async Task<CommandResult<PaperAckResult>> ReleaseStayAsync(CommandContext ctx, ReleasePaperStayRequest req, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(req);
+        await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, InvoicePermissions.PaperConfirm, ct: ct).ConfigureAwait(false);
+        var reason = Rules.CleanReason(req.Reason);
+        return await runner.RunAsync(ctx with { Operation = OpRelease }, req, async (tx, c) =>
+        {
+            var f = await billing.LockFolioAsync(tx, req.FolioId, c).ConfigureAwait(false);
+            if (f is null || f.PropertyId != ctx.PropertyId) throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
+            var row = await store.ForFolioAsync(tx, ctx.PropertyId, req.FolioId, c).ConfigureAwait(false);
+            if (row is not { Status: Rules.Needed }) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NotFound, "Only a stay that waits for its paper invoice number can go back to a system invoice (reject a pending paper invoice first).");
+            await store.DeleteNeededAsync(tx, row.PaperId, c).ConfigureAwait(false);
+            await tx.AuditAsync("PAPER_STAY_RELEASED", "folio:" + N(req.FolioId), $"not a paper bill: back to an ordinary system invoice · {reason}", c).ConfigureAwait(false);
+            return new PaperAckResult("Released");
         }, ct).ConfigureAwait(false);
     }
 }

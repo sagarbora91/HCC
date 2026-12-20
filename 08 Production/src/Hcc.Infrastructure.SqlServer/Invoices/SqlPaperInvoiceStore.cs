@@ -57,16 +57,52 @@ public sealed class SqlPaperInvoiceStore : IPaperInvoiceStore
                           OR EXISTS (SELECT 1 FROM ivc.credit_note WHERE property_id = @p AND credit_note_no = @n) THEN 1 ELSE 0 END;
             """);
         P(cmd, "@p", SqlDbType.Int, propertyId);
-        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 16);
+        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 40);
         P(cmd, "@f", SqlDbType.BigInt, exceptFolioId);
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) == 1;
+    }
+
+    public async Task<bool> HasRowAsync(ICommandTransaction tx, int propertyId, long folioId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT COUNT(*) FROM ivc.paper_invoice WITH (UPDLOCK, HOLDLOCK) WHERE property_id = @p AND folio_id = @f;");
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@f", SqlDbType.BigInt, folioId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) > 0;
+    }
+
+    public async Task LockNumberAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("""
+            DECLARE @res NVARCHAR(255) = CONCAT(N'paper-no:', @p, N':', @n);
+            DECLARE @lock INT;
+            EXEC @lock = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000;
+            IF @lock < 0 THROW 52407, 'This paper number is being entered by someone else; try again.', 1;
+            """);
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@n", SqlDbType.NVarChar, invoiceNo, 40);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> DeleteCancelledAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("DELETE ivc.paper_cancelled WHERE property_id = @p AND invoice_no = @n;");
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 40);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    public async Task<bool> DeleteNeededAsync(ICommandTransaction tx, long paperId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("DELETE ivc.paper_invoice WHERE paper_id = @id AND status = 'Needed';");
+        P(cmd, "@id", SqlDbType.BigInt, paperId);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
     public async Task<bool> IsCancelledAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("SELECT COUNT(*) FROM ivc.paper_cancelled WHERE property_id = @p AND invoice_no = @n;");
         P(cmd, "@p", SqlDbType.Int, propertyId);
-        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 16);
+        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 40);
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) > 0;
     }
 
@@ -103,7 +139,7 @@ public sealed class SqlPaperInvoiceStore : IPaperInvoiceStore
             INSERT ivc.paper_cancelled(property_id, invoice_no, fy_code, seq, reason, cancelled_by, cancelled_utc) VALUES (@p, @n, @fy, @seq, @r, @by, @utc);
             """);
         P(cmd, "@p", SqlDbType.Int, propertyId);
-        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 16);
+        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 40);
         P(cmd, "@fy", SqlDbType.Char, fyCode, 4);
         P(cmd, "@seq", SqlDbType.Int, seq);
         P(cmd, "@r", SqlDbType.NVarChar, reason, 200);
@@ -145,7 +181,7 @@ public sealed class SqlPaperInvoiceStore : IPaperInvoiceStore
             """);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         P(cmd, "@f", SqlDbType.BigInt, folioId);
-        P(cmd, "@no", SqlDbType.VarChar, s.InvoiceNo, 16);
+        P(cmd, "@no", SqlDbType.VarChar, s.InvoiceNo, 40);
         P(cmd, "@fy", SqlDbType.Char, s.FyCode, 4);
         P(cmd, "@seq", SqlDbType.Int, s.Seq);
         P(cmd, "@pd", SqlDbType.Date, Date(s.PaperDate));

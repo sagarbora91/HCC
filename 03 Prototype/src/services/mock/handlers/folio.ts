@@ -350,6 +350,7 @@ const CREDIT_NOTE:Handler=k=>{
   // PERM-FOL-005 credit note: DEC-063 G3 — as CORRECTION_REQUEST.
   const {s,cmd,b,open,positive,assert,fail,uid}=k;
   if(!rbacCanRequestCorrection(s,uid))fail('FORBIDDEN','Access denied: billing permission or the Accountant role is required.');open();const x=b();positive(cmd.amount);
+  if(x.paperInvoice||x.paperInvoiceNeeded)ppFail('INVALID_TRANSITION','PAPER_CN_V1'); // PAP FIX1 7: a credit note on a paper bill waits for lane papcn
   assert(x.status==='Departed','A credit note applies only to a departed (invoiced) stay. Use a correction while the guest is in house.','INVALID_TRANSITION');
   assert(String(cmd.reason??'').trim(),'A reason is required.');
   // F8-SF-DOMAIN · CREDIT_NOTE {folio?}: cap = that folio's net, target = that folio's invoice (SF-CONTRACT §6)

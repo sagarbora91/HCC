@@ -19,6 +19,7 @@
 //   Customers 360 has no command of its own in the prototype (read only); the server's CRM commands (tags, notes, consent, merge)
 //   have no prototype screen yet — see `unmapped`.
 import {paperBody} from './paper-invoice'; // PAP lanes 1-2
+import {PAPER_TEXT} from '../../domain/streams/paper-invoice'; // PAP FIX1
 import type {Command,State} from '../../services/mock';
 import {HccClientError} from '../errors';
 import {isIsoDate} from '../wire';
@@ -135,6 +136,8 @@ export const frontdesk:SyncArea={
     },
   },{
     type:'CHECKOUT',reload:['bookings'],
+    // PAP FIX1 3: a split stay takes no paper number: refused before any request (the server refuses too: PAPER_SPLIT_V1)
+    precheck:(cmd:Command,s:State)=>{if(!(cmd.paper||cmd.paperNeeded))return undefined;const b=s.bookings.find(x=>x.id===String(cmd.id??''));return b&&sfIsSplit(b)?PAPER_TEXT.PAPER_SPLIT_V1:undefined;},
     async send(c){
       const id=String(c.cmd.id);bookingOf(c,id);
       // Money (W4-3): the approved company credit for exactly the balance (DEC-041) unless the dialog names one; after the checkout the
@@ -158,19 +161,16 @@ export const frontdesk:SyncArea={
       // F8C-SYNC end
       const given=ota?undefined:c.cmd.companyCreditApprovalId;
       const approval=ota?undefined:given?serverId(given,'Approval'):companyCreditApprovalId(c.state,id);
-      await c.api.command('CheckoutStay',{stayId:stayIdOf(c,id),...(approval?{companyCreditApprovalId:approval}:{}),desk:true,...(c.cmd.lateCharge?{lateCharge:String(c.cmd.lateCharge),lateReason:String(c.cmd.lateReason??'')}:{})},{expectedVersion:versionOf(c,'stay',id,'Stay')});
+      await c.api.command('CheckoutStay',{stayId:stayIdOf(c,id),...(approval?{companyCreditApprovalId:approval}:{}),desk:true,...(c.cmd.paper||c.cmd.paperNeeded?{paperBill:true}:{}), // PAP FIX1 2: the server marks the stay "needs a paper invoice" in the same transaction
+        ...(c.cmd.lateCharge?{lateCharge:String(c.cmd.lateCharge),lateReason:String(c.cmd.lateReason??'')}:{})},{expectedVersion:versionOf(c,'stay',id,'Stay')});
       // W4 D1: the checkout has happened on the server. An invoice refusal (e.g. no hotel GSTIN yet) must not report the checkout as
       // failed: the slices still reload (the stay shows Departed) and the screen shows the warning; "Issue invoice" retries later.
       const reload:SliceKey[]=['rooms','tasks',...FOLIO_SLICES];
       // PAP lanes 1-2: a stay billed on paper takes no system number: its paper invoice is typed in (EnterPaperInvoice) or waits (paperNeeded). Never IssueInvoice.
       if(c.cmd.paper||c.cmd.paperNeeded){
-        if(!c.cmd.paper){
-          try{await c.api.command('MarkPaperInvoiceNeeded',{folioId:c.ids.server('folio',id)},{step:'paper'});}
-          catch(e){if(e instanceof HccClientError&&e.wireCode==='UNAUTHENTICATED')throw e;return {reload,warning:`Checked out on paper, but the stay was not marked as waiting for its paper invoice: ${e instanceof Error?e.message:'refused'}.`};}
-          return {reload,warning:'Checked out on paper: type the paper invoice number next (Paper invoices). No system invoice number was issued.'};
-        }
+        if(!c.cmd.paper)return {reload,warning:'Checked out on paper: type the paper invoice number next (Paper invoices). No system invoice number was issued.'};
         try{await c.api.command('EnterPaperInvoice',paperBody(c.ids.server('folio',id),c.cmd.paper as Record<string,unknown>),{step:'paper'});}
-        catch(e){if(e instanceof HccClientError&&e.wireCode==='UNAUTHENTICATED')throw e;return {reload,warning:`Checked out, but the paper invoice was not entered: ${e instanceof Error?e.message:'refused'}. Enter it from the stay (Paper invoices); no system number was issued.`};}
+        catch(e){if(e instanceof HccClientError&&e.wireCode==='UNAUTHENTICATED')throw e;return {reload,warning:`Checked out on paper, but the paper invoice was not entered (the stay still needs its paper invoice; the day cannot close until it is): ${e instanceof Error?e.message:'refused'}. Enter it from the stay (Paper invoices); no system number was issued.`};}
         return {reload};
       }
       let invoice:unknown;

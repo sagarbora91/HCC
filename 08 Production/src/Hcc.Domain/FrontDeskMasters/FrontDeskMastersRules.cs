@@ -112,7 +112,7 @@ public static partial class FrontDeskMastersRules
         {
             if (r != "FY") throw Bad($"{Cap(DocumentLabel(doc))}: GST documents restart every financial year (the number carries the FY) — CA to confirm.", "reset");
             if (p.Length > InvoiceNumbering.MaxPrefix) throw Bad($"Prefix: at most {InvoiceNumbering.MaxPrefix} characters for GST documents.", "prefix");
-            var len = p.Length + 6 + padding;
+            var len = p.Length + 6 + padding + (doc == "MAN" ? 1 : 0); // MAN: the "M" marker of the manual bill book (PAP FIX1 6)
             if (len > InvoiceNumbering.MaxLength)
                 throw Bad($"The number would be {len} characters ({p}/2627/{new string('0', padding)}); GST allows at most {InvoiceNumbering.MaxLength}. Shorten the prefix or the digits.", "padding");
         }

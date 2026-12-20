@@ -14,12 +14,14 @@ export const PAPER_BAND_PAISE=5;
 export const PAPER_MARKER='M';
 export const PAPER_DIGITS=4;
 export const PAPER_MAX_LINES=8;
+/** The invoice number column and the GST limit (CGST Rules r.46(b)): a longer number is refused, never cut. */
+export const PAPER_NO_MAX=16;
 export const PAPER_MIN_REASON=10,PAPER_MAX_REASON=200;
 export const PAPER_INV_DOC='MAN';
 
 export const PAPER_CODES=['PAPER_NO_FORMAT','PAPER_NO_DUPLICATE','PAPER_NO_CANCELLED','PAPER_NO_RANGE','PAPER_NO_FY','MAN_NOT_GENERATED','PAPER_DATE_AHEAD','PAPER_DATE_STAY',
   'PAPER_MONTH_LOCKED','PAPER_TOTAL_MISMATCH','PAPER_SLAB_VARIANCE','PAPER_ROUNDOFF','PAPER_ARITH','PAPER_GSTIN','PAPER_SPLIT_V1','PAPER_PENDING','PAPER_APPROVER','PAPER_REASON',
-  'PAPER_STATUS','PAPER_NOT_FOUND','PAPER_NEEDS_INVOICE','PAPER_LINES','PAPER_BOOK'] as const;
+  'PAPER_STATUS','PAPER_NOT_FOUND','PAPER_NEEDS_INVOICE','PAPER_LINES','PAPER_BOOK','PAPER_CN_V1','PAPER_NO_NOT_CANCELLED'] as const;
 export type PaperCode=typeof PAPER_CODES[number];
 
 export const PAPER_TEXT:Record<PaperCode,string>={
@@ -45,6 +47,8 @@ export const PAPER_TEXT:Record<PaperCode,string>={
   PAPER_NOT_FOUND:'No paper invoice is waiting for this stay.',
   PAPER_NEEDS_INVOICE:'This stay still needs its invoice: enter the paper invoice number. HCC does not give it a system number.',
   PAPER_LINES:'Type one to eight invoice lines; each needs a description, a gross amount and its tax rate.',
+  PAPER_CN_V1:'This stay was billed on paper. A credit note or a correction of a paper bill is not built yet: raise the paper credit note (FO-20) and keep its number in the bill remarks, and ask the CA to reconcile.',
+  PAPER_NO_NOT_CANCELLED:'This paper number is not marked cancelled.',
   PAPER_BOOK:'A bill book is a range of numbers on the printed bill-book series, from the first to the last number, first not after last.',
 };
 
@@ -60,7 +64,7 @@ export type PaperInvoice={
   variance:PaperSlab[];overBand:boolean;varianceReason?:string};
 export type PaperBook={id:string;fy:string;from:number;to:number;issuedTo:string;issuedOn:string;by:string};
 export type PaperCancelled={no:string;reason:string;by:string;at:string};
-export type PaperLogEntry={no:string;action:'entered'|'confirmed'|'rejected'|'cancelled-number';by:string;at:string;reason?:string};
+export type PaperLogEntry={no:string;action:'entered'|'confirmed'|'rejected'|'cancelled-number'|'number-restored'|'released';by:string;at:string;reason?:string};
 export type PaperState={books:PaperBook[];cancelled:PaperCancelled[];log:PaperLogEntry[]};
 
 export const ppSlice=(s:State):PaperState=>{const x=s.paperX??(s.paperX={books:[],cancelled:[],log:[]});x.books??=[];x.cancelled??=[];x.log??=[];return x;};

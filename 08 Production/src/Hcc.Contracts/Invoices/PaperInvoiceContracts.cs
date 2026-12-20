@@ -32,4 +32,10 @@ public sealed record RecordPaperBookRequest(int From, int To, string? IssuedTo, 
 /// <summary>POST /api/v1/commands/CancelPaperNumber (K, PERM-INV-007): a cancelled or spoilt paper number (it can carry no invoice; GSTR-1 table 13 counts it as cancelled).</summary>
 public sealed record CancelPaperNumberRequest(string No, string Reason, DateOnly? Date);
 
+/// <summary>POST /api/v1/commands/UncancelPaperNumber (K, PERM-INV-007): a paper number cancelled by mistake is taken back (reason 10 to 200 characters, audit-logged).</summary>
+public sealed record UncancelPaperNumberRequest(string No, string Reason);
+
+/// <summary>POST /api/v1/commands/ReleasePaperStay (K, PERM-INV-007): a stay marked "needs a paper invoice" by mistake goes back to an ordinary system invoice (reason, audit-logged). A Pending entry is rejected first.</summary>
+public sealed record ReleasePaperStayRequest(long FolioId, string Reason);
+
 public sealed record PaperAckResult(string Outcome);

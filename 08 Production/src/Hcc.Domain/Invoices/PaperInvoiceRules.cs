@@ -29,13 +29,17 @@ public static partial class PaperInvoiceRules
 
     public const string DocCode = "MAN";
 
-    public const string Pending = "Pending", Confirmed = "Confirmed", Rejected = "Rejected";
+    public const string Needed = "Needed", Pending = "Pending", Confirmed = "Confirmed", Rejected = "Rejected";
 
     // Reason codes (details.reason): the same as the prototype's PAPER_CODES.
     public const string NoFormat = "PAPER_NO_FORMAT", NoDuplicate = "PAPER_NO_DUPLICATE", NoCancelled = "PAPER_NO_CANCELLED", NoRange = "PAPER_NO_RANGE", NoFy = "PAPER_NO_FY",
         NotGenerated = "MAN_NOT_GENERATED", DateAhead = "PAPER_DATE_AHEAD", DateStay = "PAPER_DATE_STAY", MonthLocked = "PAPER_MONTH_LOCKED", TotalMismatch = "PAPER_TOTAL_MISMATCH",
         SlabVariance = "PAPER_SLAB_VARIANCE", RoundOff = "PAPER_ROUNDOFF", Arith = "PAPER_ARITH", Gstin = "PAPER_GSTIN", SplitV1 = "PAPER_SPLIT_V1", PendingCode = "PAPER_PENDING",
-        Approver = "PAPER_APPROVER", Reason = "PAPER_REASON", Status = "PAPER_STATUS", NotFound = "PAPER_NOT_FOUND", NeedsInvoice = "PAPER_NEEDS_INVOICE", Lines = "PAPER_LINES", Book = "PAPER_BOOK";
+        Approver = "PAPER_APPROVER", Reason = "PAPER_REASON", Status = "PAPER_STATUS", NotFound = "PAPER_NOT_FOUND", NeedsInvoice = "PAPER_NEEDS_INVOICE", Lines = "PAPER_LINES", Book = "PAPER_BOOK",
+        CnV1 = "PAPER_CN_V1", NoNotCancelled = "PAPER_NO_NOT_CANCELLED";
+
+    /// <summary>The invoice number column and the GST limit (CGST Rules r.46(b)): a longer number is refused, never cut (audit FIX1 6).</summary>
+    public const int NoMax = 16;
 
     public const string NoFormatText = "The paper invoice number must look like the printed one: the hotel prefix, the financial year, “/M” and four digits (for example HPE/2627/M0012).";
     public const string NoDuplicateText = "This paper invoice number is already used.";
@@ -58,6 +62,9 @@ public static partial class PaperInvoiceRules
     public const string StatusText = "This stay cannot take a paper invoice now (it must have checked out and have no invoice).";
     public const string NotFoundText = "No paper invoice is waiting for this stay.";
     public const string LinesText = "Type one to eight invoice lines; each needs a description, a gross amount and its tax rate.";
+    public const string NeedsInvoiceText = "This stay is billed on paper (or waits for its paper invoice number). HCC does not give it a system invoice number: enter or confirm the paper invoice, or have a Manager or the Owner take the stay back to an ordinary invoice (with a reason).";
+    public const string CnV1Text = "This stay was billed on paper. A credit note or a correction of a paper bill is not built yet: raise the paper credit note (FO-20) and keep its number in the bill remarks, and ask the CA to reconcile.";
+    public const string NoNotCancelledText = "This paper number is not marked cancelled.";
     public const string BookText = "A bill book is a range of numbers on the printed bill-book series, from the first to the last number, first not after last.";
 
     public static HccException Refuse(HccErrorCode code, string reason, string message, IDictionary<string, object?>? extra = null) => SplitFolioRules.Refuse(code, reason, message, extra);

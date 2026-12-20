@@ -267,4 +267,45 @@ export function register({test,M,assert}){
     for(const u of ['reception','cashier','accountant','housekeeper'])for(const c of [{type:'PAPER_BOOK_RECORD',from:1,to:5},{type:'PAPER_NO_CANCEL',no:NO(5),reason:'form torn while writing'}])
       assert.equal(codeOf(()=>execute(s,u,c)),'FORBIDDEN',u+c.type);
   });
+
+  // ───────── audit FIX1 ─────────
+  test(T+'FIX1 4a: a number cancelled by mistake is taken back by a Manager / Owner with a reason, and then carries its invoice',()=>{
+    let [s,id]=Object.values(stay(base()));
+    s=execute(s,'manager',{type:'PAPER_NO_CANCEL',no:NO(13),reason:'form torn while writing'});
+    assert.equal(reason(()=>out(s,id,'owner',paper(s,{no:NO(13)}))),'PAPER_NO_CANCELLED');
+    assert.equal(reason(()=>execute(s,'reception',{type:'PAPER_NO_UNCANCEL',no:NO(13),reason:'cancelled the wrong number'})),'PAPER_APPROVER');
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_NO_UNCANCEL',no:NO(13),reason:'short'})),'PAPER_REASON');
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_NO_UNCANCEL',no:NO(14),reason:'cancelled the wrong number'})),'PAPER_NO_NOT_CANCELLED');
+    const t=execute(s,'manager',{type:'PAPER_NO_UNCANCEL',no:NO(13),reason:'cancelled the wrong number'});
+    assert.deepEqual(t.paperX.cancelled,[]);assert.equal(t.paperX.log.at(-1).action,'number-restored');
+    assert.equal(bk(out(t,id,'owner',paper(t,{no:NO(13)})),id).invoiceNo,NO(13));
+  });
+  test(T+'FIX1 4b: a stay marked "checked out on paper" by mistake goes back to a system invoice (Manager / Owner, reason); a stay with a Pending paper invoice must be rejected first',()=>{
+    let [s,id]=Object.values(stay(base()));const before=s.invoiceSeqC??0;
+    s=execute(s,'reception',{type:'CHECKOUT',id,paperNeeded:true});
+    assert.match(msgOf(()=>execute(s,'owner',{type:'DAY_CLOSE'})),/paper invoice/i);
+    assert.equal(reason(()=>execute(s,'reception',{type:'PAPER_STAY_RELEASE',id,reason:'not a paper bill, ordinary invoice'})),'PAPER_APPROVER');
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_STAY_RELEASE',id,reason:'short'})),'PAPER_REASON');
+    const t=execute(s,'manager',{type:'PAPER_STAY_RELEASE',id,reason:'not a paper bill, ordinary invoice'});
+    assert.match(bk(t,id).invoiceNo,/^DEMO\/2026-27\/\d{4}$/);assert.equal(t.invoiceSeqC??0,before+1);assert.equal(bk(t,id).paperInvoiceNeeded,undefined);
+    assert.deepEqual(ppCloseBlockers(t),[]);assert.equal(t.paperX.log.at(-1).action,'released');
+    assert.equal(reason(()=>execute(t,'manager',{type:'PAPER_STAY_RELEASE',id,reason:'not a paper bill, ordinary invoice'})),'PAPER_NOT_FOUND');
+    const p=execute(s,'reception',{type:'PAPER_INVOICE_ENTER',id,paper:paper(s)});
+    assert.equal(reason(()=>execute(p,'manager',{type:'PAPER_STAY_RELEASE',id,reason:'not a paper bill, ordinary invoice'})),'PAPER_NOT_FOUND','Pending: reject first');
+  });
+  test(T+'FIX1 7: a credit note and a bill correction on a paper stay are refused PAPER_CN_V1 (not built; no accounting invented)',()=>{
+    let [s,id]=Object.values(stay(base()));
+    s=out(s,id,'owner',paper(s));
+    assert.equal(reason(()=>execute(s,'owner',{type:'CREDIT_NOTE',id,amount:1000,reason:'goodwill for noise'})),'PAPER_CN_V1');
+    assert.equal(reason(()=>execute(s,'owner',{type:'BILL_CORRECTION_REQUEST',id,reason:'wrong rate on the paper bill',changes:[]})),'PAPER_CN_V1');
+    // an ordinary stay is untouched by the guard
+    let [t,i2]=Object.values(stay(seed()));t=execute(t,'reception',{type:'CHECKOUT',id:i2});
+    assert.notEqual(reason(()=>execute(t,'owner',{type:'CREDIT_NOTE',id:i2,amount:1000,reason:'goodwill for noise'})),'PAPER_CN_V1');
+  });
+  test(T+'FIX1 6: a MAN row whose number would exceed 16 characters with the M marker is refused by the master',()=>{
+    const row=p=>({code:'MAN',name:'Manual bill book',document:'MAN',prefix:p,start:1,padding:4,reset:'FY',activeFrom:seed().date,active:true,sortOrder:80});
+    const save=p=>execute(seed(),'owner',{type:'MST_MASTER_SAVE',master:'numberSeries',row:row(p)});
+    assert.ok(mstByCode(save('HPE'),'numberSeries','MAN'));
+    assert.throws(()=>save('HPEXYZ'),e=>/GST allows at most 16/.test(e.message));
+  });
 }

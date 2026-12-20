@@ -24,7 +24,7 @@ namespace Hcc.Application.Invoices;
 /// (<see cref="CreditOnSourceReversalAsync"/>); a POS invoice is never credited through RequestCreditNote.
 /// </summary>
 public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, IInvoiceStore store, IEnumerable<IInvoiceSource> sources, TimeProvider clock,
-    ISettingsReader? settings = null, INumberSeriesSource? series = null)
+    ISettingsReader? settings = null, INumberSeriesSource? series = null, IPaperInvoiceStore? paperStore = null)
 {
     public const string OpIssue = "IssueInvoice";
     public const string OpRequestCreditNote = "RequestCreditNote";
@@ -109,6 +109,10 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
             return new IssueInvoiceResult(existingId, existing.InvoiceNo, InvoiceNumbering.Code(existing.DocType), existing.InvoiceDate, existing.Figures.Total.Value, false);
         }
 
+        // PAP FIX1 1 (audit must-fix): a stay billed on paper (marked, pending or confirmed) never gets a system number; the confirmed one returned above is the paper invoice itself
+        if (revisionDoc is null && paperStore is not null && source.Kind == FolioInvoiceSource.FolioKind
+            && await paperStore.HasRowAsync(tx, ctx.PropertyId, doc.SourceId, c).ConfigureAwait(false))
+            throw PaperInvoiceRules.Refuse(HccErrorCode.INVALID_TRANSITION, PaperInvoiceRules.NeedsInvoice, PaperInvoiceRules.NeedsInvoiceText);
         var supplier = await SupplierAsync(tx, ctx.PropertyId, c).ConfigureAwait(false);
         // Decision (W4 D1): every document here is a GST tax invoice / bill of supply, B2C included, so the hotel must be GST-registered
         // with a valid GSTIN before the first one. Nothing is numbered without it; the checkout itself is not undone.
@@ -201,6 +205,7 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
         return await runner.RunAsync(ctx with { Operation = OpRequestCreditNote }, req, async (tx, c) =>
         {
             var inv = await store.ReadInvoiceAsync(tx, ctx.PropertyId, req.InvoiceId, c).ConfigureAwait(false) ?? throw NotFound("Invoice not found.");
+            if (inv.DocType == InvoiceDocType.ManualInvoice) throw PaperInvoiceRules.Refuse(HccErrorCode.INVALID_TRANSITION, PaperInvoiceRules.CnV1, PaperInvoiceRules.CnV1Text); // PAP FIX1 7: waits for lane papcn
             var source = Source(inv.SourceKind);
             if (!source.CreditNoteRequests) throw Invalid(source.CreditNoteRefusal); // DEC-072: a POS invoice is credited by voiding its bill
             await source.LockAsync(tx, ctx.PropertyId, inv.SourceId, c).ConfigureAwait(false);

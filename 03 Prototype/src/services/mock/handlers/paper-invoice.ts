@@ -13,10 +13,10 @@ import {accMonthLocked} from '../../../domain/streams/accounting-gst';
 import {accYearLockedOn} from '../../../domain/streams/accounting-year';
 import {closingReopened} from '../../../domain/streams/closing';
 import {sfIsSplit} from '../../../domain/streams/folio-split';
-import {fdmFyCode} from '../../../domain/streams/frontdesk-master';
+import {fdmFyCode,fdmAllocate} from '../../../domain/streams/frontdesk-master';
 import {gstinProblem} from '../../../domain/gstin';
 import {money} from '../../../domain/money';
-import {PAPER_TEXT,PAPER_MAX_LINES,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_BAND_PAISE,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
+import {PAPER_TEXT,PAPER_MAX_LINES,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_BAND_PAISE,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
   type PaperCode,type PaperInvoice,type PaperLine,type PaperRecipient} from '../../../domain/streams/paper-invoice';
 
 export function ppFail(code:ErrorCode,reason:PaperCode,msg?:string,extra?:Record<string,unknown>):never{throw Object.assign(new HccError(code,msg??PAPER_TEXT[reason]),{details:{reason,...extra}});}
@@ -39,7 +39,7 @@ function numberInUse(s:State,no:string,except?:Booking):boolean{
 /** The typed number, checked against the pattern of the manual series, the financial year of the date, the books and the cancelled numbers. Returns the normalised number. */
 export function ppCheckNumber(s:State,raw:unknown,date:string,except?:Booking):string{
   const no=ppNorm(raw),prefix=ppPrefix(s,date),p=ppParse(prefix,no);
-  if(!p)ppFail('VALIDATION','PAPER_NO_FORMAT',`${PAPER_TEXT.PAPER_NO_FORMAT} The prefix is ${prefix}.`);
+  if(!p||no.length>PAPER_NO_MAX)ppFail('VALIDATION','PAPER_NO_FORMAT',`${PAPER_TEXT.PAPER_NO_FORMAT} The prefix is ${prefix}; the whole number is at most ${PAPER_NO_MAX} characters.`);
   if(p.fy!==fdmFyCode(date))ppFail('VALIDATION','PAPER_NO_FY');
   if(p.seq<1)ppFail('VALIDATION','PAPER_NO_FORMAT');
   if(numberInUse(s,no,except))ppFail('INVALID_TRANSITION','PAPER_NO_DUPLICATE',`${PAPER_TEXT.PAPER_NO_DUPLICATE} ${no} is held by ${[...s.bookings].find(b=>b!==except&&(b.paperInvoice?.no===no||b.invoiceNo===no))?.id??'another document'}.`);
@@ -191,4 +191,23 @@ const CANCEL:Handler=k=>{
   ps.cancelled.push({no,reason,by:uid,at:s.clock});ps.log.push({no,action:'cancelled-number',by:uid,at:s.clock,reason});
   return `paper number ${no} marked cancelled (${reason})`;
 };
-export const handlers:Record<string,Handler>={PAPER_INVOICE_ENTER:ENTER,PAPER_INVOICE_CONFIRM:CONFIRM,PAPER_INVOICE_REJECT:REJECT,PAPER_BOOK_RECORD:BOOK,PAPER_NO_CANCEL:CANCEL};
+/** A mistake that would otherwise hold the day close for good (audit FIX1 4a): a paper number cancelled by mistake is un-cancelled by a Manager / the Owner, with a reason (audit-logged). */
+const UNCANCEL:Handler=k=>{
+  const {s,uid,cmd}=k;
+  if(!ppConfirms(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','A Manager or the Owner takes a cancelled paper number back.');
+  const reason=reasonOf(cmd.reason),no=ppNorm(cmd.no),ps=ppSlice(s);
+  if(!ps.cancelled.some(c=>c.no===no))ppFail('INVALID_TRANSITION','PAPER_NO_NOT_CANCELLED');
+  ps.cancelled=ps.cancelled.filter(c=>c.no!==no);ps.log.push({no,action:'number-restored',by:uid,at:s.clock,reason});
+  return `paper number ${no} is no longer cancelled (${reason})`;
+};
+/** Audit FIX1 4b: a stay marked "checked out on paper" by mistake goes back to an ordinary system invoice (Manager / Owner, reason, audit-logged): the system INV number is allocated now, on the business date. */
+const RELEASE:Handler=k=>{
+  const {s,uid,cmd,b,open}=k;
+  if(!ppConfirms(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','A Manager or the Owner takes a stay back from "checked out on paper".');
+  const x=b();open();const reason=reasonOf(cmd.reason);
+  if(!x.paperInvoiceNeeded||x.paperInvoice)ppFail('INVALID_TRANSITION','PAPER_NOT_FOUND','Only a stay that waits for its paper invoice number can go back to a system invoice (reject a pending paper invoice first).');
+  delete x.paperInvoiceNeeded;x.invoiceNo=fdmAllocate(s,'INV');x.version++;
+  ppSlice(s).log.push({no:x.invoiceNo,action:'released',by:uid,at:s.clock,reason});
+  return `${x.id} · not a paper bill: system tax invoice ${x.invoiceNo} issued (${reason})`;
+};
+export const handlers:Record<string,Handler>={PAPER_INVOICE_ENTER:ENTER,PAPER_INVOICE_CONFIRM:CONFIRM,PAPER_INVOICE_REJECT:REJECT,PAPER_BOOK_RECORD:BOOK,PAPER_NO_CANCEL:CANCEL,PAPER_NO_UNCANCEL:UNCANCEL,PAPER_STAY_RELEASE:RELEASE};

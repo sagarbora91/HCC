@@ -1,6 +1,7 @@
 // LF lane lf-money-bill · contract §4 (A2) BILL_CORRECTION_REQUEST; the `bill-correction` approval branch (Owner only, RBAC_OWNER_DECIDES)
 // lives in the LF-BILL block of handlers/folio.ts and calls `blcExecute`: (a) a credit note for the whole current invoice (CRN), (b) the
 // folio changes, (c) a new tax invoice (INV, next number, revision + 1), (d) the correction record — one command, atomic.
+import {ppFail} from './paper-invoice'; // PAP FIX1
 import type {Handler,Kit} from '../commands';
 import type {Approval,BLCCorrection,Booking} from '../../../domain/types';
 import {money} from '../../../domain/money';
@@ -34,6 +35,7 @@ const BILL_CORRECTION_REQUEST:Handler=k=>{
   if(!rbacCanRequestCorrection(s,uid))fail('FORBIDDEN','Access denied: billing permission or the Accountant role is required.');
   open();
   const x=s.bookings.find(b=>b.id===cmd.booking||b.id===cmd.id);assert(x,'Booking not found.','NOT_FOUND');
+  if(x!.paperInvoice||x!.paperInvoiceNeeded)ppFail('INVALID_TRANSITION','PAPER_CN_V1'); // PAP FIX1 7: a correction of a paper bill waits for lane papcn
   // SF2B-INV · a split stay is corrected folio by folio: the command names the folio (folio / folioSeq, default A), only that folio's invoice is cancelled and re-issued (owner 2 Dec 2026, SFQ-11)
   const fol=blcCmdFolio(x!,cmd);
   const xv=fol?sfView(x!,fol):x!;

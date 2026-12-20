@@ -21,6 +21,7 @@
 //            written reason until the server option Hcc:GroupBlocks:Enabled is on (DEC-080, audit A02b-04: pickup, release, cancel and re-allot are not built).
 //            GRP_BLOCK_CREATE / CreateGroup carry companyId when billed to a company account · GRP_COMPANY_PAYMENT → RecordCompanyPayment (DEC-076).
 // The server re-checks everything (limits, self-approval, DEC-041 version binding, DEC-065 locks); prechecks only repeat cheap prototype refusals.
+import {PAPER_TEXT} from '../../domain/streams/paper-invoice'; // PAP FIX1
 import type {Booking,Approval,Command,State} from '../../services/mock';
 import {totals,addDays,cxSlice,grpAccountOf} from '../../services/mock';
 import {GRP_BLOCKS_REFUSAL,grpBlocksOnServer,type GRPState} from '../../domain/streams/groups';
@@ -438,6 +439,7 @@ export const money:SyncArea={
       precheck:(cmd,s,me)=>{if(!me.permIds.includes(INVOICE_PERMISSION))return 'Your role cannot issue tax invoices.';
         const b=s.bookings.find(x=>x.id===String(cmd.id??''));if(!b)return undefined;
         if(b.status!=='Departed')return 'A tax invoice is issued after checkout.';
+        if(b.paperInvoice||b.paperInvoiceNeeded)return PAPER_TEXT.PAPER_NEEDS_INVOICE; // PAP FIX1 1: a paper stay never gets a system number
         // F8C-SYNC · split stay (SFQ-19 default): every folio with charges and no number yet is invoiced, in invoice order (company, Udhaar, guest: SF2A-INVORDER); a ₹0 folio never (SFQ-8)
         if(sfIsSplit(b))return sfFoliosToInvoice(b).length?undefined:'Every folio of this stay with posted lines already has its tax invoice.';
         // F8C-SYNC end
@@ -446,7 +448,8 @@ export const money:SyncArea={
         return {result:await issueInvoice(c,String(c.cmd.id))};}},
     {type:'CREDIT_NOTE',reload:FOLIO,
       precheck:(cmd,s)=>{if(!positive(cmd.amount))return 'Enter an amount greater than zero.';if(!text(cmd.reason))return 'A reason is required.';
-        const b=s.bookings.find(x=>x.id===cmd.id);if(b&&b.status!=='Departed')return 'A credit note applies only to a departed (invoiced) stay. Use a correction while the guest is in house.';
+        const b=s.bookings.find(x=>x.id===cmd.id);if(b&&(b.paperInvoice||b.paperInvoiceNeeded))return PAPER_TEXT.PAPER_CN_V1; // PAP FIX1 7
+        if(b&&b.status!=='Departed')return 'A credit note applies only to a departed (invoiced) stay. Use a correction while the guest is in house.';
         // F8C-SYNC · CREDIT_NOTE {folio?} on a split stay: target = that folio's invoice (SF-CONTRACT §6)
         if(b&&sfIsSplit(b)){const fol=String(cmd.folio||SF_PRIMARY),f=sfFolio(b,fol);if(!f)return `This stay has no open folio ${fol}.`;
           if(!f.invoiceNo)return `Folio ${fol} has no tax invoice (it has no posted line, or the invoice is not issued yet): nothing to credit.`;}

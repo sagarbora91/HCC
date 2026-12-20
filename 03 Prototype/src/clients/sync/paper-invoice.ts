@@ -34,6 +34,8 @@ export const paperInvoice:SyncArea={
     {type:'PAPER_INVOICE_CONFIRM',reload:['bookings'],async send(c){await c.api.command('ConfirmPaperInvoice',{folioId:folioOf(c)});}},
     {type:'PAPER_INVOICE_REJECT',reload:['bookings'],precheck:reasonPrecheck,async send(c){await c.api.command('RejectPaperInvoice',{folioId:folioOf(c),reason:text(c.cmd.reason)});}},
     {type:'PAPER_BOOK_RECORD',reload:[],async send(c){await c.api.command('RecordPaperBook',{from:c.cmd.from,to:c.cmd.to,issuedTo:text(c.cmd.issuedTo),date:text(c.cmd.date)||null});}},
+    {type:'PAPER_NO_UNCANCEL',reload:[],precheck:reasonPrecheck,async send(c){await c.api.command('UncancelPaperNumber',{no:text(c.cmd.no),reason:text(c.cmd.reason)});}},
+    {type:'PAPER_STAY_RELEASE',reload:['bookings'],precheck:reasonPrecheck,async send(c){await c.api.command('ReleasePaperStay',{folioId:folioOf(c),reason:text(c.cmd.reason)});}},
     {type:'PAPER_NO_CANCEL',reload:[],precheck:reasonPrecheck,async send(c){await c.api.command('CancelPaperNumber',{no:text(c.cmd.no),reason:text(c.cmd.reason),date:text(c.cmd.date)||null});}},
   ],
 };
