@@ -31,7 +31,7 @@ public sealed class ManagerFlashReport(SqlPlatform platform, ISettingsReader? se
         BasisText, [ReportFormat.Screen, ReportFormat.Pdf], ReportPhone.Yes);
 
     // F12-MEAS2-A · M5 (contract §9.2): ADR divides by charged nights (live room lines above zero), not rooms slept; L8 (owner 7 Nov): last year = the same calendar date.
-    public const string BasisText = "One business date. Occupancy = rooms slept / rooms in service; ADR = room charge before GST / charged nights (nights with a room charge above zero); RevPAR = room charge / rooms in service. Targets are meas.target.* (budget); last year = the same calendar date one year earlier (29 Feb compares with 28 Feb). Exception: a KPI with a target more than 10 % below it. Comps are pending DEC-266.";
+    public const string BasisText = "One business date. Occupancy = rooms slept / rooms in service; ADR = room charge before GST / charged nights (nights with a room charge above zero); RevPAR = room charge / rooms in service. Targets are meas.target.* (budget); last year = the same calendar date one year earlier (29 Feb compares with 28 Feb). Exception: a KPI with a target more than 10 % below it. Comps = rooms that slept free that night: a complimentary night is posted (a live room line of Rs 0 carrying the approved stay-complimentary memo; DEC-266).";
 
     /// <summary>L8 (owner 7 Nov 2026): the same calendar date one year earlier; 29 Feb maps to 28 Feb.</summary>
     public static DateOnly LastYear(DateOnly date) => date.AddYears(-1);

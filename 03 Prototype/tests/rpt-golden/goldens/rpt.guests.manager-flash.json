@@ -18,7 +18,7 @@
       ["row","Departures",null,null,null,null,null,null,null,null,0,null,0,null,""],
       ["row","In-house",null,null,null,null,null,null,null,null,8,null,0,null,""],
       ["row","No-shows",null,null,null,null,null,null,null,null,0,null,0,null,""],
-      ["row","Comps (pending DEC-266)",null,null,null,null,null,null,null,null,0,null,0,null,""],
+      ["row","Comps",null,null,null,null,null,null,null,null,0,null,0,null,""],
       ["row","OOO",null,null,null,null,null,null,null,null,0,null,0,null,""],
       ["row","Rooms on books +7",null,null,null,null,null,null,null,null,0,null,null,null,""],
       ["row","Rooms on books +14",null,null,null,null,null,null,null,null,0,null,null,null,""],
