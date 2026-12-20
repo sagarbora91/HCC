@@ -54,11 +54,13 @@ export function mfRoutingPlan(b:Booking,want:MfRouting,key:string,reason='Set at
   // 1. give back
   for(const c of changed){const f=folios.find(x=>x.id!==SF_PRIMARY&&x.routes.includes(c));
     if(f){take(f,c);cmds.push({type:'SF_ROUTE_SET',id:b.id,folio:f.id,routes:[...f.routes],reason,...(c==='room'&&f.cap!==undefined?{capPerNight:null}:{}),key:`${key}:give:${f.id}:${c}`});}}
-  // 2. remove folios that are now empty and unrouted (SF2B-TWOCO: not one that a wanted payer still names — a swap between two companies reuses the folios, a removed letter is never reused)
+  // 2. folios that are now empty and unrouted are removed (SF2B-TWOCO: not one that a wanted payer still names — a swap between two companies reuses the folios, a removed letter is never reused).
+  //    TN1 (R2): the removals are queued LAST (after the adds and the cap), so a save that fails halfway has not yet removed the old folio and `mfRoutingUndo` can give it its routes and cap back.
   const wanted=new Set(SF_ROUTE_CATEGORIES.map(c=>want[c]));
+  const removals:Command[]=[];
   for(const f of folios)if(f.id!==SF_PRIMARY&&f.existing&&!f.routes.length&&f.empty&&!wanted.has(f.key)&&changed.length&&cmds.some(x=>x.folio===f.id))
-    cmds.push({type:'SF_FOLIO_REMOVE',id:b.id,folio:f.id,key:`${key}:rm:${f.id}`});
-  const gone=new Set(cmds.filter(x=>x.type==='SF_FOLIO_REMOVE').map(x=>x.folio as string));
+    removals.push({type:'SF_FOLIO_REMOVE',id:b.id,folio:f.id,key:`${key}:rm:${f.id}`});
+  const gone=new Set(removals.map(x=>x.folio as string));
   // 3. add: group the changed categories by wanted payer
   const byPayer=new Map<MfPayerKey,SFRouteCategory[]>();
   for(const c of changed)if(want[c]!=='guest')byPayer.set(want[c],[...(byPayer.get(want[c])??[]),c]);
@@ -77,5 +79,26 @@ export function mfRoutingPlan(b:Booking,want:MfRouting,key:string,reason='Set at
       if(set)set.capPerNight=cap;else cmds.push({type:'SF_ROUTE_SET',id:b.id,folio:rf.id,routes:[...rf.routes],reason,capPerNight:cap,key:`${key}:cap:${rf.id}`});
     }
   }
-  return cmds;
+  return [...cmds,...removals];
+}
+/**
+ * TN1 (note 12, R2): a save of the "who pays" card sends its steps one by one. When step `failedAt` fails, an earlier give-back that cleared the cap of the folio holding the room (it must: a folio without
+ * the room cannot keep a cap) would leave that folio without its cap, to be typed again. This returns the commands that put such a folio back (its routes and its cap, one SF_ROUTE_SET each, latest first),
+ * but only while nobody else holds the room (`now` = the booking as it stands after the failure); when a later step already gave the room to someone else the old cap legitimately ended.
+ * `before` = the booking the plan was made from. The steps that opened or removed folios are not undone (nothing is lost by them; removals come last).
+ */
+export function mfRoutingUndo(before:Booking,cmds:Command[],failedAt:number,now:Booking|undefined):Command[]{
+  const out:Command[]=[];
+  if(!now)return out;
+  const holder=(x:Booking)=>sfFolios(x).find(f=>f.id!==SF_PRIMARY&&!f.removedAt&&f.routes.includes('room'));
+  for(let i=Math.min(failedAt,cmds.length)-1;i>=0;i--){
+    const c=cmds[i];
+    if(c.type!=='SF_ROUTE_SET'||c.capPerNight!==null||c.folio===SF_PRIMARY)continue;
+    const f0=sfFolios(before).find(f=>f.id===c.folio);
+    if(!f0||f0.capPerNight===undefined||!f0.routes.includes('room'))continue;
+    const h=holder(now);
+    if(h&&h.id!==f0.id)continue;
+    out.push({type:'SF_ROUTE_SET',id:before.id,folio:f0.id,routes:[...f0.routes],reason:'Restored: a later step of the same save failed',capPerNight:f0.capPerNight,key:`${c.key}:undo`});
+  }
+  return out;
 }

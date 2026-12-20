@@ -1,0 +1,67 @@
+// TN1 note 12 R2 · the phone "Who pays" card saves its plan step by step. A save that fails halfway must not leave the old room folio without its cap:
+// the plan queues folio removals last, and mfRoutingUndo gives a cleared folio its routes and cap back while nobody else holds the room. Fictional data.
+import {build} from 'esbuild';
+export async function register({test,M,assert}){
+  const {seed,execute}=M;
+  const T='[TN1-R2] ';
+  await build({entryPoints:['src/mobile/frontdesk/routing.ts'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/tn1-r2-routing.mjs',logLevel:'error'});
+  const R=await import('./.generated/tn1-r2-routing.mjs?'+Date.now());
+  const addDays=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
+  const bk=(s,id)=>s.bookings.find(b=>b.id===id);
+  /** Stay whose room is paid by company X (folio B) with a Rs 2,000 cap; company Y exists and is ready to take over. */
+  function stay(){
+    let s=seed();
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro Ltd (fictional)',gstin:'27AAPFU0939F1ZV',city:'Latur',creditLimit:90000000});
+    const x='company:'+s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Marathwada Tools Ltd (fictional)',gstin:'27AAACM1234C1Z5',city:'Latur',creditLimit:90000000});
+    const y='company:'+s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'BOOK',guest:'R2 Guest (fictional)',room:'105',arrival:s.date,departure:addDays(s.date,3),people:1});
+    const id=s.bookings.at(-1).id;s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:x.slice(8)},routes:['room'],reason:'Company pays the room',capPerNight:200000});
+    return {s,id,x,y};
+  }
+  const folioB=(s,id)=>bk(s,id).folios.find(f=>f.id==='B');
+
+  test(T+'a swap of the room company plans give-back, open, and the removal of the old folio LAST',()=>{
+    const {s,id,y}=stay();
+    const plan=R.mfRoutingPlan(bk(s,id),{room:y,extras:'guest'},'k');
+    assert.deepEqual(plan.map(c=>c.type),['SF_ROUTE_SET','SF_FOLIO_OPEN','SF_FOLIO_REMOVE']);
+    assert.equal(plan[0].capPerNight,null);assert.deepEqual(plan[0].routes,[]);
+    assert.equal(plan[2].folio,'B');
+  });
+
+  test(T+'step 2 (open the new company) fails after the give-back cleared the cap: the undo puts routes and cap back, B still holds the room, nothing is lost',()=>{
+    let {s,id,y}=stay();
+    const before=bk(s,id),plan=R.mfRoutingPlan(before,{room:y,extras:'guest'},'k');
+    s=execute(s,'reception',plan[0]);                                             // step 1 ran: B gave the room back and its cap ended with it
+    assert.equal(folioB(s,id).capPerNight,undefined);assert.deepEqual(folioB(s,id).routes,[]);
+    const undo=R.mfRoutingUndo(before,plan,1,bk(s,id));                           // step 2 (index 1) failed
+    assert.equal(undo.length,1);assert.equal(undo[0].folio,'B');assert.equal(undo[0].capPerNight,200000);assert.deepEqual(undo[0].routes,['room']);
+    for(const u of undo)s=execute(s,'reception',u);
+    assert.deepEqual([folioB(s,id).routes,folioB(s,id).capPerNight,!!folioB(s,id).removedAt],[['room'],200000,false]);
+    assert.deepEqual(R.mfRoutingPlan(bk(s,id),{room:R.mfCurrentRouting(bk(s,id)).room,extras:'guest'},'k2'),[],'the booking is back to its old routing: nothing left to change');
+  });
+
+  test(T+'nothing to undo when the failing step is the first, when the room already went to someone else, or when the folio had no cap',()=>{
+    let {s,id,y}=stay();
+    const before=bk(s,id),plan=R.mfRoutingPlan(before,{room:y,extras:'guest'},'k');
+    assert.deepEqual(R.mfRoutingUndo(before,plan,0,before),[],'step 1 itself failed: nothing ran');
+    s=execute(s,'reception',plan[0]);s=execute(s,'reception',plan[1]);              // the new company took the room
+    assert.deepEqual(R.mfRoutingUndo(before,plan,2,bk(s,id)),[],'the room is held by the new payer: the old cap legitimately ended');
+    // a folio without a cap
+    let t=stay();let s2=execute(t.s,'owner',{type:'SF_ROUTE_SET',id:t.id,folio:'B',routes:['room'],reason:'No cap any more',capPerNight:null});
+    const b2=bk(s2,t.id),p2=R.mfRoutingPlan(b2,{room:t.y,extras:'guest'},'k3');
+    assert.equal(p2[0].capPerNight,undefined);assert.deepEqual(R.mfRoutingUndo(b2,p2,1,b2),[]);
+  });
+
+  test('[TN1-PM] payment-method lookup: every current spelling (name, code, name ignoring case) wins over another row\u2019s earlier name',()=>{
+    const row=(id,code,name,sortOrder)=>({id,code,name,sortOrder,active:true,kind:'upi',settlesTo:M.MNY_BANK,needsReference:true,usableAt:['frontdesk'],ledger:'1010'});
+    const s={...seed(),mastersX:{rows:{paymentMethods:[row('pm-qr','QR','UPI QR',10),row('pm-wal','WAL2','wallet',20),row('pm-cnt','COUNTER','Counter',30)]},
+      history:[{id:'h1',master:'paymentMethods',rowId:'pm-qr',code:'QR',field:'name',old:'Wallet',new:'UPI QR',by:'owner',at:'2026-10-21T10:00'},
+        {id:'h2',master:'paymentMethods',rowId:'pm-qr',code:'QR',field:'name',old:'Counter UPI',new:'UPI QR',by:'owner',at:'2026-10-21T10:01'}]}};
+    assert.equal(M.mnyMethod(s,'Wallet').id,'pm-wal','the current name ignoring case, before the earlier name of another row');
+    assert.equal(M.mnyMethod(s,'counter').id,'pm-cnt');
+    assert.equal(M.mnyMethod(s,'Counter UPI').id,'pm-qr','an earlier name still resolves when no current spelling matches');
+    assert.equal(M.mnyMethod(s,'WAL2').id,'pm-wal');
+  });
+}
