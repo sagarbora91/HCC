@@ -235,7 +235,10 @@ const OUT_OPEN:Handler=k=>{
   if(txt(cmd.firstInvoiceNo)){firstInvoiceNo=ppNorm(cmd.firstInvoiceNo);if(!ppParse(prefix,firstInvoiceNo)||firstInvoiceNo.length>PAPER_NO_MAX)ppFail('VALIDATION','PAPER_NO_FORMAT');}
   let firstReceiptNo:string|undefined;if(txt(cmd.firstReceiptNo)){firstReceiptNo=ppNormReceipt(cmd.firstReceiptNo);if(!PAPER_RECEIPT_RE.test(firstReceiptNo))ppFail('VALIDATION','PAPER_RECEIPT_NO');}
   const lastRestored=(s.paperX?.outages??[]).filter(o=>o.restoredDate).sort((a,b)=>a.restoredDate!<b.restoredDate!?1:-1)[0];
-  if(lastRestored&&startDate<=lastRestored.restoredDate!)ppFail('VALIDATION','PAPER_OUTAGE_START',PAPER_TEXT.PAPER_OUTAGE_START.replace('{n}',String(lastRestored.serial)).replace('{date}',lastRestored.restoredDate!));
+  // audit R1 (default until owner question O7): the restoration day may host the next outage when it starts at or after the restored time
+  const startTime=/^\d{2}:\d{2}$/.test(txt(cmd.startTime))?txt(cmd.startTime):'';
+  if(lastRestored&&(startDate<lastRestored.restoredDate!||(startDate===lastRestored.restoredDate&&(!startTime||!lastRestored.restoredTime||startTime<lastRestored.restoredTime))))
+    ppFail('VALIDATION','PAPER_OUTAGE_START',PAPER_TEXT.PAPER_OUTAGE_START.replace('{n}',String(lastRestored.serial)).replace('{date}',lastRestored.restoredDate!+(lastRestored.restoredTime?' '+lastRestored.restoredTime:'')));
   const ps=ppSlice(s),list=(ps.outages??=[]),serial=Number.isInteger(cmd.serial)&&cmd.serial>0?cmd.serial:(list.reduce((n,o)=>Math.max(n,o.serial),0)+1);
   const o:PaperOutage={id:id('OUT'),serial,startDate,startTime:/^\d{2}:\d{2}$/.test(txt(cmd.startTime))?txt(cmd.startTime):'',cause,...(firstInvoiceNo?{firstInvoiceNo}:{}),...(firstReceiptNo?{firstReceiptNo}:{}),...(txt(cmd.firstGrcNo)?{firstGrcNo:txt(cmd.firstGrcNo).slice(0,20)}:{}),
     declaredBy:uid,declaredAt:s.clock,status:'Open',days:[]};
@@ -297,8 +300,8 @@ const RECEIPT:Handler=k=>{
   if(row!.needsReference&&!txt(cmd.reference))k.fail('VALIDATION','Enter the transaction reference or UTR written on the receipt.');
   // audit S4 (default until the owner / CA answer O4 / C6): paper cash counts in the Rs 2,00,000 day total; crossing the limit is WARNED and RECORDED, never refused (the cash is already taken)
   let warn='';
-  if(mnyIsDrawer(s,row!.name)){const g=accCashGuard(s,{kind:'receipt',party:'booking:'+x.id,scope:'booking:'+x.id,amount:cmd.amount});if(g.refused||g.warning)warn=` · WARNING: ${g.message||g.warning}`;}
-  x.receipts.push({id:id('RCPT'),amount:cmd.amount,method:row!.name,date,kind,reference:txt(cmd.reference)||no,actor:uid,paperNo:no,paperDate:date});
+  if(mnyIsDrawer(s,row!.name)){const g=accCashGuard(s,{kind:'receipt',party:'booking:'+x.id,scope:'booking:'+x.id,amount:cmd.amount,date});if(g.refused||g.warning)warn=` · WARNING: ${g.message||g.warning}`;}
+  x.receipts.push({id:id('RCPT'),amount:cmd.amount,method:row!.name,date,kind,reference:txt(cmd.reference)||no,actor:uid,paperNo:no,paperDate:date,paperAt:s.clock});
   ppSlice(s).log.push({no,action:'receipt',by:uid,at:s.clock,...(warn?{reason:'cash limit crossed'}:{})});x.version++;
   return `${x.id} · paper receipt ${no} · ${money(cmd.amount)} · ${row!.name} · dated ${date}${warn}`;
 };

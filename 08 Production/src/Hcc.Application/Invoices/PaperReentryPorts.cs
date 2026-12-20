@@ -7,6 +7,15 @@ namespace Hcc.Application.Invoices;
 public sealed record OutageRow(long OutageId, int PropertyId, int Serial, DateOnly StartDate, string? StartTime, string Cause, string? FirstInvoiceNo, string? FirstReceiptNo, string? FirstGrcNo, int DeclaredBy,
     DateTime DeclaredUtc, string Status, DateOnly? RestoredDate, string? RestoredTime, string? RestoreNote, int? ClosedBy, string? CloseReason, int? CountersignedBy);
 
+/// <summary>
+/// Which paper documents an outage owns on a day it shares with a neighbour (audit R1, default until O7): a document dated the shared day belongs to the outage that was not closed when it was entered. SharedStart is the first
+/// outage day when the previous outage was restored on it (own documents were entered at or after OwnFrom); SharedEnd is the restoration day when the next outage starts on it (own documents were entered before NextFrom).
+/// </summary>
+public sealed record OutageScope(DateOnly? SharedStart, DateTime OwnFrom, DateOnly? SharedEnd, DateTime NextFrom)
+{
+    public static OutageScope None { get; } = new(null, DateTime.MinValue, null, DateTime.MaxValue);
+}
+
 public sealed record OutageDayRow(DateOnly Date, int InvoiceCount, long InvoiceTotalPaise, long CollectionsPaise);
 
 /// <summary>A paper receipt and the figures the checks need (<c>ivc.paper_receipt</c> + <c>pay.receipt</c>).</summary>
@@ -43,11 +52,11 @@ public interface IPaperReentryStore
     // ── what the close checks read ──
     Task<IReadOnlyList<string>> OpenInvoiceItemsAsync(int propertyId, CancellationToken ct);
 
-    Task<IReadOnlyList<string>> UsedNumbersAsync(int propertyId, CancellationToken ct);
+    Task<IReadOnlyList<string>> UsedNumbersAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct);
 
-    Task<IReadOnlyList<PaperReceiptRow>> ReceiptsAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
+    Task<IReadOnlyList<PaperReceiptRow>> ReceiptsAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct);
 
-    Task<(int Count, long Total)> ConfirmedInvoicesOnAsync(int propertyId, DateOnly date, CancellationToken ct);
+    Task<(int Count, long Total)> ConfirmedInvoicesOnAsync(int propertyId, DateOnly date, OutageScope scope, CancellationToken ct);
 
     // ── reads for the production screens ──
     Task<IReadOnlyList<PaperStayView>> StaysAsync(int propertyId, CancellationToken ct);
@@ -67,8 +76,11 @@ public interface IPaperReentryStore
     /// <summary>Cash taken for the folio on a date: shift cash and paper cash (payments and deposits), for the Rs 2,00,000 warning.</summary>
     Task<long> CashOnFolioDayAsync(ICommandTransaction tx, long folioId, DateOnly date, CancellationToken ct);
 
+    /// <summary>All cash taken for the folio, shift cash and paper cash (payments and deposits): the stay total of the Rs 2,00,000 guard (audit R3, as the live guard's scope total).</summary>
+    Task<long> CashOnFolioAsync(ICommandTransaction tx, long folioId, CancellationToken ct);
+
     /// <summary>The latest restoration date of any outage of the property, or null.</summary>
-    Task<(int Serial, DateOnly Date)?> LastRestorationAsync(ICommandTransaction tx, int propertyId, CancellationToken ct);
+    Task<(int Serial, DateOnly Date, string? Time)?> LastRestorationAsync(ICommandTransaction tx, int propertyId, CancellationToken ct);
 
     Task<IReadOnlyList<PaperReceiptRow>> ReceiptsByNoAsync(ICommandTransaction tx, int propertyId, IReadOnlyList<string> nos, CancellationToken ct);
 

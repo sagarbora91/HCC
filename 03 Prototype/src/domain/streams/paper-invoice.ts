@@ -57,7 +57,7 @@ export const PAPER_TEXT:Record<PaperCode,string>={
   PAPER_RECEIPT_DUP:'This paper receipt number is already used.',
   PAPER_RECEIPT_STAY:'A paper receipt is entered on a confirmed or in-house stay (before its check-out).',
   PAPER_RECEIPT_CORRECT:'This receipt was written on paper (FO-09). Its payment type cannot be corrected here: the paper receipt stays as written; if the money really came another way, raise the refund / credit on paper and re-enter it.',
-  PAPER_OUTAGE_START:'The outage cannot start on or before the restoration date of the previous outage (CC-01 serial {n}, restored {date}).',
+  PAPER_OUTAGE_START:'The outage cannot start before the restoration of the previous outage (CC-01 serial {n}, restored {date}); on the restoration day it needs a start time at or after the restored time.',
   PAPER_SHIFT:'Check the paper shift sheet: date, shift, opening cash, counted cash, and the receipts it lists (cash receipts of that date, each on one shift only).',
   PAPER_SHIFT_DIFF:'The counted cash differs from the book. Write the reason (10 to 200 characters); a difference above the Manager limit is decided by the Owner.',
   PAPER_BOOK:'A bill book is a range of numbers on the printed bill-book series, from the first to the last number, first not after last.',
@@ -155,6 +155,17 @@ export const ppClockDate=(s:State)=>String(s.clock??'').slice(0,10)||s.date;
 export const ppOpenOutage=(s:State):PaperOutage|undefined=>(s.paperX?.outages??[]).find(o=>o.status!=='Closed');
 /** The outage window of a date: from its start to its restoration day (today while it is not restored). */
 export const ppInOutage=(s:State,o:PaperOutage,date:string)=>date>=o.startDate&&date<=(o.restoredDate??s.date);
+/** The outage before / after this one (serial order), for the day two outages may share (audit R1, default until owner question O7: an outage may start on the restoration day of the previous one at or after the restored time). */
+const ppNeighbours=(s:State,o:PaperOutage)=>{const all=s.paperX?.outages??[];return {prev:all.filter(x=>x.serial<o.serial&&x.restoredDate).sort((a,b)=>b.serial-a.serial)[0],next:all.filter(x=>x.serial>o.serial).sort((a,b)=>a.serial-b.serial)[0]};};
+/** Does a paper document dated `date` and entered at `at` belong to this outage? On a day shared with a neighbour it belongs to the outage that was not closed when it was entered; earlier documents with no entry time count as the earlier outage's. */
+export function ppOwns(s:State,o:PaperOutage,date:string,at?:string):boolean{
+  if(!ppInOutage(s,o,date))return false;
+  const {prev,next}=ppNeighbours(s,o),t=at??'';
+  if(prev?.restoredDate===o.startDate&&date===o.startDate&&t<o.declaredAt)return false;   // entered while the previous outage was still not closed
+  if(next&&o.restoredDate&&next.startDate===o.restoredDate&&date===o.restoredDate&&t>=next.declaredAt&&t!=='')return false; // entered after the next outage was declared
+  return true;
+}
+
 /** Every paper receipt of the property (on any stay). */
 export const ppReceipts=(s:State)=>s.bookings.flatMap(b=>b.receipts.filter(r=>r.paperNo).map(r=>({b,r})));
 const prefixSeq=(no:string)=>{const m=/^(.*)\/(\d{4})\/M(\d{4})$/.exec(no);return m?{prefix:m[1]!,fy:m[2]!,seq:Number(m[3])}:undefined;};
@@ -162,8 +173,9 @@ const prefixSeq=(no:string)=>{const m=/^(.*)\/(\d{4})\/M(\d{4})$/.exec(no);retur
 export function ppGapList(s:State,o:PaperOutage):string[]{
   const used=new Map<string,Set<number>>(); // "prefix/fy" -> seqs
   const put=(no?:string)=>{const p=no?prefixSeq(no):undefined;if(!p)return;const k=p.prefix+'/'+p.fy;(used.get(k)??used.set(k,new Set()).get(k)!).add(p.seq);};
-  for(const b of s.bookings)if(b.paperInvoice)put(b.paperInvoice.no);
-  for(const c of s.paperX?.cancelled??[])put(c.no);
+  const nxt=ppNeighbours(s,o).next;
+  for(const b of s.bookings)if(b.paperInvoice&&ppOwns(s,o,b.paperInvoice.date,b.paperInvoice.enteredAt))put(b.paperInvoice.no);
+  for(const c of s.paperX?.cancelled??[])if(!nxt||!c.at||c.at<nxt.declaredAt)put(c.no);
   const first=o.firstInvoiceNo?prefixSeq(o.firstInvoiceNo):undefined,out:string[]=[];
   for(const [k,seqs] of used){
     if(first&&k!==first.prefix+'/'+first.fy)continue;
@@ -176,8 +188,8 @@ export function ppGapList(s:State,o:PaperOutage):string[]{
 /** CC-03: the lines of the re-entry log of an outage (type, number, date, who, amount) and its totals block. */
 export function ppOutageLog(s:State,o:PaperOutage){
   const rows:{type:'invoice'|'receipt'|'cancelled';no:string;date:string;who:string;amount:number;status:string}[]=[];
-  for(const b of s.bookings){const p=b.paperInvoice;if(p&&ppInOutage(s,o,p.date))rows.push({type:'invoice',no:p.no,date:p.date,who:`${b.guest} · room ${b.room}`,amount:p.total,status:p.status});
-    for(const r of b.receipts)if(r.paperNo&&ppInOutage(s,o,r.paperDate??r.date))rows.push({type:'receipt',no:r.paperNo,date:r.paperDate??r.date,who:`${b.guest} · room ${b.room}`,amount:r.amount,status:'Entered'});}
+  for(const b of s.bookings){const p=b.paperInvoice;if(p&&ppOwns(s,o,p.date,p.enteredAt))rows.push({type:'invoice',no:p.no,date:p.date,who:`${b.guest} · room ${b.room}`,amount:p.total,status:p.status});
+    for(const r of b.receipts)if(r.paperNo&&ppOwns(s,o,r.paperDate??r.date,r.paperAt))rows.push({type:'receipt',no:r.paperNo,date:r.paperDate??r.date,who:`${b.guest} · room ${b.room}`,amount:r.amount,status:'Entered'});}
   for(const c of s.paperX?.cancelled??[])rows.push({type:'cancelled',no:c.no,date:'',who:c.reason,amount:0,status:'Cancelled'});
   rows.sort((a,b)=>(a.date+a.no<b.date+b.no?-1:1));
   const confirmed=rows.filter(r=>r.type==='invoice'&&r.status==='Confirmed');
@@ -190,12 +202,12 @@ export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:st
   for(const x of ppCloseBlockers(s))out.push(x.label);
   for(const g of ppGapList(s,o))out.push(`Paper number ${g} is neither entered nor marked cancelled`);
   const onShift=new Set((s.paperX?.shifts??[]).flatMap(sh=>sh.receiptNos));
-  for(const {r} of ppReceipts(s))if(ppInOutage(s,o,r.paperDate??r.date)&&mnyIsDrawer(s,r.method)&&!onShift.has(r.paperNo!))out.push(`Paper cash receipt ${r.paperNo} is on no paper shift (FO-10)`);
+  for(const {r} of ppReceipts(s))if(ppOwns(s,o,r.paperDate??r.date,r.paperAt)&&mnyIsDrawer(s,r.method)&&!onShift.has(r.paperNo!))out.push(`Paper cash receipt ${r.paperNo} is on no paper shift (FO-10)`);
   if(o.restoredDate)for(const date of eachDate(o.startDate,o.restoredDate)){
     const d=o.days.find(x=>x.date===date);
     if(!d){out.push(`The paper day summary (FO-23) of ${date} is not entered`);continue;}
-    const inv=s.bookings.filter(b=>b.paperInvoice?.status==='Confirmed'&&b.paperInvoice.date===date).map(b=>b.paperInvoice!);
-    const cnt=inv.length,tot=inv.reduce((n,p)=>n+p.total,0),col=ppReceipts(s).filter(({r})=>(r.paperDate??r.date)===date&&(r.kind==='payment'||r.kind==='deposit')).reduce((n,{r})=>n+r.amount,0); // twin of the server: payments and deposits (no paper refund exists)
+    const inv=s.bookings.filter(b=>b.paperInvoice?.status==='Confirmed'&&b.paperInvoice.date===date&&ppOwns(s,o,date,b.paperInvoice.enteredAt)).map(b=>b.paperInvoice!);
+    const cnt=inv.length,tot=inv.reduce((n,p)=>n+p.total,0),col=ppReceipts(s).filter(({r})=>(r.paperDate??r.date)===date&&ppOwns(s,o,date,r.paperAt)&&(r.kind==='payment'||r.kind==='deposit')).reduce((n,{r})=>n+r.amount,0); // twin of the server: payments and deposits (no paper refund exists)
     if(d.invoiceCount!==cnt||d.invoiceTotal!==tot)totals.push(`${date}: paper invoices ${d.invoiceCount} / ${d.invoiceTotal} paise, HCC ${cnt} / ${tot} paise`);
     if(d.collections!==col)totals.push(`${date}: paper collections ${d.collections} paise, HCC ${col} paise`);
   }

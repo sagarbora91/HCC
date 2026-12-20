@@ -172,10 +172,26 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
             return list;
         }, ct);
 
-    public Task<IReadOnlyList<string>> UsedNumbersAsync(int propertyId, CancellationToken ct) =>
-        ReadAsync<IReadOnlyList<string>>("SELECT invoice_no FROM ivc.paper_invoice WHERE property_id = @p AND invoice_no IS NOT NULL UNION SELECT invoice_no FROM ivc.paper_cancelled WHERE property_id = @p;", async cmd =>
+    /// <summary>The scope clause of a document table: the shared first / last day of an outage belongs to one outage only (audit R1).</summary>
+    private static string ScopeSql(string dateCol, string utcCol) =>
+        $" AND NOT (@ss IS NOT NULL AND {dateCol} = @ss AND {utcCol} < @own) AND NOT (@se IS NOT NULL AND {dateCol} = @se AND {utcCol} >= @next)";
+
+    private static void PScope(SqlCommand cmd, OutageScope scope)
+    {
+        P(cmd, "@ss", SqlDbType.Date, scope.SharedStart is { } a ? Date(a) : DBNull.Value);
+        P(cmd, "@own", SqlDbType.DateTime2, scope.OwnFrom < new DateTime(1753, 1, 1) ? new DateTime(1753, 1, 1) : scope.OwnFrom);
+        P(cmd, "@se", SqlDbType.Date, scope.SharedEnd is { } b ? Date(b) : DBNull.Value);
+        P(cmd, "@next", SqlDbType.DateTime2, scope.NextFrom > new DateTime(9999, 1, 1) ? new DateTime(9999, 1, 1) : scope.NextFrom);
+    }
+
+    public Task<IReadOnlyList<string>> UsedNumbersAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<string>>("SELECT invoice_no FROM ivc.paper_invoice WHERE property_id = @p AND invoice_no IS NOT NULL AND paper_date BETWEEN @f AND @t" + ScopeSql("paper_date", "COALESCE(entered_utc, '1753-01-01')")
+            + " UNION SELECT invoice_no FROM ivc.paper_cancelled WHERE property_id = @p AND cancelled_utc < @next;", async cmd =>
         {
             P(cmd, "@p", SqlDbType.Int, propertyId);
+            P(cmd, "@f", SqlDbType.Date, Date(from));
+            P(cmd, "@t", SqlDbType.Date, Date(to));
+            PScope(cmd, scope);
             var list = new List<string>();
             await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(rd.GetString(0).Trim());
@@ -189,9 +205,10 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
 
     private static PaperReceiptRow ReadReceipt(SqlDataReader rd) => new(rd.GetInt64(0), rd.GetString(1).Trim(), D(rd, 2), rd.GetString(3), rd.GetString(4), rd.GetInt64(5), rd.GetInt32(6) == 1);
 
-    public Task<IReadOnlyList<PaperReceiptRow>> ReceiptsAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct) =>
-        ReadAsync<IReadOnlyList<PaperReceiptRow>>(ReceiptSelect + " WHERE pr.property_id = @p AND pr.paper_date BETWEEN @f AND @t ORDER BY pr.paper_no;", async cmd =>
+    public Task<IReadOnlyList<PaperReceiptRow>> ReceiptsAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<PaperReceiptRow>>(ReceiptSelect + " WHERE pr.property_id = @p AND pr.paper_date BETWEEN @f AND @t" + ScopeSql("pr.paper_date", "pr.entered_utc") + " ORDER BY pr.paper_no;", async cmd =>
         {
+            PScope(cmd, scope);
             P(cmd, "@p", SqlDbType.Int, propertyId);
             P(cmd, "@f", SqlDbType.Date, Date(from));
             P(cmd, "@t", SqlDbType.Date, Date(to));
@@ -201,9 +218,10 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
             return list;
         }, ct);
 
-    public Task<(int Count, long Total)> ConfirmedInvoicesOnAsync(int propertyId, DateOnly date, CancellationToken ct) =>
-        ReadAsync("SELECT COUNT(*), COALESCE(SUM(total_paise), 0) FROM ivc.paper_invoice WHERE property_id = @p AND status = 'Confirmed' AND paper_date = @d;", async cmd =>
+    public Task<(int Count, long Total)> ConfirmedInvoicesOnAsync(int propertyId, DateOnly date, OutageScope scope, CancellationToken ct) =>
+        ReadAsync("SELECT COUNT(*), COALESCE(SUM(total_paise), 0) FROM ivc.paper_invoice WHERE property_id = @p AND status = 'Confirmed' AND paper_date = @d" + ScopeSql("paper_date", "COALESCE(entered_utc, '1753-01-01')") + ";", async cmd =>
         {
+            PScope(cmd, scope);
             P(cmd, "@p", SqlDbType.Int, propertyId);
             P(cmd, "@d", SqlDbType.Date, Date(date));
             await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -269,12 +287,19 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
     }
 
-    public async Task<(int Serial, DateOnly Date)?> LastRestorationAsync(ICommandTransaction tx, int propertyId, CancellationToken ct)
+    public async Task<long> CashOnFolioAsync(ICommandTransaction tx, long folioId, CancellationToken ct)
     {
-        await using var cmd = Sql(tx).Command("SELECT TOP (1) serial, restored_date FROM ivc.paper_outage WHERE property_id = @p AND restored_date IS NOT NULL ORDER BY restored_date DESC, serial DESC;");
+        await using var cmd = Sql(tx).Command("SELECT ISNULL(SUM(r.amount_paise), 0) FROM pay.receipt_books r WHERE r.folio_id = @f AND r.kind IN ('payment','deposit') AND (r.shift_id IS NOT NULL OR EXISTS (SELECT 1 FROM ivc.paper_receipt pr WHERE pr.receipt_id = r.receipt_id AND pr.is_cash = 1));");
+        P(cmd, "@f", SqlDbType.BigInt, folioId);
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+    }
+
+    public async Task<(int Serial, DateOnly Date, string? Time)?> LastRestorationAsync(ICommandTransaction tx, int propertyId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT TOP (1) serial, restored_date, restored_time FROM ivc.paper_outage WHERE property_id = @p AND restored_date IS NOT NULL ORDER BY restored_date DESC, serial DESC;");
         P(cmd, "@p", SqlDbType.Int, propertyId);
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (rd.GetInt32(0), D(rd, 1)) : null;
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (rd.GetInt32(0), D(rd, 1), rd.IsDBNull(2) ? null : rd.GetString(2).Trim()) : null;
     }
 
     public async Task InsertPaperReceiptAsync(ICommandTransaction tx, long receiptId, int propertyId, string no, DateOnly date, bool isCash, int by, DateTime utc, CancellationToken ct)

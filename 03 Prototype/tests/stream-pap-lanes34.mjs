@@ -169,6 +169,31 @@ export function register({test,M,assert}){
     assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:d3,cause:'Server stopped again'})),'PAPER_OUTAGE_START');
     assert.equal(ppOpenOutage(execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:s.date,cause:'Server stopped again'})).serial,2);
   });
+  test(T+'R1: a second outage may start on the restoration day at or after the restored time; each document of the shared day belongs to the outage open when it was entered, and each outage counts only its own',()=>{
+    let {s}=golden();const d=s.date,o1=ppOpenOutage(s).id;
+    s=structuredClone(s);s.clock=d+'T16:30';
+    s=execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:o1});s=execute(s,'owner',{type:'PAPER_OUTAGE_COUNTERSIGN',id:o1});
+    // restored 16:00: a second outage before that time, or with no time, is refused; at 18:00 it is accepted
+    s.clock=d+'T18:05';
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:d,startTime:'15:00',cause:'Server stopped again'})),'PAPER_OUTAGE_START');
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:d,cause:'Server stopped again'})),'PAPER_OUTAGE_START');
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:addDays(d,-1),startTime:'18:00',cause:'Server stopped again'})),'PAPER_OUTAGE_START');
+    s=execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:d,startTime:'18:00',cause:'Server stopped again',firstInvoiceNo:NO(13),firstReceiptNo:'R-0040'});
+    const o2=ppOpenOutage(s);assert.equal(o2.serial,2);
+    // the evening documents of the same day are entered into the second outage
+    let {s:t,id}=stay(s,'106');s=t;
+    s=rcpt(s,id,'R-0040',751000,'UPI');s=execute(s,'manager',{type:'CHECKOUT',id,paper:paper(s,{no:NO(13)})});
+    s=execute(s,'reception',FO23(s));
+    s=execute(s,'manager',{type:'PAPER_OUTAGE_RESTORE',id:o2.id,restoredDate:d,restoredTime:'20:00'});
+    const a=s.paperX.outages.find(x=>x.id===o1),b=s.paperX.outages.find(x=>x.id===o2.id);
+    // each outage sees only its own documents: no gaps, no day-total difference, one log row of each kind
+    assert.deepEqual([ppGapList(s,a),ppGapList(s,b)],[[],[]]);
+    assert.deepEqual(ppOutageBlockers(s,a),{hard:[],totals:[]});assert.deepEqual(ppOutageBlockers(s,b),{hard:[],totals:[]});
+    assert.deepEqual([ppOutageLog(s,a).rows.filter(r=>r.type==='invoice').map(r=>r.no),ppOutageLog(s,b).rows.filter(r=>r.type==='invoice').map(r=>r.no)],[[NO(12)],[NO(13)]]);
+    assert.deepEqual([ppOutageLog(s,a).rows.filter(r=>r.type==='receipt').map(r=>r.no).sort(),ppOutageLog(s,b).rows.filter(r=>r.type==='receipt').map(r=>r.no)],[['R-0021','R-0034'],['R-0040']]);
+    s=execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:b.id});s=execute(s,'owner',{type:'PAPER_OUTAGE_COUNTERSIGN',id:b.id});
+    assert.deepEqual(s.paperX.outages.map(x=>x.status),['Closed','Closed']);
+  });
   test(T+'S1: every paper check-out door needs an open outage once one is on record; a Needed row already marked takes its number without the guard',()=>{
     let s=open(withMan(seed()));let {s:t,id}=stay(s);s=t;
     s=execute(s,'cashier',{type:'PAYMENT',id,amount:totals(bk(s,id)).balance,method:'UPI',reference:'PAP34-S1'});

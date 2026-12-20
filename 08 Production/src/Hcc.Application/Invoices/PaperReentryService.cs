@@ -60,8 +60,11 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             var start = req.StartDate ?? bd;
             if (start > bd) throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStatus, "The outage starts on a date up to today (YYYY-MM-DD).");
             // audit note 2: two outages never overlap (their documents would appear in both logs)
-            if (await store.LastRestorationAsync(tx, ctx.PropertyId, c).ConfigureAwait(false) is { } last && start <= last.Date)
-                throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStart, $"The outage cannot start on or before the restoration date of the previous outage (CC-01 serial {last.Serial}, restored {last.Date:yyyy-MM-dd}).");
+            // audit R1 (default until owner question O7): the day of the previous restoration may host the next outage when it starts at or after the restored time
+            var startTime = Time(req.StartTime);
+            if (await store.LastRestorationAsync(tx, ctx.PropertyId, c).ConfigureAwait(false) is { } last
+                && (start < last.Date || (start == last.Date && (startTime is null || last.Time is null || string.CompareOrdinal(startTime, last.Time) < 0))))
+                throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStart, $"The outage cannot start before the restoration of the previous outage (CC-01 serial {last.Serial}, restored {last.Date:yyyy-MM-dd}{(last.Time is null ? string.Empty : " " + last.Time)}); on the restoration day it needs a start time at or after the restored time.");
             string? firstInvoice = null;
             if (!string.IsNullOrWhiteSpace(req.FirstInvoiceNo))
             {
@@ -126,13 +129,18 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         var hard = new List<string>();
         var totals = new List<string>();
         hard.AddRange(await store.OpenInvoiceItemsAsync(propertyId, ct).ConfigureAwait(false));
-        var used = await store.UsedNumbersAsync(propertyId, ct).ConfigureAwait(false);
+        var all = await store.AllAsync(propertyId, ct).ConfigureAwait(false);
+        var prev = all.Where(x => x.Serial < o.Serial && x.RestoredDate is not null).OrderByDescending(x => x.Serial).FirstOrDefault();
+        var next = all.Where(x => x.Serial > o.Serial).OrderBy(x => x.Serial).FirstOrDefault();
+        var scope = new OutageScope(prev?.RestoredDate == o.StartDate ? o.StartDate : null, o.DeclaredUtc, next is not null && next.StartDate == o.RestoredDate ? o.RestoredDate : null, next?.DeclaredUtc ?? DateTime.MaxValue);
+        var upTo = o.RestoredDate ?? businessDate;
+        var used = await store.UsedNumbersAsync(propertyId, o.StartDate, upTo, scope, ct).ConfigureAwait(false);
         var prefix = (o.FirstInvoiceNo ?? used.FirstOrDefault())?.Split('/')[0] ?? string.Empty;
         IReadOnlyList<string> gaps = prefix.Length == 0 ? Array.Empty<string>() : Re.GapList(prefix, o.FirstInvoiceNo, used);
         hard.AddRange(gaps.Select(g => $"Paper number {g} is neither entered nor marked cancelled"));
         var to = o.RestoredDate ?? businessDate;
         var cash = PaymentMethodBook.Effective(await methods.MethodsAsync(null, propertyId, ct).ConfigureAwait(false)).Where(m => m.SettlesToTill).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
-        var receipts = await store.ReceiptsAsync(propertyId, o.StartDate, to, ct).ConfigureAwait(false);
+        var receipts = await store.ReceiptsAsync(propertyId, o.StartDate, to, scope, ct).ConfigureAwait(false);
         hard.AddRange(receipts.Where(r => cash.Contains(r.Tender) && !r.OnShift).Select(r => $"Paper cash receipt {r.No} is on no paper shift (FO-10)"));
         if (o.RestoredDate is { } restored)
         {
@@ -141,7 +149,7 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             {
                 var d = dayRows.FirstOrDefault(x => x.Date == date);
                 if (d is null) { hard.Add($"The paper day summary (FO-23) of {date:yyyy-MM-dd} is not entered"); continue; }
-                var (count, total) = await store.ConfirmedInvoicesOnAsync(propertyId, date, ct).ConfigureAwait(false);
+                var (count, total) = await store.ConfirmedInvoicesOnAsync(propertyId, date, scope, ct).ConfigureAwait(false);
                 var col = receipts.Where(r => r.PaperDate == date).Sum(r => r.AmountPaise);
                 if (d.InvoiceCount != count || d.InvoiceTotalPaise != total) totals.Add($"{date:yyyy-MM-dd}: paper invoices {d.InvoiceCount} / {d.InvoiceTotalPaise} paise, HCC {count} / {total} paise");
                 if (d.CollectionsPaise != col) totals.Add($"{date:yyyy-MM-dd}: paper collections {d.CollectionsPaise} paise, HCC {col} paise");
@@ -225,8 +233,8 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             await billing.TouchFolioAsync(tx, f.FolioId, c).ConfigureAwait(false);
             // audit S4 (default until the owner / CA answer O4 / C6): paper cash counts in the day total; crossing Rs 2,00,000 is warned and recorded, never refused (the cash is already taken)
             string? warning = null;
-            if (method.SettlesToTill && await store.CashOnFolioDayAsync(tx, f.FolioId, req.Date, c).ConfigureAwait(false) >= Re.CashDayLimitPaise)
-                warning = "WARNING: cash of Rs 2,00,000 or more from one person in a day (Income-tax Act s.269ST). The receipt is recorded as written on paper; tell the Owner and the CA.";
+            if (method.SettlesToTill && (await store.CashOnFolioDayAsync(tx, f.FolioId, req.Date, c).ConfigureAwait(false) >= Re.CashDayLimitPaise || await store.CashOnFolioAsync(tx, f.FolioId, c).ConfigureAwait(false) >= Re.CashDayLimitPaise))
+                warning = "WARNING: cash of Rs 2,00,000 or more from one person in a day or for one stay (Income-tax Act s.269ST). The receipt is recorded as written on paper; tell the Owner and the CA.";
             await tx.AuditAsync("PAPER_RECEIPT_RECORDED", "folio:" + N(f.FolioId), $"{no} · {method.Name} · {amount} · dated {req.Date:yyyy-MM-dd} · receipt {id}{(warning is null ? string.Empty : " · " + warning)}", c).ConfigureAwait(false);
             await tx.PublishAsync("ReceiptRecorded", f.FolioId, new { folioId = f.FolioId, receiptId = id, kind = FolioTotals.KindCode(kind), tender = method.Name, amountPaise = amount.Value, businessDate = req.Date }, c).ConfigureAwait(false);
             return new PaperReceiptResult(id, no, req.Date, amount.Value, warning);
