@@ -46,8 +46,8 @@ export async function register({test,M,assert}){
   });
   test(T+'D28-T4: 48 px for touch screens below 1024 px (chips, search field, row links, icon buttons, breadcrumb), a 48 px label area for tick boxes and radios, the closing banner is 11 px',()=>{
     const c=css();
-    const b=block(c,'@media screen and (pointer:coarse) and (max-width:1023.98px){\n  :root .app-shell button,:root .modal button');
-    for(const s of [':root .app-shell button,:root .modal button','.filters button','.m-chips button','input:not([type=checkbox]):not([type=radio])','.guest-link','.icon-btn','.crumbs button'])assert.ok(b.includes(s),s);
+    const b=block(c,'@media screen and (pointer:coarse) and (max-width:1023.98px){\n  :root .app-shell button,:root .modal:not(.m-sheet) button');
+    for(const s of [':root .app-shell button,:root .modal:not(.m-sheet) button','.filters button','.m-chips button','input:not([type=checkbox]):not([type=radio])','.guest-link','.icon-btn','.crumbs button'])assert.ok(b.includes(s),s);
     assert.match(b,/min-height:48px!important/);
     assert.match(b,/label:has\(>input\[type=checkbox\]\)[\s\S]*label:has\(>input\[type=radio\]\)[\s\S]*\{min-height:48px/);
     assert.match(c,/\[data-fit-page="closing"\] \.closing-banner \.eyebrow[\s\S]*\{font-size:11px\}/);

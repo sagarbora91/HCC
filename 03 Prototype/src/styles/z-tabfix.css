@@ -51,14 +51,14 @@
    Filter chips, "Show more" and the other plain buttons, the list search field, row links (guest links, text links), icon buttons and the breadcrumb were 44 px (z-tablet.css "dense"); a tick box or a radio gets
    a 48 px tap area through its label, the drawn box does not change. */
 @media screen and (pointer:coarse) and (max-width:1023.98px){
-  :root .app-shell button,:root .modal button,:root .app-shell .filters button,:root .app-shell .m-chips button,:root .app-shell .chips button,:root .app-shell .fit-tabs-bar [role=tab],
+  :root .app-shell button,:root .modal:not(.m-sheet) button,:root .app-shell .filters button,:root .app-shell .m-chips button,:root .app-shell .chips button,:root .app-shell .fit-tabs-bar [role=tab],
   :root .app-shell input:not([type=checkbox]):not([type=radio]),:root .app-shell select,:root .app-shell textarea,
-  :root .modal input:not([type=checkbox]):not([type=radio]),:root .modal select,
+  :root .modal:not(.m-sheet) input:not([type=checkbox]):not([type=radio]),:root .modal:not(.m-sheet) select,
   :root .app-shell .guest-link,:root .app-shell .text-btn,:root .app-shell .icon-btn,:root .app-shell .crumbs button,
-  :root .modal .guest-link,:root .modal .text-btn,:root .modal .icon-btn,:root .modal .sf-switcher button{min-height:48px!important}
-  :root .app-shell .icon-btn,:root .modal .icon-btn{min-width:48px}
+  :root .modal:not(.m-sheet) .guest-link,:root .modal:not(.m-sheet) .text-btn,:root .modal:not(.m-sheet) .icon-btn,:root .modal:not(.m-sheet) .sf-switcher button{min-height:48px!important}
+  :root .app-shell .icon-btn,:root .modal:not(.m-sheet) .icon-btn{min-width:48px}
   :root .app-shell label:has(>input[type=checkbox]),:root .app-shell label:has(>input[type=radio]),
-  :root .modal label:has(>input[type=checkbox]),:root .modal label:has(>input[type=radio]){min-height:48px;display:flex;align-items:center;gap:10px}
+  :root .modal:not(.m-sheet) label:has(>input[type=checkbox]),:root .modal:not(.m-sheet) label:has(>input[type=radio]){min-height:48px;display:flex;align-items:center;gap:10px}
 }
 
 /* D28-T4 · Day closing page: the banner under the title used 8, 9 and 10 px text ("CURRENT BUSINESS DATE" 8 px, the status pill 9 px, the time zone line 10 px).
