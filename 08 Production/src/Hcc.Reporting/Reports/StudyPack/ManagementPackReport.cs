@@ -96,7 +96,8 @@ public static class PackRules
             var slept = inMonth.Select(x => (x.Room, x.Night)).Distinct().Count();
             var rev = inMonth.Sum(x => x.AmountPaise);
             long cap = (long)rooms * (t.DayNumber - f.DayNumber + 1);
-            months.Add(new PackMonth(m.ToString("yyyy-MM", CultureInfo.InvariantCulture), Mon[m.Month - 1] + " " + m.ToString("yy", CultureInfo.InvariantCulture), slept, inMonth.Count, rev, cap, Div1(slept, cap), DivP(rev, inMonth.Count), DivP(rev, cap)));
+            var charged = inMonth.Count(x => x.AmountPaise > 0); // TN1: a Rs 0 night (a complimentary night: explicit record with a memo value) was slept, not charged: it counts in room-nights, never in the ADR divisor (same rule as SqlAnalyticsInputSource)
+            months.Add(new PackMonth(m.ToString("yyyy-MM", CultureInfo.InvariantCulture), Mon[m.Month - 1] + " " + m.ToString("yy", CultureInfo.InvariantCulture), slept, charged, rev, cap, Div1(slept, cap), DivP(rev, charged), DivP(rev, cap)));
         }
 
         int rn = months.Sum(x => x.RoomNights), cn = months.Sum(x => x.ChargedNights);
