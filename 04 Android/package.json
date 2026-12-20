@@ -6,8 +6,9 @@
   "scripts": {
     "copy-web": "node scripts/copy-web.mjs",
     "sync": "npm run copy-web && npx cap sync android",
-    "postinstall": "node scripts/patch-printer.mjs",
+    "postinstall": "node scripts/patch-printer.mjs && node scripts/patch-systembars.mjs",
     "patch-printer": "node scripts/patch-printer.mjs",
+    "patch-systembars": "node scripts/patch-systembars.mjs",
     "production": "node scripts/build-production.mjs",
     "test:production": "node scripts/build-production.test.mjs"
   },

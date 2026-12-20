@@ -62,14 +62,28 @@ export const STATUS_BAR_COLOURS:Readonly<Record<'light'|'dark'|'hc',string>>=Obj
 const currentTheme=():'light'|'dark'|'hc'=>{try{const t=(globalThis as {document?:{documentElement?:{getAttribute:(k:string)=>string|null}}}).document?.documentElement?.getAttribute('data-theme');return t==='dark'||t==='hc'?t:'light';}catch{return 'light';}};
 /** The page surface colour of the theme on screen (the bottom tab bar), as #rrggbb, or undefined when it cannot be read. */
 const surfaceColour=():string|undefined=>{try{const d=(globalThis as {document?:{documentElement?:unknown}}).document?.documentElement as Element|undefined;if(!d)return undefined;const v=(globalThis as unknown as {getComputedStyle:(e:Element)=>CSSStyleDeclaration}).getComputedStyle(d).getPropertyValue('--surface').trim();return /^#[0-9a-f]{6}$/i.test(v)?v:undefined;}catch{return undefined;}};
-/** Status bar in the theme's app-bar colour with light icons (native only; no-op in a browser). Without an argument: the theme on screen.
+/** D28-T2: the phone shell has a maroon app bar (STATUS_BAR_COLOURS, light icons). The tablet / desktop shell has a light top bar in the light theme and a dark one in the dark theme,
+ *  so there the status bar takes the top bar's own colour and the icons follow its luminance (light bar → dark icons, dark bar → light icons). High contrast keeps its dark maroon band. */
+export const isPhoneShellOnScreen=():boolean=>{try{const d=(globalThis as {document?:Document}).document;if(d?.querySelector){if(d.querySelector('.m-shell'))return true;if(d.querySelector('.app-shell'))return false;}return nativePhoneLayout(true,screenShortSide());}catch{return true;}};
+const hexOf=(css:string):string|undefined=>{const m=/^rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)(?:[ ,/]+([\d.]+))?\s*\)$/.exec(css.trim());if(!m)return /^#[0-9a-f]{6}$/i.test(css.trim())?css.trim().toLowerCase():undefined;if(m[4]!==undefined&&Number(m[4])<1)return undefined;return '#'+[m[1],m[2],m[3]].map(n=>Math.min(255,Number(n)).toString(16).padStart(2,'0')).join('');};
+export const hexLuminance=(hex:string):number=>{const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4));return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];};
+/** The bar colour and icon style for a theme: {color,style} where style DARK = light icons, LIGHT = dark icons (the StatusBar plugin's words). */
+export function statusBarLook(theme:'light'|'dark'|'hc',phone:boolean,topbarColour?:string,surface?:string):{color:string;style:'DARK'|'LIGHT'}{
+  const maroon=STATUS_BAR_COLOURS[theme]??STATUS_BAR_COLOURS.light;
+  if(phone||theme==='hc')return {color:maroon,style:'DARK'};
+  const fallback=theme==='dark'?'#201916':'#ffffff';
+  const color=(topbarColour&&hexOf(topbarColour))||(surface&&hexOf(surface))||fallback;
+  return {color,style:hexLuminance(color)>0.5?'LIGHT':'DARK'};
+}
+const topbarColour=():string|undefined=>{try{const d=(globalThis as {document?:Document}).document;const el=d?.querySelector('.app-shell .topbar');if(!el)return undefined;return (globalThis as unknown as {getComputedStyle:(e:Element)=>CSSStyleDeclaration}).getComputedStyle(el).backgroundColor;}catch{return undefined;}};
+/** Status bar in the theme's colour (native only; no-op in a browser). Without an argument: the theme on screen.
  *  V14-2: on Android 15+ (edge-to-edge) StatusBar.setBackgroundColor is ignored, so the APK's own StatusBarColor plugin
  *  (04 Android … StatusBarColorPlugin.java) also paints the status-bar band (top) and the strip behind the gesture bar (bottom = theme surface).
- *  It does nothing below Android 15, where the StatusBar plugin still works; an older APK without it just skips that call. */
+ *  D28-T2: Capacitor's SystemBars fills the padded decor view with #FAFAFA on every Android version, so the plugin now paints on all of them (an older APK without it just skips that call). */
 export function styleStatusBar(theme:'light'|'dark'|'hc'=currentTheme()){
   const sb=nativePlugin('StatusBar');if(!sb)return;
-  const color=STATUS_BAR_COLOURS[theme]??STATUS_BAR_COLOURS.light;
-  try{void sb.setOverlaysWebView?.({overlay:false});void sb.setBackgroundColor?.({color});void sb.setStyle?.({style:'DARK'});}catch{/* ignore */}
+  const {color,style}=statusBarLook(theme,isPhoneShellOnScreen(),topbarColour(),surfaceColour());
+  try{void sb.setOverlaysWebView?.({overlay:false});void sb.setBackgroundColor?.({color});void sb.setStyle?.({style});}catch{/* ignore */}
   try{if(nativePluginAvailable('StatusBarColor')){const bottom=surfaceColour();void Promise.resolve(nativePlugin('StatusBarColor')?.setColors?.(bottom?{top:color,bottom}:{top:color})).catch(()=>{});}}catch{/* ignore */}
 }
 type MediaLike={addEventListener?:(t:'change',fn:()=>void)=>void;removeEventListener?:(t:'change',fn:()=>void)=>void};

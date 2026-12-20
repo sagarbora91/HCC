@@ -320,8 +320,8 @@ function AppShell({initial,server}:{initial:Restored;/** Production only: state,
 function FitTopbar({children}:{children:React.ReactNode}){
   const ref=useRef<HTMLElement>(null);const fitRef=useRef<()=>void>(()=>{});
   useLayoutEffect(()=>{const el=ref.current;if(!el)return;
-    // Too tight = the bar overflows, or a breadcrumb crumb is cut (the crumbs shrink first, so their ellipsis is the early signal).
-    const tight=()=>el.scrollWidth>el.clientWidth+1||Array.from(el.querySelectorAll<HTMLElement>('.crumbs li>button,.crumbs li>span')).some(c=>c.scrollWidth>c.clientWidth+1);
+    // Too tight = the bar overflows, or (D28-T1, narrow tablets where the bar may wrap) it grew taller than its one-row height, or a breadcrumb crumb is cut (the crumbs shrink first, so their ellipsis is the early signal).
+    const tight=()=>el.scrollWidth>el.clientWidth+1||el.offsetHeight>(parseFloat(getComputedStyle(el).minHeight)||0)+1||Array.from(el.querySelectorAll<HTMLElement>('.crumbs li>button,.crumbs li>span')).some(c=>c.scrollWidth>c.clientWidth+1);
     const fit=()=>{let lvl=0;el.dataset.fitSqueeze='0';
       while(lvl<3&&tight()){lvl++;el.dataset.fitSqueeze=String(lvl);}};
     fitRef.current=fit;fit();
