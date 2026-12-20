@@ -306,6 +306,26 @@ public sealed class MeasReportSqlTests(MeasReportSqlFixture f) : IClassFixture<M
     }
 
     [Fact]
+    public async Task TN1_A3_utilities_spend_uses_the_same_window_as_the_nights_an_expense_after_the_To_date_is_not_counted()
+    {
+        // Hand figures: the fixture's Rs 5,800 bill (5 Nov) over the 8 occupied nights up to the To date = Rs 725. A later Rs 30,000 bill dated 20 Nov lies after To (5 Nov): before the fix the spend was
+        // Rs 35,800 over the same 8 nights (Rs 4,475 per night); with one window it stays Rs 725 and the unit cost stays Rs 10 per kWh.
+        var id = Convert.ToInt64(await f.Db.ScalarAsync($"""
+            INSERT ops.expense(property_id, vendor, category, amount_paise, method, business_date, status, submitted_by, created_utc, decided_by, decided_utc)
+            OUTPUT INSERTED.expense_id VALUES ({f.P}, N'Power company (fictional)', N'Utilities', 3000000, 'Bank', '2026-11-20', 'Posted', {f.Clerk}, '2026-11-20', {f.Manager}, '2026-11-20');
+            """), CultureInfo.InvariantCulture);
+        try
+        {
+            var month = Assert.Single((await Run("rpt.rooms.utilities-per-room")).Rows, x => x.Kind == ReportRowKind.Total);
+            Assert.Equal((1000L, 72500L), ((long)V(month, "unitCost")!, (long)V(month, "costPerNight")!));
+        }
+        finally
+        {
+            await f.Db.ExecAsync($"DELETE FROM ops.expense WHERE expense_id = {id};");
+        }
+    }
+
+    [Fact]
     public async Task Attrition_and_pulse_and_training_pin_their_red_rules()
     {
         var att = await Run("rpt.people.attrition");

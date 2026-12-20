@@ -98,10 +98,12 @@ public sealed class UtilitiesPerRoomReport(SqlPlatform platform) : MeasHkReportB
         }
 
         var monthKwh = SumIn(use["electricity"], monthStart.Year, monthStart.Month);
+        var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+        var windowEnd = to < monthEnd ? to : monthEnd; // TN1 A3: spend, nights and readings share one window, monthStart .. min(To, month end)
         var monthRn = occ.Where(kv => kv.Key.Year == monthStart.Year && kv.Key.Month == monthStart.Month && kv.Key <= to).Sum(kv => kv.Value); // TN1 F-1: nights up to the To date (readings are read up to it too), not the booked nights after it
         var spend = L((await QueryAsync("""
             SELECT ISNULL(SUM(amount_paise), 0) FROM ops.expense WHERE property_id = @p AND category = N'Utilities' AND status = 'Posted' AND business_date BETWEEN @from AND @to;
-            """, caller.PropertyId, c => { GuestsSql.Add(c, "@from", SqlDbType.Date, GuestsSql.D(monthStart)); GuestsSql.Add(c, "@to", SqlDbType.Date, GuestsSql.D(monthStart.AddMonths(1).AddDays(-1))); }, ct).ConfigureAwait(false))[0][0]);
+            """, caller.PropertyId, c => { GuestsSql.Add(c, "@from", SqlDbType.Date, GuestsSql.D(monthStart)); GuestsSql.Add(c, "@to", SqlDbType.Date, GuestsSql.D(windowEnd)); }, ct).ConfigureAwait(false))[0][0]);
         var ly = SumIn(use["electricity"], monthStart.Year - 1, monthStart.Month);
         double? perMonth = monthKwh > 0 && monthRn > 0 ? monthKwh / monthRn : null;
         rows.Add(new ReportRow(ReportRowKind.Total, new Dictionary<string, object?>(StringComparer.Ordinal)
