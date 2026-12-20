@@ -48,11 +48,12 @@ export function register({test,M,assert}){
   });
   test(T+'PAPER_NOT_OUTAGE: once an outage is on record a paper document needs an open outage covering its date; with none on record nothing changes',()=>{
     let s=open(withMan(seed()));const {s:t,id}=stay(s);s=t;
+    s=execute(s,'cashier',{type:'PAYMENT',id,amount:totals(bk(s,id)).balance,method:'UPI',reference:'PAP34-NOT-OUTAGE'});
     assert.equal(codeOf(()=>rcpt(s,id,'R-0021',300000,'UPI',{date:addDays(s.date,-1)})),'DAY_CLOSED','an earlier closed day needs the Owner\'s reopen');
     // an outage that is closed no longer takes paper documents
     const closed=structuredClone(s);ppOpenOutage(closed).status='Closed';
     assert.equal(reason(()=>rcpt(closed,id,'R-0021',300000,'UPI')),'PAPER_NOT_OUTAGE');
-    assert.equal(reason(()=>execute(closed,'manager',{type:'CHECKOUT',id:id,paper:paper(closed)})),'PAPER_NOT_OUTAGE');
+    assert.equal(reason(()=>execute(closed,'manager',{type:'CHECKOUT',id,paper:paper(closed)})),'PAPER_NOT_OUTAGE');
     // no outage on record (lanes 1-2 behaviour): fine
     const {s:plain,id:pid}=stay(withMan(seed()));assert.equal(bk(rcpt(plain,pid,'R-0021',300000,'UPI'),pid).receipts.at(-1).paperNo,'R-0021');
   });
@@ -106,7 +107,7 @@ export function register({test,M,assert}){
     s=rcpt(s,id,'R-0021',300000,'UPI');s=rcpt(s,id,'R-0034',451000,'Cash');
     s=execute(s,'reception',{type:'CHECKOUT',id,paper:paper(s,{no:NO(15)})}); // Pending, M0012-M0014 never used
     s=execute(s,'manager',{type:'PAPER_OUTAGE_RESTORE',id:ppOpenOutage(s).id,restoredDate:s.date});
-    const o=ppOpenOutage(s);
+    let o=ppOpenOutage(s);
     assert.deepEqual(ppGapList(s,o),[NO(12),NO(13),NO(14)],'the outage started at M0012: M0012 to M0014 are neither entered nor cancelled');
     const b=ppOutageBlockers(s,o).hard.join(' | ');
     for(const re of [/waits for confirmation/,/M0012 is neither/,/M0014 is neither/,/R-0034 is on no paper shift/,new RegExp('FO-23\\) of '+s.date)])assert.match(b,re);
@@ -118,11 +119,10 @@ export function register({test,M,assert}){
     assert.deepEqual(ppGapList(s,o),[]);
     s=execute(s,'cashier',{type:'PAPER_SHIFT_ENTER',date:s.date,shift:'Morning',opening:500000,receiptNos:['R-0034'],paidOuts:[],handover:451000,counted:500000});
     s=execute(s,'reception',FO23(s,{invoiceCount:1,invoiceTotal:751000,collections:751000}));
-    assert.deepEqual(ppOutageBlockers(s,o).hard,[]);assert.equal(execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:o.id}).paperX.outages[0].status,'Closed');
+    o=ppOpenOutage(s);assert.deepEqual(ppOutageBlockers(s,o).hard,[]);assert.equal(execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:o.id}).paperX.outages[0].status,'Closed');
   });
   test(T+'FO-23 totals that differ from HCC: a Manager cannot close; the Owner closes with the difference explained (recorded)',()=>{
-    let {s}=golden();const o=ppOpenOutage(s);
-    s=execute(s,'reception',FO23(s,{invoiceTotal:750000,collections:751100}));
+    let {s}=golden();s=execute(s,'reception',FO23(s,{invoiceTotal:750000,collections:751100}));const o=ppOpenOutage(s);
     const b=ppOutageBlockers(s,o);assert.equal(b.hard.length,0);assert.equal(b.totals.length,2);assert.match(b.totals.join('|'),/paper invoices 1 \/ 750000 paise, HCC 1 \/ 751000 paise/);
     assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:o.id})),'PAPER_OUTAGE_OPEN_ITEMS');
     assert.equal(reason(()=>execute(s,'owner',{type:'PAPER_OUTAGE_CLOSE',id:o.id})),'PAPER_REASON');
