@@ -21,6 +21,39 @@ public class PaymentMethodBookTests
     ];
 
     [Fact]
+    public void TN1_lookup_order_is_current_name_then_earlier_names_then_code_then_name_ignoring_case()
+    {
+        IReadOnlyList<TenderMethod> list =
+        [
+            new("QR", "UPI QR", MoneyMasterValues.Upi, false, true, true, true, true, true, "1010", FormerNames: ["Wallet", "Counter UPI"]),
+            new("WALLET2", "wallet", MoneyMasterValues.Upi, false, true, true, true, true, true, "1010"),
+            new("COUNTER", "Counter", MoneyMasterValues.Cash, true, false, true, true, true, true, "1000"),
+        ];
+        Assert.Equal("QR", PaymentMethodBook.Find(list, "Wallet")!.Code);            // A1: QR's earlier name "Wallet" beats the case-different name "wallet" of another row
+        Assert.Equal("WALLET2", PaymentMethodBook.Find(list, "wallet")!.Code);       // the exact current name still wins for its own receipts
+        Assert.Equal("COUNTER", PaymentMethodBook.Find(list, "counter")!.Code);      // name ignoring case when nothing earlier matches
+        Assert.Equal("QR", PaymentMethodBook.Find(list, "Counter UPI")!.Code);
+        Assert.Equal("QR", PaymentMethodBook.Find(list, "  Counter UPI ")!.Code);    // A10: trimmed
+        Assert.Equal("COUNTER", PaymentMethodBook.Find(list, "COUNTER")!.Code);      // code
+        Assert.Equal("QR", PaymentMethodBook.Find(list, "QR")!.Code);
+    }
+
+    [Fact]
+    public void TN1_an_earlier_name_beats_another_rows_code()
+    {
+        // CU-PAY-B note 3: A = {PAYTM, "Paytm", former ["Wallet"]}, B = {code WALLET, "Wallet Pay"}: a stored "Wallet" is A's history.
+        IReadOnlyList<TenderMethod> list =
+        [
+            new("PAYTM", "Paytm", MoneyMasterValues.Upi, false, true, true, true, true, true, "1010", FormerNames: ["Wallet"]),
+            new("WALLET", "Wallet Pay", MoneyMasterValues.Upi, false, true, true, true, true, true, "1010"),
+        ];
+        Assert.Equal("PAYTM", PaymentMethodBook.Find(list, "Wallet")!.Code);
+        Assert.Equal("WALLET", PaymentMethodBook.Find(list, "WALLET")!.Code);        // no earlier name matches: the code
+        Assert.False(PaymentMethodBook.SameRow(list, "Wallet", "Wallet Pay"));
+        Assert.True(PaymentMethodBook.SameRow(list, "Wallet", "Paytm"));
+    }
+
+    [Fact]
     public void Empty_list_uses_the_defaults_with_the_old_messages()
     {
         Assert.Equal("Select a payment method (Cash, UPI, Card or Bank transfer).",

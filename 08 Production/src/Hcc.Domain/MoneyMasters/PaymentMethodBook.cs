@@ -50,15 +50,18 @@ public static class PaymentMethodBook
     /// <summary>The stored list, or the defaults when the property has none.</summary>
     public static IReadOnlyList<TenderMethod> Effective(IReadOnlyList<TenderMethod>? stored) => stored is { Count: > 0 } ? stored : Defaults;
 
-    /// <summary>Row of a value: its name, its code, an earlier name of the row (rename history), or its name ignoring case (retired rows resolve).</summary>
+    /// <summary>
+    /// Row of a value (the audited order, CU-PAY-B note 3 / TN1 A1): the current name (exact), then an earlier name of a row (rename history), then the code, then the name ignoring case.
+    /// Stored values are always names, so a value equal to a row's current or earlier name belongs to that row even when another row's code or case-different name looks the same (retired rows resolve too).
+    /// </summary>
     public static TenderMethod? Find(IReadOnlyList<TenderMethod> methods, string? value)
     {
         ArgumentNullException.ThrowIfNull(methods);
         var t = (value ?? string.Empty).Trim();
         if (t.Length == 0) return null;
         return methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.Ordinal))
-            ?? methods.FirstOrDefault(m => string.Equals(m.Code, t.ToUpperInvariant(), StringComparison.Ordinal))
             ?? methods.FirstOrDefault(m => m.FormerNames is { Count: > 0 } f && f.Contains(t, StringComparer.Ordinal))
+            ?? methods.FirstOrDefault(m => string.Equals(m.Code, t.ToUpperInvariant(), StringComparison.Ordinal))
             ?? methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.OrdinalIgnoreCase));
     }
 

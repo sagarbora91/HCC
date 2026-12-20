@@ -24,7 +24,7 @@ export function pickupNights(s:State,channel:string):Night[]{
   for(const b of s.bookings as Booking[]){
     if(b.status==='Expired'||(b.status==='Held'&&b.holdUntil&&s.clock>=b.holdUntil)||b.arrival>=b.departure)continue;
     if(channel&&mrChannelOf(b)!==channel)continue;
-    const booked=mrBookedOn(s,b),cancelled=mrCancelledOn(b),lead=Math.max(0,nights(booked,b.arrival));
+    const booked=mrBookedOn(s,b),cancelled=b.status==='No show'?b.arrival:mrCancelledOn(b),lead=Math.max(0,nights(booked,b.arrival));
     for(let d=b.arrival;d<b.departure;d=addDays(d,1))out.push({night:d,booked,cancelled,rate:b.rate,gross:gross(d,b.rate),lead});
   }
   return out;

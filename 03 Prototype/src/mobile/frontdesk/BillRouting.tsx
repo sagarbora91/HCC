@@ -5,7 +5,7 @@ import {Split as SplitIcon,Info,AlertCircle,Check} from 'lucide-react';
 import {useHcc} from '../../app/context';
 import {money,grpActiveCompanies,grpCredit,sfFolios,sfIsSplit,SF_ROUTE_CATEGORIES} from '../../services/mock';
 import type {Booking} from '../../services/mock';
-import {mfCurrentRouting,mfIsGroupMember,mfPersonKey,mfPersonOf,mfRoutingPlan,mfRoutingProblem,MF_CATEGORY_LABEL,MF_GROUP_MESSAGE,type MfRouting} from './routing';
+import {mfCurrentRouting,mfIsGroupMember,mfPersonKey,mfPersonOf,mfRoutingPlan,mfRoutingProblem,mfRoutingUndo,MF_CATEGORY_LABEL,MF_GROUP_MESSAGE,type MfRouting} from './routing';
 import {sfCanSetCap,sfCapPayloadIf,sfCapText} from '../../features/folio/SplitLogic'; // SF2B-FU: the cap field (same helpers and texts as the desk dialog)
 
 const NEW_PERSON='person:new';
@@ -58,9 +58,13 @@ export function MfBillRouting({b}:{b:Booking}){
   const problem=mfRoutingProblem(b,cur)||capP.problem,cmds=mfRoutingPlan(b,cur,`${modal?.key??'mf-route'}:${b.version}`,undefined,capSend),dirty=cmds.length>0;
   async function save(){
     setSaving(true);setMsg(null);setCapText(undefined);
-    for(const cmd of cmds){
-      const ok=await c.run(cmd,'Bill routing saved');
-      if(!ok){await new Promise(r=>setTimeout(r,40));setMsg({ok:false,text:(live.current.error||'The routing was not saved.')+' Nothing after this step was changed; check the choices below and save again.'});setSaving(false);setWant(null);return;}
+    for(let i=0;i<cmds.length;i++){
+      const ok=await c.run(cmds[i],'Bill routing saved');
+      if(!ok){await new Promise(r=>setTimeout(r,40));const why=live.current.error||'The routing was not saved.';
+        // TN1 (R2): a give-back that already cleared the old room folio's cap is undone (routes and cap back), so nothing typed before is lost
+        let restored=false;
+        for(const u of mfRoutingUndo(b,cmds,i,live.current.s.bookings.find(x=>x.id===b.id)))restored=(await c.run(u,'Previous routing restored'))||restored;
+        setMsg({ok:false,text:why+(restored?' The company\u2019s previous cap and routing were put back.':'')+' Nothing after this step was changed; check the choices below and save again.'});setSaving(false);setWant(null);return;}
     }
     setSaving(false);setWant(null);setEditing(false);setMsg({ok:true,text:'Bill routing saved. Later postings follow it; nothing already posted moves.'});
   }
