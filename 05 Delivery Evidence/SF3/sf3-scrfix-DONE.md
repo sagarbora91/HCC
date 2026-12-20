@@ -47,3 +47,16 @@ Allow-list: no FIT allow-list entry needed. CT-A (`stream-css-tokens-a`) pins `m
 - Digest at 800 px is in card layout too (the media rule is below 900 px, the page's own narrow breakpoint); the desktop table above 900 px was not re-shot.
 - 360 px with the page's own scrollbar: Playwright's window shows a 15 px scrollbar, so scrollWidth reads 345; there is no overflow.
 - Server tests not run (no server change).
+
+## Follow-up measurements (20 Dec 2026, the three controls first left unchecked; no code changed)
+Built page of 196d57d9 served with `npm start`, no rebuild, Playwright Chromium at 360 px, `--hcc-text` 1.0 / 1.3, light theme unless stated. To reach the screens in the demo data I set the Owner setting `meas.survey.guestAddress` to a made-up address (demo state of that browser only), pressed "Make the missing cards", renewed the card of room 101, and marked the pair "Pooja Bhosale / Pooja Bhosale" as not the same person. Nothing of this is in the repo.
+| Control | Text 1.0 | Text 1.3 |
+|---|---|---|
+| Renew this card (QR card sheet) | 144x48 | 178x48 |
+| Propose again (cmx-pending) | 133x48 | 164x48 |
+| Toast close button | 48x48 | 48x48 |
+- Toast, 360 px: toast box 321x59 (1.0) and 321x86 (1.3). The close button sits fully inside the toast box (top/bottom/right inside), its left edge (244 / 280) is right of the text's right edge (236 / 272), so it overlaps nothing and clips nothing (`overflow:visible`, nothing cut). The negative margins did not make the toast grow beyond the text height.
+- Folio "More" sheet: cards 303x71 to 303x128 high (all at least 71), "Back to folio" 303x48; scrollWidth 345 in a 360 window (the 15 px is the browser's scrollbar), no overflow, at text 1.0 and 1.3.
+- High-contrast theme (`data-theme="hc"`), folio bar: Record payment 178x48 / Add charge 116x48 / More 303x48 at 1.0; 303x50 / 176x50 / 118x50 at 1.3; no clipping, borders visible. Digest cards: panel 312 in 312, no sideways scroll at 1.3; the row separator is the thin `--line` colour (0.7 px, dark grey on white), visible but lighter than the panel border.
+- Screenshots added: `qr-cards-360-1.3.png`, `toast-360-1.0/1.3.png`, `propose-again-360-1.3.png`, `folio-more-360-1.3.png`, `folio-more-360-hc-1.3.png`, `folio-360-hc-1.0/1.3.png`, `digest-360-hc-1.3.png`.
+Still unchecked: real device / emulator, Android font scale, 412 and 800 px for these three controls, dark theme for the More sheet, the toast in its error state and its position above the sticky footer on other pages.
