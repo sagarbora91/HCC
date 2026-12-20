@@ -46,3 +46,10 @@ Recommendation: option 2.
 - **Not measured on the tablet at all:** the head-commit build (built, unit-tested 3759/3759, never installed), T6 (unit test only), T9 before / after (the old and the patched script were compared in the tablet's WebView on a document without an element; the real start-up error did not reproduce), tick-box label heights.
 - **Measured only in a desktop browser:** desktop 1366 px and phone shell 360 px "nothing moved" comparisons (head-minus-sheet vs head); an early preview of the sheet injected into the tablet page (not a build) was used while writing it.
 - **Tablet state left:** disconnected by the owner while in landscape (`user_rotation` 1) with the older build installed; font scale was already restored to 1.0; adb forward on 9556 removal attempted; not on the sign-in screen. It needs portrait lock restored (`user_rotation 0`) by whoever reconnects it.
+
+## State left on the tablet (to put right when it is next connected)
+- Rotation: **landscape** (`user_rotation` 1, `accelerometer_rotation` 0). Put back to `user_rotation 0`.
+- Android font scale: 1.0 (set to 1.3 for one run, restored before the disconnect).
+- Installed `in.hcc.prototype`: test build (versionCode 29, versionName 28) from `claude/tabfix` at commit `8b4c280f` minus the sticky-to-1023 px change (see above); older than head. The head APK is built in `04 Android/android/app/build/outputs/apk/debug/` and was **not installed**.
+- App state: signed in as Owner, theme and text size left at the last scenario (landscape run: light, text 1.3); the prefs key `hcc-prefs-1` was rewritten by my scenarios, so set Appearance back to Light / Default. Not on the sign-in screen.
+- Nothing else changed: no other app, no wipe, no `pm clear`; my wake-keeper loop, adb forwards (9555, 9556) and local web servers were stopped; the other app (`in.hcc.prototype.server`) untouched.
