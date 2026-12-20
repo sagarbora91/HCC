@@ -21,7 +21,7 @@ export const PAPER_INV_DOC='MAN';
 
 export const PAPER_CODES=['PAPER_NO_FORMAT','PAPER_NO_DUPLICATE','PAPER_NO_CANCELLED','PAPER_NO_RANGE','PAPER_NO_FY','MAN_NOT_GENERATED','PAPER_DATE_AHEAD','PAPER_DATE_STAY',
   'PAPER_MONTH_LOCKED','PAPER_TOTAL_MISMATCH','PAPER_SLAB_VARIANCE','PAPER_ROUNDOFF','PAPER_ARITH','PAPER_GSTIN','PAPER_SPLIT_V1','PAPER_PENDING','PAPER_APPROVER','PAPER_REASON',
-  'PAPER_STATUS','PAPER_NOT_FOUND','PAPER_NEEDS_INVOICE','PAPER_LINES','PAPER_BOOK','PAPER_CN_V1','PAPER_NO_NOT_CANCELLED'] as const;
+  'PAPER_STATUS','PAPER_NOT_FOUND','PAPER_NEEDS_INVOICE','PAPER_LINES','PAPER_BOOK','PAPER_CN_V1','PAPER_NO_NOT_CANCELLED','PAPER_NOT_OUTAGE','PAPER_OUTAGE_OPEN_ITEMS','PAPER_OUTAGE_STATUS','PAPER_RECEIPT_NO','PAPER_RECEIPT_DUP','PAPER_RECEIPT_STAY','PAPER_SHIFT','PAPER_SHIFT_DIFF'] as const;
 export type PaperCode=typeof PAPER_CODES[number];
 
 export const PAPER_TEXT:Record<PaperCode,string>={
@@ -49,6 +49,14 @@ export const PAPER_TEXT:Record<PaperCode,string>={
   PAPER_LINES:'Type one to eight invoice lines; each needs a description, a gross amount and its tax rate.',
   PAPER_CN_V1:'This stay was billed on paper. A credit note or a correction of a paper bill is not built yet: raise the paper credit note (FO-20) and keep its number in the bill remarks, and ask the CA to reconcile.',
   PAPER_NO_NOT_CANCELLED:'This paper number is not marked cancelled.',
+  PAPER_NOT_OUTAGE:'No outage is open for this date. Open the outage (Software Downtime Log, CC-01) first, or check the date on the paper bill.',
+  PAPER_OUTAGE_OPEN_ITEMS:'The outage cannot be closed yet.',
+  PAPER_OUTAGE_STATUS:'This outage is not in the right state for that (open → restored → closed).',
+  PAPER_RECEIPT_NO:'The paper receipt number must look like the printed one: R- and four to six digits (for example R-0021).',
+  PAPER_RECEIPT_DUP:'This paper receipt number is already used.',
+  PAPER_RECEIPT_STAY:'A paper receipt is entered on a confirmed or in-house stay (before its check-out).',
+  PAPER_SHIFT:'Check the paper shift sheet: date, shift, opening cash, counted cash, and the receipts it lists (cash receipts of that date, each on one shift only).',
+  PAPER_SHIFT_DIFF:'The counted cash differs from the book. Write the reason (10 to 200 characters); a difference above the Manager limit is decided by the Owner.',
   PAPER_BOOK:'A bill book is a range of numbers on the printed bill-book series, from the first to the last number, first not after last.',
 };
 
@@ -64,9 +72,23 @@ export type PaperInvoice={
   variance:PaperSlab[];overBand:boolean;varianceReason?:string};
 export type PaperBook={id:string;fy:string;from:number;to:number;issuedTo:string;issuedOn:string;by:string};
 export type PaperCancelled={no:string;reason:string;by:string;at:string};
-export type PaperLogEntry={no:string;action:'entered'|'confirmed'|'rejected'|'cancelled-number'|'number-restored'|'released';by:string;at:string;reason?:string};
-export type PaperState={books:PaperBook[];cancelled:PaperCancelled[];log:PaperLogEntry[]};
+export type PaperLogEntry={no:string;action:'entered'|'confirmed'|'rejected'|'cancelled-number'|'number-restored'|'released'|'receipt'|'shift'|'outage';by:string;at:string;reason?:string};
+/** FO-23 totals of one outage day as written on paper (the desk types them; HCC compares them with what was entered). */
+export type PaperDay={date:string;invoiceCount:number;invoiceTotal:number;collections:number};
+/** CC-01 / CC-03: one outage of the software. Open (declared) → Restored (HCC is back, re-entry runs) → Closed (every paper document entered or cancelled, gaps explained, day totals agree). */
+export type PaperOutage={id:string;serial:number;startDate:string;startTime:string;cause:string;firstInvoiceNo?:string;firstReceiptNo?:string;firstGrcNo?:string;declaredBy:string;declaredAt:string;
+  status:'Open'|'Restored'|'Closed';restoredDate?:string;restoredTime?:string;restoreNote?:string;restoredBy?:string;days:PaperDay[];
+  closedBy?:string;closedAt?:string;closeReason?:string;countersignedBy?:string;countersignedAt?:string};
+/** FO-10: one cashier shift written on paper, entered as a CLOSED shift of its own (never the live till). */
+export type PaperShift={id:string;date:string;shift:'Morning'|'Evening'|'Night';from:string;to:string;cashier:string;opening:number;receiptNos:string[];paidOuts:{no:string;purpose:string;amount:number}[];
+  handover:number;counted:number;expected:number;difference:number;differenceReason?:string;enteredBy:string;enteredAt:string};
+/** Server mode only: the paper state of each stay as the server reports it (booking id -> state), so the screens and prechecks see it without the prototype's booking fields. */
+export type PaperStayState={status:'Needed'|'Pending'|'Confirmed';no?:string;date?:string;total?:number;overBand?:boolean};
+export type PaperState={books:PaperBook[];cancelled:PaperCancelled[];log:PaperLogEntry[];outages?:PaperOutage[];shifts?:PaperShift[];stays?:Record<string,PaperStayState>};
 
+/** The paper state of a stay: the prototype's own fields, else what the server reported (server mode). Undefined = an ordinary stay. */
+export const ppStayState=(s:State,b:{id:string;paperInvoice?:{status:'Pending'|'Confirmed'};paperInvoiceNeeded?:string}):'Needed'|'Pending'|'Confirmed'|undefined=>
+  b.paperInvoice?.status??(b.paperInvoiceNeeded?'Needed':s.paperX?.stays?.[b.id]?.status);
 export const ppSlice=(s:State):PaperState=>{const x=s.paperX??(s.paperX={books:[],cancelled:[],log:[]});x.books??=[];x.cancelled??=[];x.log??=[];return x;};
 /** Every stay that holds a paper number (Pending or Confirmed); a rejected entry is removed, so its number is free again. */
 export const ppAll=(s:State)=>s.bookings.filter(b=>b.paperInvoice);
@@ -120,3 +142,60 @@ export const ppFy=(date:string)=>fdmFyLabel(date);
 /** Stays that hold the close of their day: a Pending paper invoice dated on or before the business date, or a paper stay with no invoice yet (server twin: the 'paper' preflight check). */
 export const ppCloseBlockers=(s:State)=>ppAll(s).filter(b=>b.paperInvoice!.status==='Pending'&&b.paperInvoice!.date<=s.date).map(b=>({b,label:`Paper invoice ${b.paperInvoice!.no} waits for confirmation · room ${b.room} · ${b.guest}`}))
   .concat(s.bookings.filter(b=>b.paperInvoiceNeeded&&!b.paperInvoice).map(b=>({b,label:`Paper invoice number not entered yet · room ${b.room} · ${b.guest}`})));
+
+// ───────────────── lanes 3-4: outage (CC-01 / CC-03), paper receipts (FO-09), paper shifts (FO-10) ─────────────────
+export const PAPER_RECEIPT_RE=/^R-\d{4,6}$/;
+export const ppNormReceipt=(raw:unknown)=>String(raw??'').toUpperCase().replace(/\s+/g,'');
+/** The outage that is not closed yet (at most one at a time), if any. */
+export const ppOpenOutage=(s:State):PaperOutage|undefined=>(s.paperX?.outages??[]).find(o=>o.status!=='Closed');
+/** The outage window of a date: from its start to its restoration day (today while it is not restored). */
+export const ppInOutage=(s:State,o:PaperOutage,date:string)=>date>=o.startDate&&date<=(o.restoredDate??s.date);
+/** Every paper receipt of the property (on any stay). */
+export const ppReceipts=(s:State)=>s.bookings.flatMap(b=>b.receipts.filter(r=>r.paperNo).map(r=>({b,r})));
+const prefixSeq=(no:string)=>{const m=/^(.*)\/(\d{4})\/M(\d{4})$/.exec(no);return m?{prefix:m[1]!,fy:m[2]!,seq:Number(m[3])}:undefined;};
+/** Numbers between the first and the last number used (entered as an invoice or cancelled) that are neither: the desk must enter them or mark them cancelled before the outage closes. */
+export function ppGapList(s:State,o:PaperOutage):string[]{
+  const used=new Map<string,Set<number>>(); // "prefix/fy" -> seqs
+  const put=(no?:string)=>{const p=no?prefixSeq(no):undefined;if(!p)return;const k=p.prefix+'/'+p.fy;(used.get(k)??used.set(k,new Set()).get(k)!).add(p.seq);};
+  for(const b of s.bookings)if(b.paperInvoice)put(b.paperInvoice.no);
+  for(const c of s.paperX?.cancelled??[])put(c.no);
+  const first=o.firstInvoiceNo?prefixSeq(o.firstInvoiceNo):undefined,out:string[]=[];
+  for(const [k,seqs] of used){
+    if(first&&k!==first.prefix+'/'+first.fy)continue;
+    const lo=first?first.seq:Math.min(...seqs),hi=Math.max(...seqs);
+    const [prefix,fy]=[k.slice(0,k.lastIndexOf('/')),k.slice(k.lastIndexOf('/')+1)];
+    for(let n=lo;n<=hi;n++)if(!seqs.has(n))out.push(`${prefix}/${fy}/M${String(n).padStart(4,'0')}`);
+  }
+  return out.sort();
+}
+/** CC-03: the lines of the re-entry log of an outage (type, number, date, who, amount) and its totals block. */
+export function ppOutageLog(s:State,o:PaperOutage){
+  const rows:{type:'invoice'|'receipt'|'cancelled';no:string;date:string;who:string;amount:number;status:string}[]=[];
+  for(const b of s.bookings){const p=b.paperInvoice;if(p&&ppInOutage(s,o,p.date))rows.push({type:'invoice',no:p.no,date:p.date,who:`${b.guest} · room ${b.room}`,amount:p.total,status:p.status});
+    for(const r of b.receipts)if(r.paperNo&&ppInOutage(s,o,r.paperDate??r.date))rows.push({type:'receipt',no:r.paperNo,date:r.paperDate??r.date,who:`${b.guest} · room ${b.room}`,amount:r.amount,status:'Entered'});}
+  for(const c of s.paperX?.cancelled??[])rows.push({type:'cancelled',no:c.no,date:'',who:c.reason,amount:0,status:'Cancelled'});
+  rows.sort((a,b)=>(a.date+a.no<b.date+b.no?-1:1));
+  const confirmed=rows.filter(r=>r.type==='invoice'&&r.status==='Confirmed');
+  return {rows,manualTotal:o.days.reduce((n,d)=>n+d.invoiceTotal,0),hccTotal:confirmed.reduce((n,r)=>n+r.amount,0),gaps:ppGapList(s,o)};
+}
+const eachDate=(from:string,to:string)=>{const out:string[]=[];for(let d=from,i=0;d<=to&&i<400;i++){out.push(d);const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+1);d=x.toISOString().slice(0,10);}return out;};
+/** What keeps an outage from closing (empty = it can close): open paper invoices, number gaps, cash receipts on no shift, missing or different FO-23 day totals. */
+export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:string[]}{
+  const out:string[]=[],totals:string[]=[];
+  for(const x of ppCloseBlockers(s))out.push(x.label);
+  for(const g of ppGapList(s,o))out.push(`Paper number ${g} is neither entered nor marked cancelled`);
+  const onShift=new Set((s.paperX?.shifts??[]).flatMap(sh=>sh.receiptNos));
+  for(const {r} of ppReceipts(s))if(ppInOutage(s,o,r.paperDate??r.date)&&/cash/i.test(r.method)&&!onShift.has(r.paperNo!))out.push(`Paper cash receipt ${r.paperNo} is on no paper shift (FO-10)`);
+  if(o.restoredDate)for(const date of eachDate(o.startDate,o.restoredDate)){
+    const d=o.days.find(x=>x.date===date);
+    if(!d){out.push(`The paper day summary (FO-23) of ${date} is not entered`);continue;}
+    const inv=s.bookings.filter(b=>b.paperInvoice?.status==='Confirmed'&&b.paperInvoice.date===date).map(b=>b.paperInvoice!);
+    const cnt=inv.length,tot=inv.reduce((n,p)=>n+p.total,0),col=ppReceipts(s).filter(({r})=>(r.paperDate??r.date)===date).reduce((n,{r})=>n+(r.kind==='refund'?-r.amount:r.amount),0);
+    if(d.invoiceCount!==cnt||d.invoiceTotal!==tot)totals.push(`${date}: paper invoices ${d.invoiceCount} / ${d.invoiceTotal} paise, HCC ${cnt} / ${tot} paise`);
+    if(d.collections!==col)totals.push(`${date}: paper collections ${d.collections} paise, HCC ${col} paise`);
+  }
+  return {hard:out,totals};
+}
+/** The 24-hour re-entry deadline after restoration (shown red when it has passed; it never blocks an entry). */
+export const ppDeadline=(o:PaperOutage)=>o.restoredDate?{date:o.restoredDate,time:o.restoredTime??'00:00'}:undefined;
+export const ppOverdue=(s:State,o:PaperOutage)=>{const d=ppDeadline(o);if(!d||o.status==='Closed')return false;const due=new Date(`${d.date}T${d.time}:00Z`).getTime()+24*3600*1000,now=new Date(s.clock.length>=16?s.clock.slice(0,16)+':00Z':s.date+'T00:00:00Z').getTime();return now>due;};

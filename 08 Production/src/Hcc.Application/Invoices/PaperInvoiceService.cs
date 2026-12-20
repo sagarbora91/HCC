@@ -24,7 +24,7 @@ namespace Hcc.Application.Invoices;
 /// (CloseRules.Paper). Prototype twin: 03 Prototype/src/services/mock/handlers/paper-invoice.ts.
 /// </summary>
 public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy policy, IPaperInvoiceStore store, IInvoiceStore invoices, IEnumerable<IInvoiceSource> sources, IBillingStore billing,
-    InvoiceService core, TimeProvider clock, IBusinessDayGuard? days = null, IAccountingDayHooks? dayHooks = null, IYearLockGuard? years = null)
+    InvoiceService core, TimeProvider clock, IBusinessDayGuard? days = null, IAccountingDayHooks? dayHooks = null, IYearLockGuard? years = null, IPaperReentryStore? outages = null)
 {
     public const string OpEnter = "EnterPaperInvoice", OpConfirm = "ConfirmPaperInvoice", OpReject = "RejectPaperInvoice", OpNeeded = "MarkPaperInvoiceNeeded", OpBook = "RecordPaperBook", OpCancel = "CancelPaperNumber", OpUncancel = "UncancelPaperNumber", OpRelease = "ReleasePaperStay";
 
@@ -73,7 +73,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
     {
         var prefix = await core.PaperPrefixAsync(tx, propertyId, date, ct).ConfigureAwait(false);
         var no = Rules.Normalise(raw);
-        if (no.Length > Rules.NoMax) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}; the whole number is at most {Rules.NoMax} characters.");
+        if (no.Length > Rules.NoMax) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}; the whole number is at most {Rules.NoMax} characters. Add a manual-series row with a shorter prefix (Master configuration › Numbering series), or shorten the tax-invoice prefix.");
         if (Rules.Parse(prefix, no) is not { } p) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}.");
         await store.LockNumberAsync(tx, propertyId, no, ct).ConfigureAwait(false); // audit FIX1 5: two entries / a cancel and an entry of one number are serialised; the second sees the first's result
         if (p.Fy != InvoiceNumbering.FyCode(date)) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFy, Rules.NoFyText);
@@ -136,6 +136,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
             var leftOn = row.NeededDate ?? bd;
             if (date != leftOn) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.DateStay, Rules.DateStayText);
             await EnsureNotLockedAsync(tx, ctx.PropertyId, date, c).ConfigureAwait(false);
+            if (outages is not null) await PaperOutageGuard.EnsureAsync(outages, tx, ctx.PropertyId, date, bd, c).ConfigureAwait(false); // lane 4: once an outage is on record the paper bill needs an open one covering its date
 
             var number = await CheckNumberAsync(tx, ctx.PropertyId, req.No, date, req.FolioId, c).ConfigureAwait(false);
 
@@ -318,8 +319,11 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
             var row = await store.ForFolioAsync(tx, ctx.PropertyId, req.FolioId, c).ConfigureAwait(false);
             if (row is not { Status: Rules.Needed }) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NotFound, "Only a stay that waits for its paper invoice number can go back to a system invoice (reject a pending paper invoice first).");
             await store.DeleteNeededAsync(tx, row.PaperId, c).ConfigureAwait(false);
-            await tx.AuditAsync("PAPER_STAY_RELEASED", "folio:" + N(req.FolioId), $"not a paper bill: back to an ordinary system invoice · {reason}", c).ConfigureAwait(false);
-            return new PaperAckResult("Released");
+            // audit N1: the release ends like its prototype twin: the system invoice is issued in the SAME transaction (dated the business date). If it cannot be issued (no hotel GSTIN, folio not settled) the whole release is refused
+            // with the invoice's own message and the stay stays marked: the day close stays blocked until it is right.
+            var issued = await core.IssueInTransactionAsync(tx, new IssueInvoiceRequest(FolioInvoiceSource.FolioKind, req.FolioId), c).ConfigureAwait(false);
+            await tx.AuditAsync("PAPER_STAY_RELEASED", "folio:" + N(req.FolioId), $"not a paper bill: system tax invoice {issued.InvoiceNo} issued · {reason}", c).ConfigureAwait(false);
+            return new PaperAckResult("Released", issued.InvoiceNo);
         }, ct).ConfigureAwait(false);
     }
 }

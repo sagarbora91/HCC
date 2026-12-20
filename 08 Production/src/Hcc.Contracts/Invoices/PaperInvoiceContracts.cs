@@ -38,4 +38,46 @@ public sealed record UncancelPaperNumberRequest(string No, string Reason);
 /// <summary>POST /api/v1/commands/ReleasePaperStay (K, PERM-INV-007): a stay marked "needs a paper invoice" by mistake goes back to an ordinary system invoice (reason, audit-logged). A Pending entry is rejected first.</summary>
 public sealed record ReleasePaperStayRequest(long FolioId, string Reason);
 
-public sealed record PaperAckResult(string Outcome);
+public sealed record PaperAckResult(string Outcome, string? InvoiceNo = null);
+
+// ── PAP lanes 3-4 · outage (CC-01 / CC-03), paper receipts (FO-09), paper shifts (FO-10) ──
+
+/// <summary>POST /api/v1/commands/OpenPaperOutage (K, PERM-INV-007): manual mode declared. The first numbers are those of CC-01.</summary>
+public sealed record OpenPaperOutageRequest(DateOnly? StartDate, string? StartTime, string Cause, string? FirstInvoiceNo, string? FirstReceiptNo, string? FirstGrcNo);
+
+/// <summary>POST /api/v1/commands/RestorePaperOutage (K, PERM-INV-007).</summary>
+public sealed record RestorePaperOutageRequest(long OutageId, DateOnly? RestoredDate, string? RestoredTime, string? Note);
+
+/// <summary>POST /api/v1/commands/RecordPaperOutageDay (K, PERM-INV-002): the FO-23 figures of one outage day as written on paper (money in paise).</summary>
+public sealed record RecordPaperOutageDayRequest(long OutageId, DateOnly Date, int InvoiceCount, long InvoiceTotalPaise, long CollectionsPaise);
+
+/// <summary>POST /api/v1/commands/ClosePaperOutage (K, PERM-INV-007). A difference between the FO-23 figures and HCC is closed only by the Owner, with <c>Reason</c>.</summary>
+public sealed record ClosePaperOutageRequest(long OutageId, string? Reason);
+
+/// <summary>POST /api/v1/commands/CountersignPaperOutage (K, PERM-INV-003: the Owner).</summary>
+public sealed record CountersignPaperOutageRequest(long OutageId);
+
+/// <summary>POST /api/v1/commands/RecordPaperReceipt (K, PERM-PAY-001): an FO-09 receipt typed in. <c>Kind</c> = payment | deposit; <c>Date</c> = the paper date.</summary>
+public sealed record RecordPaperReceiptRequest(long FolioId, string No, DateOnly Date, long AmountPaise, string Tender, string? Reference, string? Kind);
+
+public sealed record PaperReceiptResult(long ReceiptId, string No, DateOnly Date, long AmountPaise);
+
+public sealed record PaperPaidOut(string? No, string? Purpose, long AmountPaise);
+
+/// <summary>POST /api/v1/commands/EnterPaperShift (K, PERM-PAY-001): an FO-10 sheet as a closed shift of its own. A difference needs a reason; above the Manager limit the Owner.</summary>
+public sealed record EnterPaperShiftRequest(DateOnly Date, string Shift, string? From, string? To, string? Cashier, long OpeningPaise, long HandoverPaise, long CountedPaise,
+    IReadOnlyList<string> ReceiptNos, IReadOnlyList<PaperPaidOut>? PaidOuts, string? DifferenceReason);
+
+public sealed record PaperShiftResult(long ShiftId, long ExpectedPaise, long DifferencePaise);
+
+public sealed record PaperOutageResult(long OutageId, string Status);
+
+/// <summary>One row of GET /api/v1/invoices/paper: a stay billed on paper and where its paper invoice stands.</summary>
+public sealed record PaperStayView(long ReservationId, long FolioId, string Status, string? InvoiceNo, DateOnly? PaperDate, long? TotalPaise, bool OverBand);
+
+public sealed record PaperOutageDayView(DateOnly Date, int InvoiceCount, long InvoiceTotalPaise, long CollectionsPaise);
+
+/// <summary>One row of GET /api/v1/invoices/paper/outages: the outage, its FO-23 days, its number gaps and what still blocks closing it.</summary>
+public sealed record PaperOutageView(long OutageId, int Serial, DateOnly StartDate, string? StartTime, string Cause, string? FirstInvoiceNo, string? FirstReceiptNo, string? FirstGrcNo, int DeclaredBy,
+    string Status, DateOnly? RestoredDate, string? RestoredTime, string? RestoreNote, string? CloseReason, int? ClosedBy, int? CountersignedBy, IReadOnlyList<PaperOutageDayView> Days,
+    IReadOnlyList<string> Gaps, IReadOnlyList<string> Blockers);

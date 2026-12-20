@@ -427,6 +427,8 @@
     <File Path="database/migrations/5011_paper_invoice.sql" />
     <File Path="database/migrations/5012_paper_books.sql" />
     <File Path="database/migrations/5013_paper_rbac_seed.sql" />
+    <File Path="database/migrations/5014_paper_outage.sql" />
+    <File Path="database/migrations/5015_paper_money.sql" />
     <!-- /SF3-QRSURVEY -->
   </Folder>
 </Solution>

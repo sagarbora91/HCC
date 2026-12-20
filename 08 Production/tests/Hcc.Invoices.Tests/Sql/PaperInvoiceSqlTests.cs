@@ -269,10 +269,11 @@ public sealed class PaperInvoiceSqlTests
         await EnterAsync(w, w.H.Reception, Req(b.FolioId, "INV/2627/M0020"));                                    // Pending: reject first
         Assert.Equal("PAPER_NOT_FOUND", await ReasonAsync(() => Svc(w).ReleaseStayAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpRelease), new ReleasePaperStayRequest(b.FolioId, "not a paper bill, ordinary invoice"), Ct)));
         await Svc(w).RejectAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpReject), new RejectPaperInvoiceRequest(b.FolioId, "wrong number written down"), Ct);
-        await Svc(w).ReleaseStayAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpRelease), new ReleasePaperStayRequest(b.FolioId, "not a paper bill, ordinary invoice"), Ct);
+        var rel = (await Svc(w).ReleaseStayAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpRelease), new ReleasePaperStayRequest(b.FolioId, "not a paper bill, ordinary invoice"), Ct)).Value;
+        Assert.Equal(("Released", "INV/2627/0000001"), (rel.Outcome, rel.InvoiceNo)); // audit N1: the system invoice is issued in the same step
         Assert.DoesNotContain("paper", await BlockingAsync(w));
         var inv = await w.IssueAsync(b.FolioId, ct: Ct);
-        Assert.Equal(("INV/2627/0000001", true), (inv.InvoiceNo, inv.Created));
+        Assert.Equal(("INV/2627/0000001", false), (inv.InvoiceNo, inv.Created));
     }
 
     [Fact]

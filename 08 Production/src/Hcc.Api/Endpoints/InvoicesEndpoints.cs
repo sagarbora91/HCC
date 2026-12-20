@@ -21,6 +21,8 @@ public static class InvoicesEndpoints
         services.AddSingleton<IInvoiceDocumentRenderer, SimpleInvoiceRenderer>(); // ETP-REUSE: ETP PDF exporter behind the same port
         services.AddSingleton<InvoiceService>();
         services.AddSingleton<IPaperInvoiceStore>(sp => new SqlPaperInvoiceStore()); // PAP lanes 1-2: paper bills re-entry (the manual bill-book series typed from paper)
+        services.AddSingleton<IPaperReentryStore>(sp => new SqlPaperReentryStore(sp.GetRequiredService<SqlPlatform>().Connections)); // PAP lanes 3-4
+        services.AddSingleton<PaperReentryService>();
         services.AddSingleton<PaperInvoiceService>();
         services.AddSingleton<Hcc.Application.Stays.IPaperCheckoutPort, Hcc.Application.Stays.PaperCheckoutPort>(); // PAP FIX1 2: CheckoutStay {PaperBill} marks the stay in its own transaction
         services.AddSingleton<InvoiceQueries>();
@@ -56,6 +58,16 @@ public static class InvoicesEndpoints
             http.HccReply(await s.UncancelNumberAsync(http.HccCommand(PaperInvoiceService.OpUncancel), body, ct)));
         g.MapPost("/commands/" + PaperInvoiceService.OpRelease, async (HttpContext http, ReleasePaperStayRequest body, PaperInvoiceService s, CancellationToken ct) =>
             http.HccReply(await s.ReleaseStayAsync(http.HccCommand(PaperInvoiceService.OpRelease), body, ct)));
+
+        g.MapPost("/commands/" + PaperReentryService.OpOpen, async (HttpContext http, OpenPaperOutageRequest body, PaperReentryService s, CancellationToken ct) => http.HccReply(await s.OpenAsync(http.HccCommand(PaperReentryService.OpOpen), body, ct)));
+        g.MapPost("/commands/" + PaperReentryService.OpRestore, async (HttpContext http, RestorePaperOutageRequest body, PaperReentryService s, CancellationToken ct) => http.HccReply(await s.RestoreAsync(http.HccCommand(PaperReentryService.OpRestore), body, ct)));
+        g.MapPost("/commands/" + PaperReentryService.OpDay, async (HttpContext http, RecordPaperOutageDayRequest body, PaperReentryService s, CancellationToken ct) => http.HccReply(await s.RecordDayAsync(http.HccCommand(PaperReentryService.OpDay), body, ct)));
+        g.MapPost("/commands/" + PaperReentryService.OpClose, async (HttpContext http, ClosePaperOutageRequest body, PaperReentryService s, CancellationToken ct) => http.HccReply(await s.CloseAsync(http.HccCommand(PaperReentryService.OpClose), body, ct)));
+        g.MapPost("/commands/" + PaperReentryService.OpCountersign, async (HttpContext http, CountersignPaperOutageRequest body, PaperReentryService s, CancellationToken ct) => http.HccReply(await s.CountersignAsync(http.HccCommand(PaperReentryService.OpCountersign), body, ct)));
+        g.MapPost("/commands/" + PaperReentryService.OpReceipt, async (HttpContext http, RecordPaperReceiptRequest body, PaperReentryService s, CancellationToken ct) => http.HccReply(await s.RecordReceiptAsync(http.HccCommand(PaperReentryService.OpReceipt), body, ct)));
+        g.MapPost("/commands/" + PaperReentryService.OpShift, async (HttpContext http, EnterPaperShiftRequest body, PaperReentryService s, CancellationToken ct) => http.HccReply(await s.EnterShiftAsync(http.HccCommand(PaperReentryService.OpShift), body, ct)));
+        g.MapGet("/invoices/paper", async (HttpContext http, PaperReentryService s, CancellationToken ct) => { var (p, u) = http.HccActor(); return Results.Ok(await s.StaysAsync(p, u, ct)); });
+        g.MapGet("/invoices/paper/outages", async (HttpContext http, PaperReentryService s, CancellationToken ct) => { var (p, u) = http.HccActor(); return Results.Ok(await s.OutagesAsync(p, u, ct)); });
 
         g.MapGet("/invoices", async (HttpContext http, InvoiceQueries q, DateOnly from, DateOnly to, CancellationToken ct) =>
         {

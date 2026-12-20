@@ -97,6 +97,7 @@ export type Receipt={id:string;amount:number;method:string;date:string;kind:'pay
   // ── Receipt · stream A fields (add below this line) ──
   /** SF3-B1: set only on the derived rows of a payment-type correction (never stored on a real receipt). */methodChangeOf?:string;
   /** SF3-B1 (server mode): the method the receipt was entered with when the server reports its payment type corrected (then `method` is the CURRENT method). */correctedFrom?:string;
+  /** PAP lane 3: a receipt written on paper (FO-09 `R-0021`): its own number and paper date. It never counts in the live drawer; its cash sits on a paper shift (FO-10). */paperNo?:string;paperDate?:string;
 
   // ── Receipt · stream B fields (add below this line) ──
 

@@ -136,7 +136,9 @@ const CMDS={
   STAY_COMPLIMENTARY_REVOKE:C('OWN MGR REC CSH','SF3 compstay: as STAY_COMPLIMENTARY'), // SF3-C1
   PAPER_INVOICE_ENTER:C('OWN MGR REC CSH','PAP lanes 1-2: billing enters a paper invoice; a Manager / Owner confirms (PERM-INV-002 enter, PERM-INV-007 confirm on the server)'), // PAP
   PAPER_INVOICE_CONFIRM:C('OWN MGR','PAP: PERM-INV-007 (Manager, Owner); never the person who entered it'),PAPER_INVOICE_REJECT:C('OWN MGR','PAP: PERM-INV-007'),
-  PAPER_BOOK_RECORD:C('OWN MGR','PAP: CC-02 bill-book ranges (PERM-INV-007)'),PAPER_NO_CANCEL:C('OWN MGR','PAP: a cancelled / spoilt paper number (PERM-INV-007)'),PAPER_NO_UNCANCEL:C('OWN MGR','PAP FIX1: take a cancelled number back (PERM-INV-007)'),PAPER_STAY_RELEASE:C('OWN MGR','PAP FIX1: back to a system invoice (PERM-INV-007)'), // PAP end
+  PAPER_BOOK_RECORD:C('OWN MGR','PAP: CC-02 bill-book ranges (PERM-INV-007)'),PAPER_NO_CANCEL:C('OWN MGR','PAP: a cancelled / spoilt paper number (PERM-INV-007)'),PAPER_OUTAGE_OPEN:C('OWN MGR','PAP lane 4: declare manual mode (PERM-INV-007)'),PAPER_OUTAGE_RESTORE:C('OWN MGR','PAP lane 4'),PAPER_OUTAGE_CLOSE:C('OWN MGR','PAP lane 4'),PAPER_OUTAGE_COUNTERSIGN:C('OWN','PAP lane 4: the Owner countersigns'),PAPER_OUTAGE_DAY:C('OWN MGR REC CSH','PAP lane 4: FO-23 totals typed by the desk'),
+  PAPER_RECEIPT_ENTER:C('OWN MGR REC CSH','PAP lane 3: FO-09 as a payment (PAY-001)'),PAPER_SHIFT_ENTER:C('OWN MGR REC CSH','PAP lane 3: FO-10 (PAY-001); a difference above the Manager limit is the Owner'),
+  PAPER_NO_UNCANCEL:C('OWN MGR','PAP FIX1: take a cancelled number back (PERM-INV-007)'),PAPER_STAY_RELEASE:C('OWN MGR','PAP FIX1: back to a system invoice (PERM-INV-007)'), // PAP end
   CHARGE:C('OWN MGR REC CSH','FOL-002'),POST_NIGHTS:C('OWN MGR REC CSH','FOL-002'),DISCOUNT:C('OWN MGR REC','FOL-003'),
   CORRECTION_REQUEST:C('OWN MGR REC CSH ACC','FOL-005 (DEC-063 G3)'),CREDIT_NOTE:C('OWN MGR REC CSH ACC','FOL-005 (DEC-063 G3)'),
   PAYMENT:C('OWN MGR REC CSH','PAY-001/002'),REFUND_REQUEST:C('OWN MGR REC CSH','PAY-003'),REFUND_EXECUTE:C('OWN MGR REC CSH','PAY-004 (DEC-063 G2: REC own shift, never own request)'),

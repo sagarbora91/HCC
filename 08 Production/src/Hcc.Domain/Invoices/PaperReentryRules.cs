@@ -1,0 +1,74 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Hcc.Contracts;
+using Hcc.Domain.Errors;
+
+namespace Hcc.Domain.Invoices;
+
+/// <summary>
+/// PAP lanes 3-4 · paper receipts (FO-09), paper shifts (FO-10), the outage (CC-01) and its re-entry log (CC-03) (design note 02 Planning/HCC_Paper_Bills_Reentry_Design_v1.md sections 2.7, 2.9; DEC-326 / 327).
+/// Pure rules, same codes, words and arithmetic as the prototype's 03 Prototype/src/domain/streams/paper-invoice.ts and handlers/paper-invoice.ts. Money = integer paise.
+/// </summary>
+public static partial class PaperReentryRules
+{
+    public const string NotOutage = "PAPER_NOT_OUTAGE", OutageOpenItems = "PAPER_OUTAGE_OPEN_ITEMS", OutageStatus = "PAPER_OUTAGE_STATUS", ReceiptNo = "PAPER_RECEIPT_NO", ReceiptDup = "PAPER_RECEIPT_DUP",
+        ReceiptStay = "PAPER_RECEIPT_STAY", Shift = "PAPER_SHIFT", ShiftDiff = "PAPER_SHIFT_DIFF";
+
+    public const string NotOutageText = "No outage is open for this date. Open the outage (Software Downtime Log, CC-01) first, or check the date on the paper bill.";
+    public const string ReceiptNoText = "The paper receipt number must look like the printed one: R- and four to six digits (for example R-0021).";
+    public const string ReceiptDupText = "This paper receipt number is already used.";
+    public const string ReceiptStayText = "A paper receipt is entered on a confirmed or in-house stay (before its check-out).";
+    public const string ShiftText = "Check the paper shift sheet: date, shift, opening cash, counted cash, and the receipts it lists (cash receipts of that date, each on one shift only).";
+    public const string ShiftDiffText = "The counted cash differs from the book. Write the reason (10 to 200 characters); a difference above the Manager limit is decided by the Owner.";
+
+    /// <summary>A shift difference above this (paise) is decided by the Owner (the prototype's SHIFT_MANAGER_DIFF_LIMIT).</summary>
+    public const long ManagerDiffLimitPaise = 20_000;
+
+    [GeneratedRegex(@"^R-\d{4,6}$")]
+    private static partial Regex ReceiptShape();
+
+    /// <summary>Upper case, spaces removed.</summary>
+    public static string NormaliseReceipt(string? raw) => Regex.Replace((raw ?? string.Empty).ToUpperInvariant(), @"\s+", string.Empty);
+
+    public static bool IsReceiptNo(string no) => ReceiptShape().IsMatch(no);
+
+    public static HccException Refuse(HccErrorCode code, string reason, string message, IDictionary<string, object?>? extra = null) => PaperInvoiceRules.Refuse(code, reason, message, extra);
+
+    /// <summary>Book = opening + cash receipts - paid-outs - handed over; difference = counted - book.</summary>
+    public static (long Expected, long Difference) ShiftFigures(long opening, long cashReceipts, long paidOuts, long handover, long counted)
+    {
+        var expected = opening + cashReceipts - paidOuts - handover;
+        return (expected, counted - expected);
+    }
+
+    /// <summary>Numbers between the first and the last number used (entered as an invoice or cancelled) that are neither: the desk enters them or marks them cancelled before the outage closes.</summary>
+    public static IReadOnlyList<string> GapList(string prefix, string? firstInvoiceNo, IEnumerable<string> usedNumbers)
+    {
+        ArgumentNullException.ThrowIfNull(usedNumbers);
+        var byYear = new SortedDictionary<string, SortedSet<int>>(StringComparer.Ordinal);
+        foreach (var no in usedNumbers)
+            if (PaperInvoiceRules.Parse(prefix, no) is { } p)
+            {
+                if (!byYear.TryGetValue(p.Fy, out var set)) byYear[p.Fy] = set = [];
+                set.Add(p.Seq);
+            }
+
+        var first = firstInvoiceNo is null ? null : PaperInvoiceRules.Parse(prefix, firstInvoiceNo);
+        var gaps = new List<string>();
+        foreach (var (fy, seqs) in byYear)
+        {
+            if (first is { } f && f.Fy != fy) continue;
+            var lo = first is { } f2 ? f2.Seq : seqs.Min;
+            for (var n = lo; n <= seqs.Max; n++)
+                if (!seqs.Contains(n)) gaps.Add(string.Create(CultureInfo.InvariantCulture, $"{prefix}/{fy}/{PaperInvoiceRules.Marker}{n.ToString("D" + PaperInvoiceRules.Digits, CultureInfo.InvariantCulture)}"));
+        }
+
+        return gaps;
+    }
+
+    /// <summary>The dates of an outage from its start to its restoration day (both included).</summary>
+    public static IEnumerable<DateOnly> Days(DateOnly from, DateOnly to)
+    {
+        for (var d = from; d <= to; d = d.AddDays(1)) yield return d;
+    }
+}

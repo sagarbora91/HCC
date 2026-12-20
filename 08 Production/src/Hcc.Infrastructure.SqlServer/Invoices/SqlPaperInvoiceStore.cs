@@ -76,11 +76,13 @@ public sealed class SqlPaperInvoiceStore : IPaperInvoiceStore
             DECLARE @res NVARCHAR(255) = CONCAT(N'paper-no:', @p, N':', @n);
             DECLARE @lock INT;
             EXEC @lock = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000;
-            IF @lock < 0 THROW 52407, 'This paper number is being entered by someone else; try again.', 1;
+            SELECT @lock;
             """);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         P(cmd, "@n", SqlDbType.NVarChar, invoiceNo, 40);
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        // audit FIX1 small issue: a lock timeout has its own plain message (it was a raw "database rejected the request")
+        if (Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) < 0)
+            throw new Hcc.Domain.Errors.HccException(Hcc.Contracts.HccErrorCode.UNAVAILABLE, "This paper number is being entered or cancelled by someone else; try again in a moment.");
     }
 
     public async Task<bool> DeleteCancelledAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct)

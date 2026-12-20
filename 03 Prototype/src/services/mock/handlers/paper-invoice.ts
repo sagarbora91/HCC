@@ -8,6 +8,7 @@ import type {Handler,Kit} from '../commands';
 import {HccError,type ErrorCode} from '../../../domain/errors';
 import type {Booking,State} from '../../../domain/types';
 import {authorize} from '../../../domain/streams/admin';
+import {can} from '../../../domain/selectors';
 import {accLockOf} from '../../../domain/streams/accounting';
 import {accMonthLocked} from '../../../domain/streams/accounting-gst';
 import {accYearLockedOn} from '../../../domain/streams/accounting-year';
@@ -16,7 +17,9 @@ import {sfIsSplit} from '../../../domain/streams/folio-split';
 import {fdmFyCode,fdmAllocate} from '../../../domain/streams/frontdesk-master';
 import {gstinProblem} from '../../../domain/gstin';
 import {money} from '../../../domain/money';
-import {PAPER_TEXT,PAPER_MAX_LINES,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_BAND_PAISE,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
+import {mnyMethodFor,mnyIsDrawer} from '../../../domain/streams/money-master';
+import {SHIFT_MANAGER_DIFF_LIMIT} from '../../../domain/streams/closing';
+import {PAPER_TEXT,PAPER_RECEIPT_RE,ppNormReceipt,ppOpenOutage,ppInOutage,ppOutageBlockers,ppReceipts,type PaperOutage,type PaperShift,PAPER_MAX_LINES,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_BAND_PAISE,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
   type PaperCode,type PaperInvoice,type PaperLine,type PaperRecipient} from '../../../domain/streams/paper-invoice';
 
 export function ppFail(code:ErrorCode,reason:PaperCode,msg?:string,extra?:Record<string,unknown>):never{throw Object.assign(new HccError(code,msg??PAPER_TEXT[reason]),{details:{reason,...extra}});}
@@ -28,6 +31,12 @@ const isOwner=(s:State,uid:string)=>s.users.find(u=>u.id===uid)?.role==='Owner';
 export const ppConfirms=(s:State,uid:string)=>authorize(s,uid,'PERM-APR-001',{amount:0}).decision==='allow';
 const reasonOf=(raw:unknown,code:PaperCode='PAPER_REASON')=>{const r=txt(raw);if(r.length<PAPER_MIN_REASON||r.length>PAPER_MAX_REASON)ppFail('VALIDATION',code);return r;};
 
+/** Lane 4 (design 4.2 PAPER_NOT_OUTAGE): once the property has recorded any outage (CC-01), a paper document needs an outage that is not closed and covers its date. With no outage on record nothing changes (so the lanes 1-2 behaviour stands). */
+export function needOutage(s:State,date:string):void{
+  if(!(s.paperX?.outages?.length))return;
+  const o=ppOpenOutage(s);
+  if(!o||date<o.startDate||date>(o.restoredDate??s.date))ppFail('INVALID_TRANSITION','PAPER_NOT_OUTAGE');
+}
 /** Every number of the property that a paper number may not equal (any series, any stay or folio). */
 function numberInUse(s:State,no:string,except?:Booking):boolean{
   for(const b of s.bookings){
@@ -39,7 +48,7 @@ function numberInUse(s:State,no:string,except?:Booking):boolean{
 /** The typed number, checked against the pattern of the manual series, the financial year of the date, the books and the cancelled numbers. Returns the normalised number. */
 export function ppCheckNumber(s:State,raw:unknown,date:string,except?:Booking):string{
   const no=ppNorm(raw),prefix=ppPrefix(s,date),p=ppParse(prefix,no);
-  if(!p||no.length>PAPER_NO_MAX)ppFail('VALIDATION','PAPER_NO_FORMAT',`${PAPER_TEXT.PAPER_NO_FORMAT} The prefix is ${prefix}; the whole number is at most ${PAPER_NO_MAX} characters.`);
+  if(!p||no.length>PAPER_NO_MAX)ppFail('VALIDATION','PAPER_NO_FORMAT',`${PAPER_TEXT.PAPER_NO_FORMAT} The prefix is ${prefix}; the whole number is at most ${PAPER_NO_MAX} characters. Add a manual-series row with a shorter prefix (Master configuration › Numbering series), or shorten the tax-invoice prefix.`);
   if(p.fy!==fdmFyCode(date))ppFail('VALIDATION','PAPER_NO_FY');
   if(p.seq<1)ppFail('VALIDATION','PAPER_NO_FORMAT');
   if(numberInUse(s,no,except))ppFail('INVALID_TRANSITION','PAPER_NO_DUPLICATE',`${PAPER_TEXT.PAPER_NO_DUPLICATE} ${no} is held by ${[...s.bookings].find(b=>b!==except&&(b.paperInvoice?.no===no||b.invoiceNo===no))?.id??'another document'}.`);
@@ -85,6 +94,7 @@ export function ppBuild(k:Kit,x:Booking,raw:unknown,mode:'checkout'|'standalone'
   if(x.paperInvoice)ppFail('INVALID_TRANSITION',x.paperInvoice.status==='Pending'?'PAPER_PENDING':'PAPER_STATUS');
   if(mode==='standalone'&&!(x.status==='Departed'&&!x.invoiceNo&&x.paperInvoiceNeeded))ppFail('INVALID_TRANSITION','PAPER_STATUS');
   const date=checkDate(s,o.date,mode==='standalone');
+  needOutage(s,date);
   // D4: a bill is issued at check-out: the paper date is the day the guest left (the business date at check-out; for a later entry the day recorded at check-out)
   if(mode==='checkout'?date!==s.date:date!==x.paperInvoiceNeeded)ppFail('VALIDATION','PAPER_DATE_STAY');
   const no=ppCheckNumber(s,o.no,date,x);
@@ -210,4 +220,110 @@ const RELEASE:Handler=k=>{
   ppSlice(s).log.push({no:x.invoiceNo,action:'released',by:uid,at:s.clock,reason});
   return `${x.id} · not a paper bill: system tax invoice ${x.invoiceNo} issued (${reason})`;
 };
-export const handlers:Record<string,Handler>={PAPER_INVOICE_ENTER:ENTER,PAPER_INVOICE_CONFIRM:CONFIRM,PAPER_INVOICE_REJECT:REJECT,PAPER_BOOK_RECORD:BOOK,PAPER_NO_CANCEL:CANCEL,PAPER_NO_UNCANCEL:UNCANCEL,PAPER_STAY_RELEASE:RELEASE};
+
+// ───────────────── lane 4: the outage (CC-01) and its re-entry log (CC-03) ─────────────────
+const outageOf=(k:Kit):PaperOutage=>{const o=(k.s.paperX?.outages??[]).find(x=>x.id===k.cmd.id);if(!o)ppFail('NOT_FOUND','PAPER_OUTAGE_STATUS','Outage not found.');return o!;};
+const OUT_OPEN:Handler=k=>{
+  const {s,uid,cmd,id}=k;
+  if(!ppConfirms(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','A Manager or the Owner declares manual mode.');
+  if(ppOpenOutage(s))ppFail('INVALID_TRANSITION','PAPER_OUTAGE_STATUS','An outage is already open: restore and close it first.');
+  const startDate=txt(cmd.startDate)||s.date;if(!isDate(startDate)||startDate>s.date)ppFail('VALIDATION','PAPER_OUTAGE_STATUS','The outage starts on a date up to today (YYYY-MM-DD).');
+  const cause=txt(cmd.cause);if(cause.length<3||cause.length>200)ppFail('VALIDATION','PAPER_REASON','Write what failed (3 to 200 characters).');
+  const prefix=ppPrefix(s,startDate);let firstInvoiceNo:string|undefined;
+  if(txt(cmd.firstInvoiceNo)){firstInvoiceNo=ppNorm(cmd.firstInvoiceNo);if(!ppParse(prefix,firstInvoiceNo)||firstInvoiceNo.length>PAPER_NO_MAX)ppFail('VALIDATION','PAPER_NO_FORMAT');}
+  let firstReceiptNo:string|undefined;if(txt(cmd.firstReceiptNo)){firstReceiptNo=ppNormReceipt(cmd.firstReceiptNo);if(!PAPER_RECEIPT_RE.test(firstReceiptNo))ppFail('VALIDATION','PAPER_RECEIPT_NO');}
+  const ps=ppSlice(s),list=(ps.outages??=[]),serial=Number.isInteger(cmd.serial)&&cmd.serial>0?cmd.serial:(list.reduce((n,o)=>Math.max(n,o.serial),0)+1);
+  const o:PaperOutage={id:id('OUT'),serial,startDate,startTime:/^\d{2}:\d{2}$/.test(txt(cmd.startTime))?txt(cmd.startTime):'',cause,...(firstInvoiceNo?{firstInvoiceNo}:{}),...(firstReceiptNo?{firstReceiptNo}:{}),...(txt(cmd.firstGrcNo)?{firstGrcNo:txt(cmd.firstGrcNo).slice(0,20)}:{}),
+    declaredBy:uid,declaredAt:s.clock,status:'Open',days:[]};
+  list.push(o);ps.log.push({no:'CC-01 Sr.'+serial,action:'outage',by:uid,at:s.clock,reason:'declared'});
+  return `${o.id} · manual mode declared (CC-01 Sr. ${serial}) from ${startDate}`;
+};
+const OUT_RESTORE:Handler=k=>{
+  const {s,uid,cmd}=k;
+  if(!ppConfirms(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','A Manager or the Owner records the restoration.');
+  const o=outageOf(k);if(o.status!=='Open')ppFail('INVALID_TRANSITION','PAPER_OUTAGE_STATUS');
+  const d=txt(cmd.restoredDate)||s.date;if(!isDate(d)||d<o.startDate||d>s.date)ppFail('VALIDATION','PAPER_OUTAGE_STATUS','HCC was restored on a date from the outage start up to today (YYYY-MM-DD).');
+  o.status='Restored';o.restoredDate=d;o.restoredTime=/^\d{2}:\d{2}$/.test(txt(cmd.restoredTime))?txt(cmd.restoredTime):'';o.restoreNote=txt(cmd.note).slice(0,200);o.restoredBy=uid;
+  ppSlice(s).log.push({no:'CC-01 Sr.'+o.serial,action:'outage',by:uid,at:s.clock,reason:'restored'});
+  return `${o.id} · restored ${d}${o.restoredTime?' '+o.restoredTime:''}; re-entry within 24 hours`;
+};
+const OUT_DAY:Handler=k=>{
+  const {s,uid,cmd}=k;
+  if(!ppConfirms(s,uid)&&!can(s,uid,'billing'))ppFail('FORBIDDEN','PAPER_APPROVER');
+  const o=outageOf(k);if(o.status==='Closed')ppFail('INVALID_TRANSITION','PAPER_OUTAGE_STATUS');
+  const date=txt(cmd.date);if(!isDate(date)||date<o.startDate||date>(o.restoredDate??s.date))ppFail('VALIDATION','PAPER_OUTAGE_STATUS','The day is inside the outage.');
+  for(const f of ['invoiceCount','invoiceTotal','collections'])if(!isInt(cmd[f])||(cmd[f] as number)<0||(cmd[f] as number)>1_000_000_000)ppFail('VALIDATION','PAPER_OUTAGE_STATUS','Type the FO-23 figures of the day as whole numbers (paise for money).');
+  const day={date,invoiceCount:cmd.invoiceCount as number,invoiceTotal:cmd.invoiceTotal as number,collections:cmd.collections as number};
+  o.days=[...o.days.filter(x=>x.date!==date),day].sort((a,b)=>a.date<b.date?-1:1);
+  return `${o.id} · FO-23 of ${date}: ${day.invoiceCount} invoices, ${money(day.invoiceTotal)}, collections ${money(day.collections)}`;
+};
+const OUT_CLOSE:Handler=k=>{
+  const {s,uid,cmd}=k;
+  if(!ppConfirms(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','A Manager or the Owner closes the outage.');
+  const o=outageOf(k);if(o.status!=='Restored')ppFail('INVALID_TRANSITION','PAPER_OUTAGE_STATUS','Record the restoration before closing the outage.');
+  const b=ppOutageBlockers(s,o);
+  if(b.hard.length)ppFail('INVALID_TRANSITION','PAPER_OUTAGE_OPEN_ITEMS',`The outage cannot be closed yet: ${b.hard.slice(0,5).join('; ')}${b.hard.length>5?` … (${b.hard.length} items)`:''}.`,{items:b.hard});
+  let reason:string|undefined;
+  if(b.totals.length){
+    if(!isOwner(s,uid))ppFail('FORBIDDEN','PAPER_OUTAGE_OPEN_ITEMS',`The day totals differ from the paper: ${b.totals.join('; ')}. Only the Owner can close with the difference explained.`,{items:b.totals});
+    reason=reasonOf(cmd.reason);
+  }
+  o.status='Closed';o.closedBy=uid;o.closedAt=s.clock;if(reason)o.closeReason=reason;
+  if(isOwner(s,uid)){o.countersignedBy=uid;o.countersignedAt=s.clock;}
+  ppSlice(s).log.push({no:'CC-01 Sr.'+o.serial,action:'outage',by:uid,at:s.clock,reason:reason??'closed'});
+  return `${o.id} · outage closed${reason?` with the difference explained (${reason})`:''}${o.countersignedBy?' and countersigned':'; the Owner countersigns'}`;
+};
+const OUT_COUNTERSIGN:Handler=k=>{
+  const {s,uid}=k;
+  if(!isOwner(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','Only the Owner countersigns the closed outage.');
+  const o=outageOf(k);if(o.status!=='Closed'||o.countersignedBy)ppFail('INVALID_TRANSITION','PAPER_OUTAGE_STATUS');
+  o.countersignedBy=uid;o.countersignedAt=s.clock;return `${o.id} · countersigned`;
+};
+
+// ───────────────── lane 3: paper receipts (FO-09) and paper shifts (FO-10) ─────────────────
+const RECEIPT:Handler=k=>{
+  const {s,uid,cmd,req,b,open,positive,id}=k;
+  req('payments');const x=b();open();positive(cmd.amount);
+  if(x.status!=='In house'&&x.status!=='Confirmed')ppFail('INVALID_TRANSITION','PAPER_RECEIPT_STAY');
+  const date=checkDate(s,cmd.date,true);needOutage(s,date);
+  const no=ppNormReceipt(cmd.no);if(!PAPER_RECEIPT_RE.test(no))ppFail('VALIDATION','PAPER_RECEIPT_NO');
+  if(ppReceipts(s).some(({r})=>r.paperNo===no))ppFail('INVALID_TRANSITION','PAPER_RECEIPT_DUP',`${PAPER_TEXT.PAPER_RECEIPT_DUP} ${no} is on another receipt.`);
+  const kind=cmd.kind==='deposit'?'deposit':'payment';
+  const row=mnyMethodFor(s,cmd.method,'frontdesk');if(!row)k.fail('VALIDATION','Select a payment method.');
+  if(row!.needsReference&&!txt(cmd.reference))k.fail('VALIDATION','Enter the transaction reference or UTR written on the receipt.');
+  x.receipts.push({id:id('RCPT'),amount:cmd.amount,method:row!.name,date,kind,reference:txt(cmd.reference)||no,actor:uid,paperNo:no,paperDate:date});
+  ppSlice(s).log.push({no,action:'receipt',by:uid,at:s.clock});x.version++;
+  return `${x.id} · paper receipt ${no} · ${money(cmd.amount)} · ${row!.name} · dated ${date}`;
+};
+const SHIFT:Handler=k=>{
+  const {s,uid,cmd,req,open,id}=k;
+  req('payments');open();
+  const date=checkDate(s,cmd.date,true);needOutage(s,date);
+  const name=cmd.shift as PaperShift['shift'];if(!['Morning','Evening','Night'].includes(name))ppFail('VALIDATION','PAPER_SHIFT');
+  const ps=ppSlice(s),list=(ps.shifts??=[]);
+  if(list.some(x=>x.date===date&&x.shift===name))ppFail('INVALID_TRANSITION','PAPER_SHIFT','This paper shift is already entered.');
+  const ints=['opening','handover','counted'].every(f=>isInt(cmd[f])&&(cmd[f] as number)>=0&&(cmd[f] as number)<=1_000_000_000);
+  if(!ints)ppFail('VALIDATION','PAPER_SHIFT');
+  const nos=(Array.isArray(cmd.receiptNos)?cmd.receiptNos:[]).map(ppNormReceipt),onShift=new Set(list.flatMap(x=>x.receiptNos));
+  if(new Set(nos).size!==nos.length)ppFail('VALIDATION','PAPER_SHIFT');
+  let cash=0;
+  for(const no of nos){
+    const f=ppReceipts(s).find(({r})=>r.paperNo===no);
+    if(!f||!mnyIsDrawer(s,f.r.method)||(f.r.paperDate??f.r.date)!==date||onShift.has(no))ppFail('VALIDATION','PAPER_SHIFT',`${PAPER_TEXT.PAPER_SHIFT} ${no} is not a cash paper receipt of ${date} still on no shift.`);
+    cash+=f!.r.kind==='refund'||f!.r.kind==='deposit-return'?-f!.r.amount:f!.r.amount;
+  }
+  const outs=(Array.isArray(cmd.paidOuts)?cmd.paidOuts:[]).map((p:Record<string,unknown>)=>({no:txt(p?.no).slice(0,20),purpose:txt(p?.purpose).slice(0,80),amount:p?.amount as number}));
+  if(outs.some(p=>!isInt(p.amount)||p.amount<0))ppFail('VALIDATION','PAPER_SHIFT');
+  const expected=(cmd.opening as number)+cash-outs.reduce((n,p)=>n+p.amount,0)-(cmd.handover as number),difference=(cmd.counted as number)-expected;
+  let differenceReason:string|undefined;
+  if(difference!==0){
+    differenceReason=txt(cmd.differenceReason);
+    if(differenceReason.length<PAPER_MIN_REASON||differenceReason.length>PAPER_MAX_REASON)ppFail('VALIDATION','PAPER_SHIFT_DIFF',`${PAPER_TEXT.PAPER_SHIFT_DIFF} Book ${money(expected)}, counted ${money(cmd.counted as number)}.`);
+    if(Math.abs(difference)>SHIFT_MANAGER_DIFF_LIMIT&&!isOwner(s,uid))ppFail('FORBIDDEN','PAPER_SHIFT_DIFF');
+  }
+  const sh:PaperShift={id:id('PSH'),date,shift:name,from:txt(cmd.from).slice(0,5),to:txt(cmd.to).slice(0,5),cashier:txt(cmd.cashier).slice(0,60)||uid,opening:cmd.opening,receiptNos:nos,paidOuts:outs,handover:cmd.handover,counted:cmd.counted,expected,difference,...(differenceReason?{differenceReason}:{}),enteredBy:uid,enteredAt:s.clock};
+  list.push(sh);ps.log.push({no:sh.id,action:'shift',by:uid,at:s.clock});
+  return `${sh.id} · paper shift ${name} ${date}: book ${money(expected)}, counted ${money(sh.counted)}${difference?` · difference ${money(difference)}`:''}`;
+};
+void ppInOutage;
+export const handlers:Record<string,Handler>={PAPER_INVOICE_ENTER:ENTER,PAPER_INVOICE_CONFIRM:CONFIRM,PAPER_INVOICE_REJECT:REJECT,PAPER_BOOK_RECORD:BOOK,PAPER_NO_CANCEL:CANCEL,PAPER_NO_UNCANCEL:UNCANCEL,PAPER_STAY_RELEASE:RELEASE,PAPER_OUTAGE_OPEN:OUT_OPEN,PAPER_OUTAGE_RESTORE:OUT_RESTORE,PAPER_OUTAGE_DAY:OUT_DAY,PAPER_OUTAGE_CLOSE:OUT_CLOSE,PAPER_OUTAGE_COUNTERSIGN:OUT_COUNTERSIGN,PAPER_RECEIPT_ENTER:RECEIPT,PAPER_SHIFT_ENTER:SHIFT};
