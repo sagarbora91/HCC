@@ -52,6 +52,32 @@ export async function register({test,M,assert}){
     assert.equal(sm.fy.roomRevenue-before.roomRevenue,200000);
   });
 
+  test('[TN1-ZERO] A4: a comped night that was already posted and a room night moved between folios are counted once, as the server pack counts them',()=>{
+    // server (SqlStudyPackFacts.NightsSql excludes reversed_by_charge_id): comp-after-posting = 1 night slept, 0 charged, Rs 0; moved night = 1 slept, 1 charged, Rs 4,500
+    const night=(s,id)=>bk(s,id).lines.filter(l=>l.kind==='room'&&!l.reversalOf)[0];
+    // (a) comp after posting
+    let s=execute(seed(),'owner',{type:'BOOK',guest:'Comp After Posting (fictional)',room:'106',arrival:seed().date,departure:addDays(seed().date,1),people:1});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=450000;
+    s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    const d=night(s,id).date,empty=sm=>({n:sm.fy.roomNights,c:sm.fy.chargedNights,r:sm.fy.roomRevenue});
+    const base=empty(X.packSummary({...s,bookings:s.bookings.filter(b=>b.id!==id)},d,d));
+    const posted=empty(X.packSummary(s,d,d));
+    assert.deepEqual([posted.n-base.n,posted.c-base.c,posted.r-base.r],[1,1,450000],'the posted night counts once');
+    const c=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:"owner's guest"});
+    const comp=empty(X.packSummary(c,d,d));
+    assert.deepEqual([comp.n-base.n,comp.c-base.c,comp.r-base.r],[1,0,0],'prototype = server: slept 1, charged 0, revenue Rs 0 (before the fix 1 / 1 / Rs 4,500: the memo value counted as revenue)');
+    // (b) a room night moved between folios
+    let t=execute(seed(),'owner',{type:'BOOK',guest:'Moved Night (fictional)',room:'105',arrival:seed().date,departure:addDays(seed().date,1),people:1});
+    const mid=t.bookings.at(-1).id;t=structuredClone(t);bk(t,mid).rate=450000;
+    t=execute(t,'owner',{type:'REGISTER',id:mid});t=execute(t,'owner',{type:'CHECKIN',id:mid});
+    t=execute(t,'owner',{type:'SF_FOLIO_OPEN',id:mid,payer:{kind:'guest',name:'Brother (fictional)'},routes:[],reason:'Brother pays what is moved'});
+    t=execute(t,'owner',{type:'POST_NIGHTS',id:mid});
+    const rn=night(t,mid);
+    t=execute(t,'owner',{type:'SF_LINE_MOVE',id:mid,lineId:rn.id,toFolio:'B',reason:'Brother pays the night'});
+    const b0=empty(X.packSummary({...t,bookings:t.bookings.filter(b=>b.id!==mid)},rn.date,rn.date)),b1=empty(X.packSummary(t,rn.date,rn.date));
+    assert.deepEqual([b1.n-b0.n,b1.c-b0.c,b1.r-b0.r],[1,1,450000],'prototype = server: the moved night is one slept, one charged night (before the fix 2 charged, Rs 9,000)');
+  });
+
   test(T+'a swap of the room company plans give-back, open, and the removal of the old folio LAST',()=>{
     const {s,id,y}=stay();
     const plan=R.mfRoutingPlan(bk(s,id),{room:y,extras:'guest'},'k');
@@ -70,6 +96,18 @@ export async function register({test,M,assert}){
     for(const u of undo)s=execute(s,'reception',u);
     assert.deepEqual([folioB(s,id).routes,folioB(s,id).capPerNight,!!folioB(s,id).removedAt],[['room'],200000,false]);
     assert.deepEqual(R.mfRoutingPlan(bk(s,id),{room:R.mfCurrentRouting(bk(s,id)).room,extras:'guest'},'k2'),[],'the booking is back to its old routing: nothing left to change');
+  });
+
+  test(T+'A6: when only the final folio removal fails, the routing already succeeded and the undo is skipped (a failure of the give-back step is still undone)',()=>{
+    let {s,id}=stay();
+    const before=bk(s,id),plan=R.mfRoutingPlan(before,{room:'guest',extras:'guest'},'k');      // the company gives the room back to the guest: give-back, then the removal
+    assert.deepEqual(plan.map(c=>c.type),['SF_ROUTE_SET','SF_FOLIO_REMOVE']);
+    s=execute(s,'reception',plan[0]);                                                          // step 1 ran; step 2 (the removal, index 1) failed
+    assert.deepEqual(R.mfRoutingUndo(before,plan,1,bk(s,id)),[],'nothing is put back: the room stays with the guest, as the save intended');
+    assert.equal(R.mfRoutingUndo(before,plan,2,bk(s,id)).length,0,'out of range (every step ran): nothing');
+    // control: the same plan with a failure of the give-back itself (nothing ran yet) restores nothing either; a failed step AFTER the give-back that is not a removal would restore
+    const plan2=[plan[0],{...plan[0],key:'k2'}];
+    assert.equal(R.mfRoutingUndo(before,plan2,1,bk(s,id)).length,1,'a failed non-removal step after the give-back still puts the cap back');
   });
 
   test(T+'nothing to undo when the failing step is the first, when the room already went to someone else, or when the folio had no cap',()=>{

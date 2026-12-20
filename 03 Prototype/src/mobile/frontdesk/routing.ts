@@ -85,11 +85,11 @@ export function mfRoutingPlan(b:Booking,want:MfRouting,key:string,reason='Set at
  * TN1 (note 12, R2): a save of the "who pays" card sends its steps one by one. When step `failedAt` fails, an earlier give-back that cleared the cap of the folio holding the room (it must: a folio without
  * the room cannot keep a cap) would leave that folio without its cap, to be typed again. This returns the commands that put such a folio back (its routes and its cap, one SF_ROUTE_SET each, latest first),
  * but only while nobody else holds the room (`now` = the booking as it stands after the failure); when a later step already gave the room to someone else the old cap legitimately ended.
- * `before` = the booking the plan was made from. The steps that opened or removed folios are not undone (nothing is lost by them; removals come last).
+ * A failed folio removal is never undone (the routing it follows already succeeded). `before` = the booking the plan was made from. The steps that opened or removed folios are not undone (nothing is lost by them; removals come last).
  */
 export function mfRoutingUndo(before:Booking,cmds:Command[],failedAt:number,now:Booking|undefined):Command[]{
   const out:Command[]=[];
-  if(!now)return out;
+  if(!now||cmds[failedAt]?.type==='SF_FOLIO_REMOVE')return out; // TN1 A6: when only the last step (a folio removal) failed, the routing itself fully succeeded: nothing to put back
   const holder=(x:Booking)=>sfFolios(x).find(f=>f.id!==SF_PRIMARY&&!f.removedAt&&f.routes.includes('room'));
   for(let i=Math.min(failedAt,cmds.length)-1;i>=0;i--){
     const c=cmds[i];
