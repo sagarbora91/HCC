@@ -128,7 +128,80 @@ public sealed class AnalyticsInputSqlFixture : IAsyncLifetime
         await Snap(corRoom, "room", 500, 2500);
         var crLaundry = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({fC}, 'correction', '2026-11-04', N'Credit note CRN/1 · laundry', -30000, 1800, -5400);");
         await Snap(crLaundry, "laundry", 1800, -5400);
+
+        // TN1 fix A2: credit lines are filed under the KIND of the charge they credit. Three stays of one property (fictional), every credit / replacement line carries GST category 'room' (as production
+        // writes it for a late check-out and a folio discount) and is linked as production links it (ivc.credit_note_line.folio_charge_id; the revision invoice line's source_line_id).
+        D = (int)await IdAsync("INSERT inv.property(code, name, time_zone, business_date) OUTPUT INSERTED.property_id VALUES ('AND', N'Analytics credit kind test (fictional)', 'Asia/Kolkata', '2026-11-05');");
+        var ddlx = await IdAsync($"INSERT inv.room_type(property_id, code, max_occupancy, name) OUTPUT INSERTED.room_type_id VALUES ({D}, 'DDLX', 2, N'Deluxe');");
+        var rd = await IdAsync($"INSERT inv.room(property_id, room_no, room_type_id) OUTPUT INSERTED.room_id VALUES ({D}, '501', {ddlx});");
+        await Db.ExecAsync($"INSERT ivc.series(property_id, fy_code, doc_type, prefix, last_seq, created_utc) VALUES ({D}, '2627', 'INV', 'DI', 20, '2026-10-01'), ({D}, '2627', 'CRN', 'DC', 20, '2026-10-01');");
+        var userId = 1L; // issued_by / approved_by carry no foreign key
+        long seqNo = 0;
+        async Task<long> StayD(string pub)
+        {
+            var res = await IdAsync($"""
+                INSERT inv.reservation(property_id, public_no, guest_name, arrival, departure, status, room_id, room_type_id, adults, children, nightly_rate_paise)
+                OUTPUT INSERTED.reservation_id VALUES ({D}, '{pub}', N'Guest {pub} (fictional)', '2026-11-01', '2026-11-02', 'Departed', {rd}, {ddlx}, 2, 0, 300000);
+                """);
+            return await IdAsync($"INSERT bill.folio(reservation_id) OUTPUT INSERTED.folio_id VALUES ({res});");
+        }
+        async Task<long> Charge(long folio, string kind, string label, long amount, long tax, string category, long? reverses = null)
+        {
+            var id = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise{(reverses is null ? "" : ", reverses_charge_id")}) OUTPUT INSERTED.charge_id VALUES ({folio}, '{kind}', '2026-11-01', N'{label}', {amount}, 500, {tax}{(reverses is null ? "" : ", " + reverses)});");
+            await Snap(id, category, 500, tax);
+            return id;
+        }
+        async Task<long> Invoice(long folio, string pub, int revision, params (long charge, string kind, long taxable)[] lines)
+        {
+            seqNo++;
+            var inv = await IdAsync($"""
+                INSERT ivc.invoice(property_id, doc_type, invoice_no, fy_code, seq, invoice_date, source_kind, source_id, source_ref, supply_type, place_of_supply, supplier_name, supplier_gstin, supplier_state, inter_state,
+                                   taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, amount_words, issued_by, issued_utc, revision)
+                OUTPUT INSERTED.invoice_id VALUES ({D}, 'INV', 'DI/{seqNo}', '2627', {seqNo}, '2026-11-02', 'folio', {folio}, N'{pub}', 'B2C', '27', N'Test Hotel', '27AAAAA0000A1Z5', '27', 0, 0, 0, 0, 0, 0, N'x', {userId}, '2026-11-02', {revision});
+                """);
+            var no = 0;
+            foreach (var (charge, kind, taxable) in lines)
+                await Db.ExecAsync($"INSERT ivc.invoice_line(invoice_id, line_no, source_line_id, kind, service_date, description, category, sac, taxable_paise, tax_bps, tax_paise, cgst_paise, sgst_paise, igst_paise) VALUES ({inv}, {++no}, {charge}, '{kind}', '2026-11-01', N'line', 'room', '996311', {taxable}, 500, 0, 0, 0, 0);");
+            return inv;
+        }
+        async Task CreditNote(long invoice, params (int invoiceLine, long charge)[] lines)
+        {
+            seqNo++;
+            var req = await IdAsync($"INSERT ivc.credit_note_request(property_id, invoice_id, mode, reason, status, direct, requested_by, requested_utc, expires_utc, decided_by, decided_utc) OUTPUT INSERTED.request_id VALUES ({D}, {invoice}, 'full', N'x', 'Issued', 1, {userId}, '2026-11-03', '2026-11-04', {userId}, '2026-11-03');");
+            var cn = await IdAsync($"INSERT ivc.credit_note(property_id, credit_note_no, fy_code, seq, note_date, invoice_id, request_id, mode, reason, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, amount_words, issued_by, approved_by, issued_utc) OUTPUT INSERTED.credit_note_id VALUES ({D}, 'DC/{seqNo}', '2627', {seqNo}, '2026-11-03', {invoice}, {req}, 'full', N'x', 0, 0, 0, 0, 0, N'x', {userId}, {userId}, '2026-11-03');");
+            var n = 0;
+            foreach (var (il, charge) in lines)
+                await Db.ExecAsync($"INSERT ivc.credit_note_line(credit_note_id, line_no, invoice_id, invoice_line_no, category, sac, taxable_paise, tax_bps, tax_paise, cgst_paise, sgst_paise, igst_paise, folio_charge_id) VALUES ({cn}, {++n}, {invoice}, {il}, 'room', '996311', 0, 500, 0, 0, 0, 0, {charge});");
+        }
+
+        // D-1: one night Rs 3,000 + a late check-out Rs 1,000 (kind service, category room); the owner credits the late check-out in full
+        var d1 = await StayD("T-D1");
+        var d1Room = await Charge(d1, "room", "Room night", 300000, 15000, "room");
+        var d1Late = await Charge(d1, "service", "Late check-out", 100000, 5000, "room");
+        var inv1 = await Invoice(d1, "T-D1", 1, (d1Room, "room", 300000), (d1Late, "service", 100000));
+        var d1Cr = await Charge(d1, "correction", "Credit note DC/1 - late check-out", -100000, -5000, "room");
+        await CreditNote(inv1, (2, d1Cr));
+        // D-2: one night Rs 3,000 with a folio discount Rs 500 (kind discount, category room); a full credit note credits both lines (the bill nets to Rs 0)
+        var d2 = await StayD("T-D2");
+        var d2Room = await Charge(d2, "room", "Room night", 300000, 15000, "room");
+        var d2Disc = await Charge(d2, "discount", "Discount", -50000, -2500, "room");
+        var inv2 = await Invoice(d2, "T-D2", 1, (d2Room, "room", 300000), (d2Disc, "discount", -50000));
+        var d2CrRoom = await Charge(d2, "correction", "Credit note - room", -300000, -15000, "room");
+        var d2CrDisc = await Charge(d2, "correction", "Credit note - discount", 50000, 2500, "room");
+        await CreditNote(inv2, (1, d2CrRoom), (2, d2CrDisc));
+        // D-3: a bill correction of the late check-out: credit -Rs 1,000 (linked), replacement +Rs 1,200 (on the revision invoice's service line)
+        var d3 = await StayD("T-D3");
+        var d3Room = await Charge(d3, "room", "Room night", 300000, 15000, "room");
+        var d3Late = await Charge(d3, "service", "Late check-out", 100000, 5000, "room");
+        var inv3 = await Invoice(d3, "T-D3", 1, (d3Room, "room", 300000), (d3Late, "service", 100000));
+        var d3Cr = await Charge(d3, "correction", "Credit note - late check-out", -100000, -5000, "room");
+        await CreditNote(inv3, (2, d3Cr));
+        var d3New = await Charge(d3, "correction", "Bill correction 1 - Late check-out", 120000, 6000, "room");
+        await Invoice(d3, "T-D3", 2, (d3Room, "room", 300000), (d3New, "service", 120000));
     }
+
+    /// <summary>TN1 fix A2: the credit-kind property (late check-out credit, discount credit, bill correction of a service line).</summary>
+    public int D { get; private set; }
 
     /// <summary>TN1: the credit-note property (one stay, two room nights, one meal, credit-note and bill-correction lines).</summary>
     public int C { get; private set; }
@@ -234,6 +307,22 @@ public sealed class AnalyticsInputSqlTests(AnalyticsInputSqlFixture f) : IClassF
         Assert.Equal(("B-T-C", 550000L, 80000L, -30000L, 0L), (b.Id, b.RoomChargePaise, b.FnbPaise, b.OtherPaise, b.DiscountPaise));
         Assert.Equal(2, b.ChargedNights);                                                // a credit note reverses no night, a corrected line replaces one: still two charged nights
         Assert.Equal(550000L + 80000L - 30000L, b.RoomChargePaise + b.FnbPaise + b.OtherPaise); // the bill's net is unchanged by where the lines are filed
+    }
+
+    [Fact]
+    public async Task TN1_A2_credit_lines_are_filed_under_the_kind_of_the_charge_they_credit_not_the_gst_category()
+    {
+        var inp = await new SqlAnalyticsInputSource(f.Db.Platform).LoadAsync(f.D, new DateOnly(2026, 12, 31), Ct);
+        // D-1: night Rs 3,000 + late check-out Rs 1,000, the late check-out credited in full: room stays 3,000 (was 2,000), other nets to 0 (was 1,000)
+        var b1 = inp.Bills.Single(x => x.Id == "B-T-D1");
+        Assert.Equal((300000L, 0L, 0L, 0L), (b1.RoomChargePaise, b1.FnbPaise, b1.OtherPaise, b1.DiscountPaise));
+        // D-2: Rs 3,000 night, Rs 500 discount, full credit: every column nets to 0 (was room +500, discount -500)
+        var b2 = inp.Bills.Single(x => x.Id == "B-T-D2");
+        Assert.Equal((0L, 0L, 0L, 0L), (b2.RoomChargePaise, b2.FnbPaise, b2.OtherPaise, b2.DiscountPaise));
+        // D-3: the late check-out corrected from Rs 1,000 to Rs 1,200: room 3,000, other 1,200 (the replacement line is filed under the service line it replaces)
+        var b3 = inp.Bills.Single(x => x.Id == "B-T-D3");
+        Assert.Equal((300000L, 0L, 120000L, 0L), (b3.RoomChargePaise, b3.FnbPaise, b3.OtherPaise, b3.DiscountPaise));
+        Assert.Equal(1, b1.ChargedNights);
     }
 
     [Fact]
