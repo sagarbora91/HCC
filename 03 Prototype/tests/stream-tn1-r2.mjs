@@ -84,14 +84,20 @@ export async function register({test,M,assert}){
     assert.equal(p2[0].capPerNight,undefined);assert.deepEqual(R.mfRoutingUndo(b2,p2,1,b2),[]);
   });
 
-  test('[TN1-PM] payment-method lookup: every current spelling (name, code, name ignoring case) wins over another row\u2019s earlier name',()=>{
+  test('[TN1-PM] payment-method lookup order: current name, earlier names, code, name ignoring case (trimmed like the server)',()=>{
     const row=(id,code,name,sortOrder)=>({id,code,name,sortOrder,active:true,kind:'upi',settlesTo:M.MNY_BANK,needsReference:true,usableAt:['frontdesk'],ledger:'1010'});
+    const hist=(id,rowId,code,old,nw)=>({id,master:'paymentMethods',rowId,code,field:'name',old,new:nw,by:'owner',at:'2026-10-21T10:00'});
     const s={...seed(),mastersX:{rows:{paymentMethods:[row('pm-qr','QR','UPI QR',10),row('pm-wal','WAL2','wallet',20),row('pm-cnt','COUNTER','Counter',30)]},
-      history:[{id:'h1',master:'paymentMethods',rowId:'pm-qr',code:'QR',field:'name',old:'Wallet',new:'UPI QR',by:'owner',at:'2026-10-21T10:00'},
-        {id:'h2',master:'paymentMethods',rowId:'pm-qr',code:'QR',field:'name',old:'Counter UPI',new:'UPI QR',by:'owner',at:'2026-10-21T10:01'}]}};
-    assert.equal(M.mnyMethod(s,'Wallet').id,'pm-wal','the current name ignoring case, before the earlier name of another row');
+      history:[hist('h1','pm-qr','QR','Wallet','UPI QR'),hist('h2','pm-qr','QR','Counter UPI','UPI QR')]}};
+    assert.equal(M.mnyMethod(s,'Wallet').id,'pm-qr','an earlier name beats the case-different current name of another row');
+    assert.equal(M.mnyMethod(s,'wallet').id,'pm-wal','the exact current name wins for its own receipts');
     assert.equal(M.mnyMethod(s,'counter').id,'pm-cnt');
-    assert.equal(M.mnyMethod(s,'Counter UPI').id,'pm-qr','an earlier name still resolves when no current spelling matches');
+    assert.equal(M.mnyMethod(s,'Counter UPI').id,'pm-qr');
+    assert.equal(M.mnyMethod(s,'  Counter UPI ').id,'pm-qr','A10: trimmed on every step');
     assert.equal(M.mnyMethod(s,'WAL2').id,'pm-wal');
+    // CU-PAY-B example: an earlier name beats another row's code
+    const s2={...seed(),mastersX:{rows:{paymentMethods:[row('pm-a','PAYTM','Paytm',10),row('pm-b','WALLET','Wallet Pay',20)]},history:[hist('h3','pm-a','PAYTM','Wallet','Paytm')]}};
+    assert.equal(M.mnyMethod(s2,'Wallet').id,'pm-a');
+    assert.equal(M.mnyMethod(s2,'WALLET').id,'pm-b','no earlier name matches: the code');
   });
 }

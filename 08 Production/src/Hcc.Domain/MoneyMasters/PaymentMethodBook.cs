@@ -51,8 +51,8 @@ public static class PaymentMethodBook
     public static IReadOnlyList<TenderMethod> Effective(IReadOnlyList<TenderMethod>? stored) => stored is { Count: > 0 } ? stored : Defaults;
 
     /// <summary>
-    /// Row of a value. TN1 (CU leftover): every CURRENT spelling is tried before any earlier name: the name, the code, the name ignoring case; only then an earlier name of a row
-    /// (rename history), so a row that took over a spelling (a new row named "wallet") is never shadowed by another row's old name (retired rows resolve too).
+    /// Row of a value (the audited order, CU-PAY-B note 3 / TN1 A1): the current name (exact), then an earlier name of a row (rename history), then the code, then the name ignoring case.
+    /// Stored values are always names, so a value equal to a row's current or earlier name belongs to that row even when another row's code or case-different name looks the same (retired rows resolve too).
     /// </summary>
     public static TenderMethod? Find(IReadOnlyList<TenderMethod> methods, string? value)
     {
@@ -60,9 +60,9 @@ public static class PaymentMethodBook
         var t = (value ?? string.Empty).Trim();
         if (t.Length == 0) return null;
         return methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.Ordinal))
+            ?? methods.FirstOrDefault(m => m.FormerNames is { Count: > 0 } f && f.Contains(t, StringComparer.Ordinal))
             ?? methods.FirstOrDefault(m => string.Equals(m.Code, t.ToUpperInvariant(), StringComparison.Ordinal))
-            ?? methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.OrdinalIgnoreCase))
-            ?? methods.FirstOrDefault(m => m.FormerNames is { Count: > 0 } f && f.Contains(t, StringComparer.Ordinal));
+            ?? methods.FirstOrDefault(m => string.Equals(m.Name, t, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>AF2-PAYMETHODS: do two values (e.g. a refund's method and the original receipt's stored method) name the same row?</summary>
