@@ -1,0 +1,17 @@
+/* THM · presentation fixes found by the dark / high-contrast / text-size 1.3 pass of the SF2B and SF3 screens (05 Delivery Evidence/SF3/thm-DONE.md).
+   Tokens and role variables only; sheet order puts it before z-touch.css, so each rule names enough classes to win on specificity. */
+
+/* T-1..T-5 · phone controls under 48 px (phone rule: 48 px targets; text is not shrunk, only the box grows). */
+.m-shell .text-btn.cfg-hublink{min-height:48px}                          /* T-1 Rate back-test: "Rate settings are also in Master configuration" (mobile.css .m-shell .text-btn is 44) */
+.m-shell .dgs-date select{min-height:48px;box-sizing:border-box}          /* T-2 Owner digest: business-date picker */
+.m-shell .mf-strip{grid-template-columns:repeat(7,minmax(48px,1fr))}      /* T-3 PM calendar day strip: 44 px wide cells; the strip already scrolls sideways inside its own panel */
+.m-shell .mf-agenda .btn.small-btn{min-height:48px}                       /* T-3 PM calendar: Book */
+.m-shell .kds-seg button{min-height:48px}                                 /* T-4 Kitchen display: outlet / station chips */
+.m-sheet .seg .btn{min-height:48px}                                       /* T-5 Upgrade / late check-out: the two kind buttons */
+
+/* T-6 · folio lines: "Correct" and "Move" are two bare links in one cell and read as one word ("CorrectMove") in every theme. */
+.folio-table td .text-btn+.text-btn{margin-left:12px}
+
+/* T-7 · Report library: the selected report row is a primary-fill button, but its type label (small.muted, e.g. "money") kept the muted ink:
+   2.96:1 in dark, 1.14:1 in high contrast. The label follows the row's text colour. */
+.rpt-item.on small,.rpt-item.on .muted{color:var(--on-primary)}
