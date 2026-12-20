@@ -26,7 +26,7 @@ export function SfFolioBar({b,folio,mobile}:{b:Booking;folio:string;mobile?:bool
   const f=sfFolios(b).find(x=>x.id===folio);
   return <div className={'sf-bar'+(mobile?' mm-meta':'')}>
     {sfIsSplit(b)&&f&&<p className="folio-company"><Building2 size={14}/>Folio {f.id} is paid by {f.id===SF_PRIMARY?b.guest:f.payer.name}{f.payer.gstin?` · GSTIN ${f.payer.gstin}`:''} · {f.invoiceNo?`invoice ${f.invoiceNo}`:f.routes.length?`new ${f.routes.map(c=>c==='room'?'room charges':'extras').join(' and ')} post here`:'no new postings routed here'}{sfCapLine(f)}{sfCompanyLimitLine(s,b,f)}</p>}
-    {active&&act('billing',()=>open({type:'sf-split',id:b.id}),sfIsSplit(b)?'Split bill / routing':'Split bill',mobile?'btn':'text-btn')}
+    {active&&act('billing',()=>open({type:'sf-split',id:b.id}),sfIsSplit(b)?'Split bill / routing':'Split bill',mobile?'btn':'btn small-btn')}
   </div>;
 }
 
