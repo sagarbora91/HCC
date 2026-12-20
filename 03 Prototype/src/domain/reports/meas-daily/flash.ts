@@ -20,7 +20,7 @@ export type FlashKpi={kpi:string;unit:'pct'|'amt'|'cnt';actual:number|null;targe
 // F12-MEAS2-A · M5 (contract §9.2): ADR = room charge before GST / charged nights = live room lines of the night above zero (zero-rate and complimentary
 // nights do not lower it). Live = neither a reversal nor reversed (server: reverses_charge_id / reversed_by_charge_id both null), so a rate re-post
 // counts the new line only. L8: last year = the same calendar date (sameDateLastYear).
-export const FLASH_BASIS='One business date. Occupancy = rooms slept / rooms in service; ADR = room charge before GST / charged nights (nights with a room charge above zero); RevPAR = room charge / rooms in service. Targets are meas.target.* (budget); last year = the same calendar date one year earlier (29 Feb compares with 28 Feb). Exception: a KPI with a target more than 10 % below it. Comps are pending DEC-266.';
+export const FLASH_BASIS='One business date. Occupancy = rooms slept / rooms in service; ADR = room charge before GST / charged nights (nights with a room charge above zero); RevPAR = room charge / rooms in service. Targets are meas.target.* (budget); last year = the same calendar date one year earlier (29 Feb compares with 28 Feb). Exception: a KPI with a target more than 10 % below it. Comps = rooms that slept free that night: a complimentary night is posted (a live room line of Rs 0 carrying the approved stay-complimentary memo; DEC-266).';
 function dayFigures(s:State,d:string){
   const stays=reportStaysOn(s,d),sell=reportSellableOn(s,d).length;
   let roomRev=0,charged=0;
@@ -41,7 +41,7 @@ export function flashKpis(s:State,date:string):FlashKpi[]{
   const arrivals=(d:string)=>s.bookings.filter(b=>live(b)&&b.arrival===d).length;
   const departures=(d:string)=>s.bookings.filter(b=>(b.status==='Departed'||b.status==='In house')&&b.departure===d).length;
   const noShows=(d:string)=>s.bookings.filter(b=>b.status==='No show'&&b.arrival===d).length;
-  const comps=(d:string)=>reportStaysOn(s,d).filter(b=>b.lines.some(l=>l.date===d&&isCompNight(b,l))||(!b.complimentaryLog?.length&&(b as unknown as {complimentary?:unknown}).complimentary)).length; // SF3-C1 (DEC-266): rooms slept free that night (explicit record; the untyped marker of the first MEAS build still counts). The KPI label stays: the manager-flash golden pins it (see DONE: label rename is for the orchestrator)
+  const comps=(d:string)=>reportStaysOn(s,d).filter(b=>b.lines.some(l=>l.date===d&&isCompNight(b,l))).length; // SF3-C1 / TN2: rooms that slept free that night = a posted complimentary night (the free night is the record; the untyped `complimentary` marker of the first MEAS build no longer counts, as on the server)
   const ooo=(d:string)=>s.rooms.filter(r=>rmsOooDuring(r,d,addDays(d,1))).length;
   const out:FlashKpi[]=[
     {kpi:'Occupancy %',unit:'pct',actual:f.occ,target:tOcc??null,last:ly.occ},
@@ -51,7 +51,7 @@ export function flashKpis(s:State,date:string):FlashKpi[]{
     {kpi:'Departures',unit:'cnt',actual:departures(date),target:null,last:departures(ly0)},
     {kpi:'In-house',unit:'cnt',actual:f.occupied,target:null,last:ly.occupied},
     {kpi:'No-shows',unit:'cnt',actual:noShows(date),target:null,last:noShows(ly0)},
-    {kpi:'Comps (pending DEC-266)',unit:'cnt',actual:comps(date),target:null,last:comps(ly0)},
+    {kpi:'Comps',unit:'cnt',actual:comps(date),target:null,last:comps(ly0)},
     {kpi:'OOO',unit:'cnt',actual:ooo(date),target:null,last:ooo(ly0)},
   ];
   for(const k of [7,14,30])out.push({kpi:`Rooms on books +${k}`,unit:'cnt',actual:occOn(s,addDays(date,k)).occ,target:null,last:null});

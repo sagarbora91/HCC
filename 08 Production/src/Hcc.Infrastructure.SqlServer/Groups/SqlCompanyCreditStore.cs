@@ -91,7 +91,7 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
         -- F8-SF-DOMAIN end
         -- SF2B-ESTIMATE (meals20 audit finding 3): the meal-plan line of every night not yet posted, for THIS company folio only: a SEPARATE plan (MAP, AP) while the folio holds `extras`,
         -- a BUNDLED plan (CP) while it holds `room` (routes = highest seq, as above). Nights with a live room line on any folio, or with a plan line already posted (bill.meal_plan_night), are
-        -- not unposted. The price is the dated one (PostMealPlanNights); guests = max(1, adults + children). The GST is taken by the application layer (food rate / room slab of rate + add-on).
+        -- not unposted. TN2 (inventory note 4): a single-folio company stay (folio_id NULL, the whole stay counts) takes the plan lines of every unposted night too, wherever the routes point. The price is the dated one (PostMealPlanNights); guests = max(1, adults + children). The GST is taken by the application layer (food rate / room slab of rate + add-on).
         SELECT n.reservation_id, n.night, ISNULL(pp.amount_paise, 0), CASE WHEN r.adults + r.children < 1 THEN 1 ELSE r.adults + r.children END,
                CASE WHEN m.gst_treatment = 'bundled' THEN 1 ELSE 0 END, n.rate_paise
           FROM @s s
@@ -100,15 +100,15 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
           JOIN bill.reservation_meal_plan rm ON rm.reservation_id = s.reservation_id
           JOIN bill.meal_plan m ON m.meal_plan_id = rm.meal_plan_id
           CROSS APPLY (SELECT TOP (1) p.amount_paise FROM bill.meal_plan_price p WHERE p.meal_plan_id = m.meal_plan_id AND p.effective_from <= n.night ORDER BY p.effective_from DESC) pp
-         WHERE s.folio_id IS NOT NULL AND r.status <> 'Departed' AND pp.amount_paise > 0
+         WHERE r.status <> 'Departed' AND pp.amount_paise > 0
            AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night mn WHERE mn.reservation_id = n.reservation_id AND mn.service_date = n.night)
            AND (
                 -- (a) an unposted night: no live room line on any folio; the plan line goes where the route of its category points
                 (NOT EXISTS (SELECT 1 FROM bill.charge x JOIN bill.folio xf ON xf.folio_id = x.folio_id
                               WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night
                                 AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id))
-                 AND (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = CASE WHEN m.gst_treatment = 'bundled' THEN 'room' ELSE 'extras' END
-                       ORDER BY fr.seq DESC) = s.folio_id)
+                 AND (s.folio_id IS NULL OR (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = CASE WHEN m.gst_treatment = 'bundled' THEN 'room' ELSE 'extras' END
+                       ORDER BY fr.seq DESC) = s.folio_id))
                 -- (b) a night POSTED but not yet given its plan line (by hand with PostRoomNight, or a close interrupted between the night step and the plan step): exactly what
                 -- PlanNightCandidatesAsync will still post (in house, the business date, first room row of the date not before the plan was chosen). A separate plan lands on the
                 -- extras route's folio, a bundled plan on the folio of the live room line; the night's own tax is already posted (it is not in the agreed nights above).
@@ -116,7 +116,8 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
                     AND EXISTS (SELECT 1 FROM bill.charge c JOIN bill.folio cf ON cf.folio_id = c.folio_id
                                  WHERE cf.reservation_id = n.reservation_id AND c.kind = 'room' AND c.service_date = n.night AND c.reverses_charge_id IS NULL
                                    AND c.posted_utc >= rm.updated_utc AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = c.charge_id)
-                                   AND ((m.gst_treatment = 'bundled' AND cf.folio_id = s.folio_id)
+                                   AND (s.folio_id IS NULL
+                                        OR (m.gst_treatment = 'bundled' AND cf.folio_id = s.folio_id)
                                         OR (m.gst_treatment <> 'bundled' AND (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = 'extras'
                                                                                ORDER BY fr.seq DESC) = s.folio_id)))
                     AND NOT EXISTS (SELECT 1 FROM bill.charge e JOIN bill.folio ef ON ef.folio_id = e.folio_id
