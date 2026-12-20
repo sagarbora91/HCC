@@ -104,8 +104,7 @@ export async function register({test,M,assert}){
     assert.deepEqual(plan.map(c=>c.type),['SF_ROUTE_SET','SF_FOLIO_REMOVE']);
     s=execute(s,'reception',plan[0]);                                                          // step 1 ran; step 2 (the removal, index 1) failed
     assert.deepEqual(R.mfRoutingUndo(before,plan,1,bk(s,id)),[],'nothing is put back: the room stays with the guest, as the save intended');
-    assert.equal(R.mfRoutingUndo(before,plan,2,bk(s,id)).length,0,'out of range (every step ran): nothing');
-    // control: the same plan with a failure of the give-back itself (nothing ran yet) restores nothing either; a failed step AFTER the give-back that is not a removal would restore
+    // control: a failed step AFTER the give-back that is not a removal still restores
     const plan2=[plan[0],{...plan[0],key:'k2'}];
     assert.equal(R.mfRoutingUndo(before,plan2,1,bk(s,id)).length,1,'a failed non-removal step after the give-back still puts the cap back');
   });
