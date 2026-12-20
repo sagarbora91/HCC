@@ -60,7 +60,7 @@ public sealed record CountersignPaperOutageRequest(long OutageId);
 /// <summary>POST /api/v1/commands/RecordPaperReceipt (K, PERM-PAY-001): an FO-09 receipt typed in. <c>Kind</c> = payment | deposit; <c>Date</c> = the paper date.</summary>
 public sealed record RecordPaperReceiptRequest(long FolioId, string No, DateOnly Date, long AmountPaise, string Tender, string? Reference, string? Kind);
 
-public sealed record PaperReceiptResult(long ReceiptId, string No, DateOnly Date, long AmountPaise);
+public sealed record PaperReceiptResult(long ReceiptId, string No, DateOnly Date, long AmountPaise, string? Warning = null);
 
 public sealed record PaperPaidOut(string? No, string? Purpose, long AmountPaise);
 

@@ -59,6 +59,9 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             if (await store.NotClosedAsync(tx, ctx.PropertyId, c).ConfigureAwait(false) is not null) throw Re.Refuse(HccErrorCode.INVALID_TRANSITION, Re.OutageStatus, "An outage is already open: restore and close it first.");
             var start = req.StartDate ?? bd;
             if (start > bd) throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStatus, "The outage starts on a date up to today (YYYY-MM-DD).");
+            // audit note 2: two outages never overlap (their documents would appear in both logs)
+            if (await store.LastRestorationAsync(tx, ctx.PropertyId, c).ConfigureAwait(false) is { } last && start <= last.Date)
+                throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStart, $"The outage cannot start on or before the restoration date of the previous outage (CC-01 serial {last.Serial}, restored {last.Date:yyyy-MM-dd}).");
             string? firstInvoice = null;
             if (!string.IsNullOrWhiteSpace(req.FirstInvoiceNo))
             {
@@ -87,11 +90,12 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, InvoicePermissions.PaperConfirm, ct: ct).ConfigureAwait(false);
         return await runner.RunAsync(ctx with { Operation = OpRestore }, req, async (tx, c) =>
         {
-            var bd = await BusinessDateAsync(tx, ctx.PropertyId, c).ConfigureAwait(false);
             var o = await store.ByIdAsync(tx, ctx.PropertyId, req.OutageId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Outage not found.");
             if (o.Status != "Open") throw Re.Refuse(HccErrorCode.INVALID_TRANSITION, Re.OutageStatus, "This outage is not in the right state for that (open → restored → closed).");
-            var d = req.RestoredDate ?? bd;
-            if (d < o.StartDate || d > bd) throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStatus, "HCC was restored on a date from the outage start up to today (YYYY-MM-DD).");
+            // audit M1: while HCC was down nobody could close a day, so the business date is still the first outage day when HCC comes back: the restoration date is bounded by the calendar day (the clock), not by the business date
+            var today = DateOnly.FromDateTime(Now.AddHours(5.5));
+            var d = req.RestoredDate ?? today;
+            if (d < o.StartDate || d > today) throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStatus, "HCC was restored on a date from the outage start up to today (YYYY-MM-DD). The business date may still be on the first outage day: the restoration date is bounded by the calendar day, not by it.");
             await store.RestoreAsync(tx, o.OutageId, d, Time(req.RestoredTime), Clip(req.Note, 200), ctx.PrincipalId, c).ConfigureAwait(false);
             await tx.AuditAsync("PAPER_OUTAGE_RESTORED", "paper-outage:" + N(o.OutageId), $"restored {d:yyyy-MM-dd}; re-entry within 24 hours", c).ConfigureAwait(false);
             return new PaperOutageResult(o.OutageId, "Restored");
@@ -197,7 +201,8 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(req);
         var kind = string.Equals(req.Kind, "deposit", StringComparison.OrdinalIgnoreCase) ? ReceiptKind.Deposit : ReceiptKind.Payment;
-        await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, kind == ReceiptKind.Payment ? BillingPermissions.PaymentRecord : BillingPermissions.DepositRecord, AccessScopes.Any, ct: ct).ConfigureAwait(false);
+        // twin of the prototype: one coarse payments permission (PAY-001) for payments and deposits written on paper (audit note 7; the server's finer DepositRecord is not asked: the paper flow is one desk act)
+        await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, BillingPermissions.PaymentRecord, AccessScopes.Any, ct: ct).ConfigureAwait(false);
         var amount = Paise.FromWire(req.AmountPaise).EnsureReceiptAmount();
         var no = Re.NormaliseReceipt(req.No);
         if (!Re.IsReceiptNo(no)) throw Re.Refuse(HccErrorCode.VALIDATION, Re.ReceiptNo, Re.ReceiptNoText);
@@ -216,11 +221,15 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             var now = Now;
             var receipt = new NewReceipt(f.FolioId, kind, method.Name, amount, null, req.Date, null, null, reference.Length == 0 ? no : reference, null, ctx.PrincipalId, now);
             var id = await billing.InsertReceiptAsync(tx, receipt, c).ConfigureAwait(false);
-            await store.InsertPaperReceiptAsync(tx, id, ctx.PropertyId, no, req.Date, ctx.PrincipalId, now, c).ConfigureAwait(false);
+            await store.InsertPaperReceiptAsync(tx, id, ctx.PropertyId, no, req.Date, method.SettlesToTill, ctx.PrincipalId, now, c).ConfigureAwait(false);
             await billing.TouchFolioAsync(tx, f.FolioId, c).ConfigureAwait(false);
-            await tx.AuditAsync("PAPER_RECEIPT_RECORDED", "folio:" + N(f.FolioId), $"{no} · {method.Name} · {amount} · dated {req.Date:yyyy-MM-dd} · receipt {id}", c).ConfigureAwait(false);
+            // audit S4 (default until the owner / CA answer O4 / C6): paper cash counts in the day total; crossing Rs 2,00,000 is warned and recorded, never refused (the cash is already taken)
+            string? warning = null;
+            if (method.SettlesToTill && await store.CashOnFolioDayAsync(tx, f.FolioId, req.Date, c).ConfigureAwait(false) >= Re.CashDayLimitPaise)
+                warning = "WARNING: cash of Rs 2,00,000 or more from one person in a day (Income-tax Act s.269ST). The receipt is recorded as written on paper; tell the Owner and the CA.";
+            await tx.AuditAsync("PAPER_RECEIPT_RECORDED", "folio:" + N(f.FolioId), $"{no} · {method.Name} · {amount} · dated {req.Date:yyyy-MM-dd} · receipt {id}{(warning is null ? string.Empty : " · " + warning)}", c).ConfigureAwait(false);
             await tx.PublishAsync("ReceiptRecorded", f.FolioId, new { folioId = f.FolioId, receiptId = id, kind = FolioTotals.KindCode(kind), tender = method.Name, amountPaise = amount.Value, businessDate = req.Date }, c).ConfigureAwait(false);
-            return new PaperReceiptResult(id, no, req.Date, amount.Value);
+            return new PaperReceiptResult(id, no, req.Date, amount.Value, warning);
         }, ct).ConfigureAwait(false);
     }
 
@@ -276,6 +285,9 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             var save = new PaperShiftSave(req.Date, name, Time(req.From), Time(req.To), Clip(req.Cashier, 60), req.OpeningPaise, req.HandoverPaise, req.CountedPaise, expected, difference, why,
                 JsonSerializer.Serialize(outs.Select(p => new { no = Clip(p.No, 20), purpose = Clip(p.Purpose, 80), amountPaise = p.AmountPaise })), ctx.PrincipalId, Now);
             var id = await store.InsertShiftAsync(tx, ctx.PropertyId, save, nos, c).ConfigureAwait(false);
+            // audit S3 (default until the CA answers C7): the paper difference is booked like a live one (cash over / short on the paper date) through the same event; the negative id keeps its source key apart from the real shifts'. Handover and paid-outs are NOT booked (owner questions O3 / O6).
+            if (difference != 0)
+                await tx.PublishAsync(Hcc.Contracts.Accounting.AccountingEvents.ShiftDifferenceDecided, -id, new Hcc.Contracts.Accounting.ShiftDifferenceDecidedEvent(-id, 0, "Approved", req.Date, expected, req.CountedPaise), c).ConfigureAwait(false);
             await tx.AuditAsync("PAPER_SHIFT_ENTERED", "paper-shift:" + N(id), $"{name} {req.Date:yyyy-MM-dd} · book {Rules.Money(expected)}, counted {Rules.Money(req.CountedPaise)}{(difference != 0 ? $" · difference {Rules.Money(difference)}" : string.Empty)}", c).ConfigureAwait(false);
             return new PaperShiftResult(id, expected, difference);
         }, ct).ConfigureAwait(false);

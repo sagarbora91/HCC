@@ -235,4 +235,94 @@ public sealed class PaperReentrySqlTests
         Assert.Single(results, r => r == "ok");
         Assert.Single(results, r => r == "PAPER_NO_DUPLICATE");
     }
+
+    [Fact]
+    public async Task M1_restoration_is_bounded_by_the_calendar_day_not_the_business_date_and_a_new_outage_cannot_overlap_the_last()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        await w.SetBusinessDateAsync("2026-10-24", Ct);
+        await OpenAsync(w);
+        var o = (await Re(w).OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single();
+        // business date is still 24 Oct (nobody could close a day), the real clock is later: restoring on 26 Oct is allowed, tomorrow of the real clock is not
+        Assert.Equal("PAPER_OUTAGE_STATUS", await ReasonAsync(() => Re(w).RestoreAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpRestore), new RestorePaperOutageRequest(o.OutageId, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30), null, null), Ct)));
+        await Re(w).RestoreAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpRestore), new RestorePaperOutageRequest(o.OutageId, new DateOnly(2026, 10, 26), "09:00", "restarted"), Ct);
+        // the two-day golden (audit M1): day 1 entered while the business date is still day 1, the day is closed, days 2 and 3 follow, FO-23 for all three days, close, countersign
+        var (_, folio) = await InHouseAsync(w, "105");
+        await ReceiptAsync(w, folio, "R-0021", 100_000, "UPI", "UPI-REF-1", D24);
+        await w.SetBusinessDateAsync("2026-10-25", Ct);     // day 1 closed
+        await ReceiptAsync(w, folio, "R-0022", 100_000, "UPI", "UPI-REF-2", new DateOnly(2026, 10, 25));
+        await w.SetBusinessDateAsync("2026-10-26", Ct);     // day 2 closed
+        await ReceiptAsync(w, folio, "R-0023", 100_000, "UPI", "UPI-REF-3", new DateOnly(2026, 10, 26));
+        Assert.Equal("PAPER_OUTAGE_OPEN_ITEMS", await ReasonAsync(() => Re(w).CloseAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct)));
+        foreach (var d in new[] { D24, D24.AddDays(1), D24.AddDays(2) })
+            await Re(w).RecordDayAsync(w.H.Ctx(w.H.Reception, PaperReentryService.OpDay), new RecordPaperOutageDayRequest(o.OutageId, d, 0, 0, 100_000), Ct);
+        await Re(w).CloseAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct);
+        await Re(w).CountersignAsync(w.H.Ctx(w.H.Owner, PaperReentryService.OpCountersign), new CountersignPaperOutageRequest(o.OutageId), Ct);
+        Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.paper_outage WHERE outage_id = {o.OutageId} AND status = 'Closed' AND countersigned_by IS NOT NULL;", Ct));
+        // note 2: a new outage may not start on or before the last restoration date
+        Assert.Equal("PAPER_OUTAGE_START", await ReasonAsync(() => Re(w).OpenAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpOpen), new OpenPaperOutageRequest(new DateOnly(2026, 10, 26), null, "Server stopped again", null, null, null), Ct)));
+    }
+
+    [Fact]
+    public async Task S1_check_out_on_paper_and_mark_needed_are_refused_once_an_outage_is_on_record_but_not_open()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        // a Needed row from before any outage still enters
+        var a = await w.DepartedStayAsync("105", ac006: false, ct: Ct);
+        await Inv(w).MarkNeededAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpNeeded), new FolioPaperRequest(a.FolioId), Ct);
+        await OpenAsync(w);
+        var o = (await Re(w).OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single();
+        await Re(w).RestoreAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpRestore), new RestorePaperOutageRequest(o.OutageId, D24, null, null), Ct);
+        await Inv(w).EnterAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpEnter), Paper(a.FolioId), Ct);   // entry of an existing Needed row skips the guard
+        var b = await w.DepartedStayAsync("106", ac006: false, ct: Ct);
+        await w.SetBusinessDateAsync("2026-10-27", Ct);   // the day after the restoration: HCC is live again, no paper bill any more
+        Assert.Equal("PAPER_NOT_OUTAGE", await ReasonAsync(() => Inv(w).MarkNeededAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpNeeded), new FolioPaperRequest(b.FolioId), Ct)));
+    }
+
+    [Fact]
+    public async Task S2_a_paper_receipt_takes_no_payment_type_correction()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var (_, folio) = await InHouseAsync(w, "105");
+        await OpenAsync(w);
+        var r = (await ReceiptAsync(w, folio, "R-0034", 220_000, "Cash")).Value;
+        Assert.Equal("PAPER_RECEIPT_CORRECT", await ReasonAsync(() => w.H.Get<PaymentTypeCorrectionService>().CorrectAsync(w.H.Ctx(w.H.Manager, PaymentTypeCorrectionService.Op), new CorrectPaymentTypeRequest(r.ReceiptId, "UPI", "wrong type", "UPI-REF-1"), Ct)));
+    }
+
+    [Fact]
+    public async Task S3_a_paper_shift_difference_reaches_the_books_as_a_cash_difference_event()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var (_, folio) = await InHouseAsync(w, "105");
+        await OpenAsync(w);
+        await ReceiptAsync(w, folio, "R-0034", 220_000, "Cash");
+        await ShiftAsync(w, counted: 499_000, why: "Rs 10 short, change given", who: w.H.Manager);
+        Assert.Equal(1L, await w.H.LongAsync("SELECT COUNT(*) FROM plat.outbox WHERE event_type = 'ShiftDifferenceDecided' AND aggregate_id < 0;", Ct));
+    }
+
+    [Fact]
+    public async Task S4_paper_cash_at_or_over_two_lakh_a_day_is_recorded_with_a_warning_never_refused()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var (_, folio) = await InHouseAsync(w, "105");
+        await OpenAsync(w);
+        var first = (await ReceiptAsync(w, folio, "R-0034", 19_900_000, "Cash")).Value;
+        Assert.Null(first.Warning);
+        var second = (await ReceiptAsync(w, folio, "R-0035", 200_000, "Cash")).Value;
+        Assert.NotNull(second.Warning);
+        Assert.Equal(1L, await w.H.LongAsync("SELECT COUNT(*) FROM ivc.paper_receipt WHERE paper_no = 'R-0035';", Ct));
+    }
+
+    [Fact]
+    public async Task S5_a_release_refused_because_the_invoice_cannot_be_issued_keeps_the_Needed_row_and_the_day_close_block()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(withGstin: false, ct: Ct);
+        var a = await w.DepartedStayAsync("105", ac006: false, ct: Ct);
+        await Inv(w).MarkNeededAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpNeeded), new FolioPaperRequest(a.FolioId), Ct);
+        await Assert.ThrowsAsync<HccException>(() => Inv(w).ReleaseStayAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpRelease), new ReleasePaperStayRequest(a.FolioId, "not a paper bill, ordinary invoice"), Ct));
+        Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.paper_invoice WHERE folio_id = {a.FolioId};", Ct));
+        Assert.Equal(0L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_id = {a.FolioId};", Ct));
+        var checks = (await w.H.Closing.GetPreflightAsync(w.H.As(w.H.Owner), D24, Ct)).Checks;
+        Assert.Contains(checks, c => c.Id == "paper" && c.Blocking);
+    }
 }

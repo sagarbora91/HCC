@@ -414,9 +414,11 @@ export function accLiveVouchers(s:State,date:string,mapping=accMapping(s)):ACCVo
 }
 /** Accepted cash difference for a date (counted − expected) from its closing record, or the closed shift of the open day. */
 export function accCashDifference(s:State,date:string):number{
-  const c=s.closings?.[date];if(c)return c.cash.difference;
-  if(date===s.date&&s.shift?.date===date&&s.shift.status==='Closed')return s.shift.counted-s.shift.expected;
-  return 0;
+  // PAP FIX1 S3 (default until the CA answers C7): a paper shift's difference is booked like a live one (cash over / short) on its paper date
+  const paper=(s.paperX?.shifts??[]).filter(x=>x.date===date).reduce((n,x)=>n+x.difference,0);
+  const c=s.closings?.[date];if(c)return c.cash.difference+paper;
+  if(date===s.date&&s.shift?.date===date&&s.shift.status==='Closed')return s.shift.counted-s.shift.expected+paper;
+  return paper;
 }
 /** Vouchers shown for a date: the locked snapshot when locked, else the live derivation. */
 export function accVouchers(s:State,date:string):ACCVoucher[]{const sv=accSlice(s).server;if(sv)return sv.days[date]?.vouchers??[];return accLockOf(s,date)?.vouchers??accLiveVouchers(s,date);}

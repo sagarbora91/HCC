@@ -18,8 +18,9 @@ import {fdmFyCode,fdmAllocate} from '../../../domain/streams/frontdesk-master';
 import {gstinProblem} from '../../../domain/gstin';
 import {money} from '../../../domain/money';
 import {mnyMethodFor,mnyIsDrawer} from '../../../domain/streams/money-master';
+import {accCashGuard} from '../../../domain/streams/accounting-guards';
 import {SHIFT_MANAGER_DIFF_LIMIT} from '../../../domain/streams/closing';
-import {PAPER_TEXT,PAPER_RECEIPT_RE,ppNormReceipt,ppOpenOutage,ppInOutage,ppOutageBlockers,ppReceipts,type PaperOutage,type PaperShift,PAPER_MAX_LINES,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_BAND_PAISE,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
+import {PAPER_TEXT,PAPER_RECEIPT_RE,ppNormReceipt,ppClockDate,ppOpenOutage,ppInOutage,ppOutageBlockers,ppReceipts,type PaperOutage,type PaperShift,PAPER_MAX_LINES,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_BAND_PAISE,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
   type PaperCode,type PaperInvoice,type PaperLine,type PaperRecipient} from '../../../domain/streams/paper-invoice';
 
 export function ppFail(code:ErrorCode,reason:PaperCode,msg?:string,extra?:Record<string,unknown>):never{throw Object.assign(new HccError(code,msg??PAPER_TEXT[reason]),{details:{reason,...extra}});}
@@ -94,7 +95,7 @@ export function ppBuild(k:Kit,x:Booking,raw:unknown,mode:'checkout'|'standalone'
   if(x.paperInvoice)ppFail('INVALID_TRANSITION',x.paperInvoice.status==='Pending'?'PAPER_PENDING':'PAPER_STATUS');
   if(mode==='standalone'&&!(x.status==='Departed'&&!x.invoiceNo&&x.paperInvoiceNeeded))ppFail('INVALID_TRANSITION','PAPER_STATUS');
   const date=checkDate(s,o.date,mode==='standalone');
-  needOutage(s,date);
+  if(mode==='checkout')needOutage(s,date); // audit S1: a Needed row already marked inside an outage takes its number without the guard
   // D4: a bill is issued at check-out: the paper date is the day the guest left (the business date at check-out; for a later entry the day recorded at check-out)
   if(mode==='checkout'?date!==s.date:date!==x.paperInvoiceNeeded)ppFail('VALIDATION','PAPER_DATE_STAY');
   const no=ppCheckNumber(s,o.no,date,x);
@@ -140,6 +141,7 @@ export function ppEnterInCheckout(k:Kit,x:Booking):string{
   const {s,cmd}=k;
   if(cmd.paper){const p=ppBuild(k,x,cmd.paper,'checkout');return ' · '+settle(k,x,p,true)+bandNote(p);}
   if(sfIsSplit(x))ppFail('INVALID_TRANSITION','PAPER_SPLIT_V1');
+  needOutage(s,s.date); // audit S1: marking a stay "checked out on paper" needs an open outage once one is on record
   x.paperInvoiceNeeded=s.date;
   return ' · checked out on paper: the paper invoice number is typed next (no system number is issued)';
 }
@@ -232,6 +234,8 @@ const OUT_OPEN:Handler=k=>{
   const prefix=ppPrefix(s,startDate);let firstInvoiceNo:string|undefined;
   if(txt(cmd.firstInvoiceNo)){firstInvoiceNo=ppNorm(cmd.firstInvoiceNo);if(!ppParse(prefix,firstInvoiceNo)||firstInvoiceNo.length>PAPER_NO_MAX)ppFail('VALIDATION','PAPER_NO_FORMAT');}
   let firstReceiptNo:string|undefined;if(txt(cmd.firstReceiptNo)){firstReceiptNo=ppNormReceipt(cmd.firstReceiptNo);if(!PAPER_RECEIPT_RE.test(firstReceiptNo))ppFail('VALIDATION','PAPER_RECEIPT_NO');}
+  const lastRestored=(s.paperX?.outages??[]).filter(o=>o.restoredDate).sort((a,b)=>a.restoredDate!<b.restoredDate!?1:-1)[0];
+  if(lastRestored&&startDate<=lastRestored.restoredDate!)ppFail('VALIDATION','PAPER_OUTAGE_START',PAPER_TEXT.PAPER_OUTAGE_START.replace('{n}',String(lastRestored.serial)).replace('{date}',lastRestored.restoredDate!));
   const ps=ppSlice(s),list=(ps.outages??=[]),serial=Number.isInteger(cmd.serial)&&cmd.serial>0?cmd.serial:(list.reduce((n,o)=>Math.max(n,o.serial),0)+1);
   const o:PaperOutage={id:id('OUT'),serial,startDate,startTime:/^\d{2}:\d{2}$/.test(txt(cmd.startTime))?txt(cmd.startTime):'',cause,...(firstInvoiceNo?{firstInvoiceNo}:{}),...(firstReceiptNo?{firstReceiptNo}:{}),...(txt(cmd.firstGrcNo)?{firstGrcNo:txt(cmd.firstGrcNo).slice(0,20)}:{}),
     declaredBy:uid,declaredAt:s.clock,status:'Open',days:[]};
@@ -242,7 +246,7 @@ const OUT_RESTORE:Handler=k=>{
   const {s,uid,cmd}=k;
   if(!ppConfirms(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','A Manager or the Owner records the restoration.');
   const o=outageOf(k);if(o.status!=='Open')ppFail('INVALID_TRANSITION','PAPER_OUTAGE_STATUS');
-  const d=txt(cmd.restoredDate)||s.date;if(!isDate(d)||d<o.startDate||d>s.date)ppFail('VALIDATION','PAPER_OUTAGE_STATUS','HCC was restored on a date from the outage start up to today (YYYY-MM-DD).');
+  const d=txt(cmd.restoredDate)||ppClockDate(s);if(!isDate(d)||d<o.startDate||d>ppClockDate(s))ppFail('VALIDATION','PAPER_OUTAGE_STATUS','HCC was restored on a date from the outage start up to today (YYYY-MM-DD). The business date may still be on the first outage day: the restoration date is bounded by the calendar day, not by it.');
   o.status='Restored';o.restoredDate=d;o.restoredTime=/^\d{2}:\d{2}$/.test(txt(cmd.restoredTime))?txt(cmd.restoredTime):'';o.restoreNote=txt(cmd.note).slice(0,200);o.restoredBy=uid;
   ppSlice(s).log.push({no:'CC-01 Sr.'+o.serial,action:'outage',by:uid,at:s.clock,reason:'restored'});
   return `${o.id} · restored ${d}${o.restoredTime?' '+o.restoredTime:''}; re-entry within 24 hours`;
@@ -291,9 +295,12 @@ const RECEIPT:Handler=k=>{
   const kind=cmd.kind==='deposit'?'deposit':'payment';
   const row=mnyMethodFor(s,cmd.method,'frontdesk');if(!row)k.fail('VALIDATION','Select a payment method.');
   if(row!.needsReference&&!txt(cmd.reference))k.fail('VALIDATION','Enter the transaction reference or UTR written on the receipt.');
+  // audit S4 (default until the owner / CA answer O4 / C6): paper cash counts in the Rs 2,00,000 day total; crossing the limit is WARNED and RECORDED, never refused (the cash is already taken)
+  let warn='';
+  if(mnyIsDrawer(s,row!.name)){const g=accCashGuard(s,{kind:'receipt',party:'booking:'+x.id,scope:'booking:'+x.id,amount:cmd.amount});if(g.refused||g.warning)warn=` · WARNING: ${g.message||g.warning}`;}
   x.receipts.push({id:id('RCPT'),amount:cmd.amount,method:row!.name,date,kind,reference:txt(cmd.reference)||no,actor:uid,paperNo:no,paperDate:date});
-  ppSlice(s).log.push({no,action:'receipt',by:uid,at:s.clock});x.version++;
-  return `${x.id} · paper receipt ${no} · ${money(cmd.amount)} · ${row!.name} · dated ${date}`;
+  ppSlice(s).log.push({no,action:'receipt',by:uid,at:s.clock,...(warn?{reason:'cash limit crossed'}:{})});x.version++;
+  return `${x.id} · paper receipt ${no} · ${money(cmd.amount)} · ${row!.name} · dated ${date}${warn}`;
 };
 const SHIFT:Handler=k=>{
   const {s,uid,cmd,req,open,id}=k;

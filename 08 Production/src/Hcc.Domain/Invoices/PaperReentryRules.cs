@@ -12,7 +12,12 @@ namespace Hcc.Domain.Invoices;
 public static partial class PaperReentryRules
 {
     public const string NotOutage = "PAPER_NOT_OUTAGE", OutageOpenItems = "PAPER_OUTAGE_OPEN_ITEMS", OutageStatus = "PAPER_OUTAGE_STATUS", ReceiptNo = "PAPER_RECEIPT_NO", ReceiptDup = "PAPER_RECEIPT_DUP",
-        ReceiptStay = "PAPER_RECEIPT_STAY", Shift = "PAPER_SHIFT", ShiftDiff = "PAPER_SHIFT_DIFF";
+        ReceiptStay = "PAPER_RECEIPT_STAY", Shift = "PAPER_SHIFT", ShiftDiff = "PAPER_SHIFT_DIFF", ReceiptCorrect = "PAPER_RECEIPT_CORRECT", OutageStart = "PAPER_OUTAGE_START";
+
+    public const string ReceiptCorrectText = "This receipt was written on paper (FO-09). Its payment type cannot be corrected here: the paper receipt stays as written; if the money really came another way, raise the refund / credit on paper and re-enter it.";
+
+    /// <summary>Cash taken from one person in a day, in one transaction or for one event: Rs 2,00,000 or more is warned and recorded on a paper entry, never refused (Income-tax Act s.269ST; default until the owner / CA answer O4 / C6).</summary>
+    public const long CashDayLimitPaise = 20_000_000;
 
     public const string NotOutageText = "No outage is open for this date. Open the outage (Software Downtime Log, CC-01) first, or check the date on the paper bill.";
     public const string ReceiptNoText = "The paper receipt number must look like the printed one: R- and four to six digits (for example R-0021).";

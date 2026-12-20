@@ -10,7 +10,12 @@ public interface IPaperCheckoutPort
 }
 
 /// <summary><see cref="IPaperCheckoutPort"/> over the paper invoice store.</summary>
-public sealed class PaperCheckoutPort(IPaperInvoiceStore store) : IPaperCheckoutPort
+public sealed class PaperCheckoutPort(IPaperInvoiceStore store, IPaperReentryStore outages) : IPaperCheckoutPort
 {
-    public Task MarkNeededAsync(ICommandTransaction tx, int propertyId, long folioId, DateOnly businessDate, CancellationToken ct) => store.SetNeededAsync(tx, propertyId, folioId, businessDate, ct);
+    public async Task MarkNeededAsync(ICommandTransaction tx, int propertyId, long folioId, DateOnly businessDate, CancellationToken ct)
+    {
+        // audit S1: a paper check-out needs an open outage once one is on record (the mark and the check-out roll back together when it is refused)
+        await PaperOutageGuard.EnsureAsync(outages, tx, propertyId, businessDate, businessDate, ct).ConfigureAwait(false);
+        await store.SetNeededAsync(tx, propertyId, folioId, businessDate, ct).ConfigureAwait(false);
+    }
 }

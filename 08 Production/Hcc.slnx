@@ -429,6 +429,7 @@
     <File Path="database/migrations/5013_paper_rbac_seed.sql" />
     <File Path="database/migrations/5014_paper_outage.sql" />
     <File Path="database/migrations/5015_paper_money.sql" />
+    <File Path="database/migrations/5016_paper_receipt_cash.sql" />
     <!-- /SF3-QRSURVEY -->
   </Folder>
 </Solution>

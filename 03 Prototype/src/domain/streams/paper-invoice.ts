@@ -7,6 +7,7 @@
 import type {Booking,State} from '../types';
 import {gstLineSplit} from '../gst';
 import {fdmFyCode,fdmFyLabel,fdmSeriesFor} from './frontdesk-master';
+import {mnyIsDrawer} from './money-master';
 
 /** Paper figures differ from HCC's by at most this per slab and component (and the round-off line by this per slab) without the Owner (D1, CA's call; the Owner setting `paper.reconcile.bandPaise` lands with the screens lane). */
 export const PAPER_BAND_PAISE=5;
@@ -21,7 +22,7 @@ export const PAPER_INV_DOC='MAN';
 
 export const PAPER_CODES=['PAPER_NO_FORMAT','PAPER_NO_DUPLICATE','PAPER_NO_CANCELLED','PAPER_NO_RANGE','PAPER_NO_FY','MAN_NOT_GENERATED','PAPER_DATE_AHEAD','PAPER_DATE_STAY',
   'PAPER_MONTH_LOCKED','PAPER_TOTAL_MISMATCH','PAPER_SLAB_VARIANCE','PAPER_ROUNDOFF','PAPER_ARITH','PAPER_GSTIN','PAPER_SPLIT_V1','PAPER_PENDING','PAPER_APPROVER','PAPER_REASON',
-  'PAPER_STATUS','PAPER_NOT_FOUND','PAPER_NEEDS_INVOICE','PAPER_LINES','PAPER_BOOK','PAPER_CN_V1','PAPER_NO_NOT_CANCELLED','PAPER_NOT_OUTAGE','PAPER_OUTAGE_OPEN_ITEMS','PAPER_OUTAGE_STATUS','PAPER_RECEIPT_NO','PAPER_RECEIPT_DUP','PAPER_RECEIPT_STAY','PAPER_SHIFT','PAPER_SHIFT_DIFF'] as const;
+  'PAPER_STATUS','PAPER_NOT_FOUND','PAPER_NEEDS_INVOICE','PAPER_LINES','PAPER_BOOK','PAPER_CN_V1','PAPER_NO_NOT_CANCELLED','PAPER_NOT_OUTAGE','PAPER_OUTAGE_OPEN_ITEMS','PAPER_OUTAGE_STATUS','PAPER_RECEIPT_NO','PAPER_RECEIPT_DUP','PAPER_RECEIPT_STAY','PAPER_SHIFT','PAPER_SHIFT_DIFF','PAPER_RECEIPT_CORRECT','PAPER_OUTAGE_START'] as const;
 export type PaperCode=typeof PAPER_CODES[number];
 
 export const PAPER_TEXT:Record<PaperCode,string>={
@@ -55,6 +56,8 @@ export const PAPER_TEXT:Record<PaperCode,string>={
   PAPER_RECEIPT_NO:'The paper receipt number must look like the printed one: R- and four to six digits (for example R-0021).',
   PAPER_RECEIPT_DUP:'This paper receipt number is already used.',
   PAPER_RECEIPT_STAY:'A paper receipt is entered on a confirmed or in-house stay (before its check-out).',
+  PAPER_RECEIPT_CORRECT:'This receipt was written on paper (FO-09). Its payment type cannot be corrected here: the paper receipt stays as written; if the money really came another way, raise the refund / credit on paper and re-enter it.',
+  PAPER_OUTAGE_START:'The outage cannot start on or before the restoration date of the previous outage (CC-01 serial {n}, restored {date}).',
   PAPER_SHIFT:'Check the paper shift sheet: date, shift, opening cash, counted cash, and the receipts it lists (cash receipts of that date, each on one shift only).',
   PAPER_SHIFT_DIFF:'The counted cash differs from the book. Write the reason (10 to 200 characters); a difference above the Manager limit is decided by the Owner.',
   PAPER_BOOK:'A bill book is a range of numbers on the printed bill-book series, from the first to the last number, first not after last.',
@@ -147,6 +150,8 @@ export const ppCloseBlockers=(s:State)=>ppAll(s).filter(b=>b.paperInvoice!.statu
 export const PAPER_RECEIPT_RE=/^R-\d{4,6}$/;
 export const ppNormReceipt=(raw:unknown)=>String(raw??'').toUpperCase().replace(/\s+/g,'');
 /** The outage that is not closed yet (at most one at a time), if any. */
+/** The date of the simulated clock (the real calendar day of the desk): the restoration date of an outage is bounded by it, never by the business date (audit M1). */
+export const ppClockDate=(s:State)=>String(s.clock??'').slice(0,10)||s.date;
 export const ppOpenOutage=(s:State):PaperOutage|undefined=>(s.paperX?.outages??[]).find(o=>o.status!=='Closed');
 /** The outage window of a date: from its start to its restoration day (today while it is not restored). */
 export const ppInOutage=(s:State,o:PaperOutage,date:string)=>date>=o.startDate&&date<=(o.restoredDate??s.date);
@@ -185,12 +190,12 @@ export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:st
   for(const x of ppCloseBlockers(s))out.push(x.label);
   for(const g of ppGapList(s,o))out.push(`Paper number ${g} is neither entered nor marked cancelled`);
   const onShift=new Set((s.paperX?.shifts??[]).flatMap(sh=>sh.receiptNos));
-  for(const {r} of ppReceipts(s))if(ppInOutage(s,o,r.paperDate??r.date)&&/cash/i.test(r.method)&&!onShift.has(r.paperNo!))out.push(`Paper cash receipt ${r.paperNo} is on no paper shift (FO-10)`);
+  for(const {r} of ppReceipts(s))if(ppInOutage(s,o,r.paperDate??r.date)&&mnyIsDrawer(s,r.method)&&!onShift.has(r.paperNo!))out.push(`Paper cash receipt ${r.paperNo} is on no paper shift (FO-10)`);
   if(o.restoredDate)for(const date of eachDate(o.startDate,o.restoredDate)){
     const d=o.days.find(x=>x.date===date);
     if(!d){out.push(`The paper day summary (FO-23) of ${date} is not entered`);continue;}
     const inv=s.bookings.filter(b=>b.paperInvoice?.status==='Confirmed'&&b.paperInvoice.date===date).map(b=>b.paperInvoice!);
-    const cnt=inv.length,tot=inv.reduce((n,p)=>n+p.total,0),col=ppReceipts(s).filter(({r})=>(r.paperDate??r.date)===date).reduce((n,{r})=>n+(r.kind==='refund'?-r.amount:r.amount),0);
+    const cnt=inv.length,tot=inv.reduce((n,p)=>n+p.total,0),col=ppReceipts(s).filter(({r})=>(r.paperDate??r.date)===date&&(r.kind==='payment'||r.kind==='deposit')).reduce((n,{r})=>n+r.amount,0); // twin of the server: payments and deposits (no paper refund exists)
     if(d.invoiceCount!==cnt||d.invoiceTotal!==tot)totals.push(`${date}: paper invoices ${d.invoiceCount} / ${d.invoiceTotal} paise, HCC ${cnt} / ${tot} paise`);
     if(d.collections!==col)totals.push(`${date}: paper collections ${d.collections} paise, HCC ${col} paise`);
   }

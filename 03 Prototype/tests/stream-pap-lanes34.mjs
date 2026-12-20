@@ -134,4 +134,73 @@ export function register({test,M,assert}){
     const late=structuredClone(s);late.clock=addDays(s.date,2)+'T09:00';assert.equal(ppOverdue(late,ppOpenOutage(late)),true);
     const {s:z,id:zid}=stay(late,'106');assert.equal(bk(rcpt(z,zid,'R-0050',100,'UPI'),zid).receipts.at(-1).paperNo,'R-0050','overdue: shown red, never blocking');
   });
+
+  // ───────── audit fix round 2 (lanes 3-4) ─────────
+  const advance=s=>{const c=structuredClone(s);c.closedDates.push(c.date);c.date=addDays(c.date,1);return c;}; // the business date moves one day (stands in for the day close)
+  test(T+'M1 two-day outage: declared on day 1, restored on day 3 while the business date is still day 1; days 1, 2 and 3 are entered in order, FO-23 for all three days, closed and countersigned',()=>{
+    let s=open(withMan(seed()));const d1=s.date,d2=addDays(d1,1),d3=addDays(d1,2),oid=ppOpenOutage(s).id;
+    let {s:t,id}=stay(s);s=t;
+    s=rcpt(s,id,'R-0021',300000,'UPI');s=rcpt(s,id,'R-0034',451000,'Cash');
+    s=execute(s,'manager',{type:'CHECKOUT',id,paper:paper(s)});
+    s=execute(s,'cashier',{type:'PAPER_SHIFT_ENTER',date:d1,shift:'Morning',opening:500000,receiptNos:['R-0034'],paidOuts:[],handover:451000,counted:500000});
+    s=execute(s,'reception',FO23(s));
+    // HCC comes back on day 3; nobody could close a day meanwhile, so the business date is still day 1 (the plan's case A)
+    s=structuredClone(s);s.clock=d3+'T09:00';assert.equal(s.date,d1);
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_RESTORE',id:oid,restoredDate:addDays(d3,1)})),'PAPER_OUTAGE_STATUS','not after the calendar day');
+    s=execute(s,'manager',{type:'PAPER_OUTAGE_RESTORE',id:oid,restoredDate:d3,restoredTime:'09:00'});
+    assert.equal(ppOpenOutage(s).restoredDate,d3);assert.equal(ppOverdue(s,ppOpenOutage(s)),false);
+    const late=structuredClone(s);late.clock=addDays(d3,1)+'T10:00';assert.equal(ppOverdue(late,ppOpenOutage(late)),true,'the 24-hour clock runs from the true restoration (day 3, 09:00)');
+    assert.deepEqual(ppOutageBlockers(s,ppOpenOutage(s)).hard.map(x=>x.replace(/\d{4}-\d{2}-\d{2}/,'D')),['The paper day summary (FO-23) of D is not entered','The paper day summary (FO-23) of D is not entered'],'days 2 and 3 are still to type');
+    // day 2: the business date moves on, nothing happened, FO-23 zero
+    s=advance(s);s=execute(s,'reception',FO23(s,{date:d2,invoiceCount:0,invoiceTotal:0,collections:0}));
+    // day 3: a second stay, entered on its own paper date
+    s=advance(s);assert.equal(s.date,d3);
+    const {s:u,id:id2}=stay(s,'106');s=u;
+    s=rcpt(s,id2,'R-0035',300000,'UPI');s=rcpt(s,id2,'R-0036',451000,'Cash');
+    s=execute(s,'manager',{type:'CHECKOUT',id:id2,paper:paper(s,{no:NO(13)})});
+    s=execute(s,'cashier',{type:'PAPER_SHIFT_ENTER',date:d3,shift:'Morning',opening:500000,receiptNos:['R-0036'],paidOuts:[],handover:451000,counted:500000});
+    s=execute(s,'reception',FO23(s,{date:d3}));
+    const o=ppOpenOutage(s);assert.deepEqual(ppOutageBlockers(s,o),{hard:[],totals:[]});
+    assert.deepEqual(o.days.map(d=>[d.date,d.invoiceCount,d.invoiceTotal,d.collections]),[[d1,1,751000,751000],[d2,0,0,0],[d3,1,751000,751000]]);
+    s=execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:o.id});s=execute(s,'owner',{type:'PAPER_OUTAGE_COUNTERSIGN',id:o.id});
+    assert.deepEqual([s.paperX.outages[0].status,s.paperX.outages[0].countersignedBy,s.paperX.outages[0].restoredDate],['Closed','owner',d3]);
+    // note 2: the next outage cannot start on or before the last restoration date
+    s=advance(s);const next=addDays(d3,1);assert.equal(s.date,next);
+    assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:d3,cause:'Server stopped again'})),'PAPER_OUTAGE_START');
+    assert.equal(ppOpenOutage(execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:s.date,cause:'Server stopped again'})).serial,2);
+  });
+  test(T+'S1: every paper check-out door needs an open outage once one is on record; a Needed row already marked takes its number without the guard',()=>{
+    let s=open(withMan(seed()));let {s:t,id}=stay(s);s=t;
+    s=execute(s,'cashier',{type:'PAYMENT',id,amount:totals(bk(s,id)).balance,method:'UPI',reference:'PAP34-S1'});
+    const closed=structuredClone(s);ppOpenOutage(closed).status='Closed';
+    assert.equal(reason(()=>execute(closed,'reception',{type:'CHECKOUT',id,paperNeeded:true})),'PAPER_NOT_OUTAGE');
+    assert.equal(reason(()=>execute(closed,'manager',{type:'CHECKOUT',id,paper:paper(closed)})),'PAPER_NOT_OUTAGE');
+    // inside the outage: the stay is marked; a Pending entry rejected after the outage was restored goes back to Needed and still takes a corrected entry
+    s=execute(s,'reception',{type:'CHECKOUT',id,paper:paper(s)});s=execute(s,'manager',{type:'PAPER_INVOICE_REJECT',id,reason:'number misread from the carbon copy'});
+    assert.equal(bk(s,id).paperInvoiceNeeded,s.date);
+    s=execute(s,'manager',{type:'PAPER_OUTAGE_RESTORE',id:ppOpenOutage(s).id,restoredDate:s.date});
+    const late=structuredClone(s);ppOpenOutage(late).status='Closed'; // even with the outage gone from the open state, the row marked inside it takes its number (it is the one door that skips the guard)
+    assert.equal(bk(execute(late,'reception',{type:'PAPER_INVOICE_ENTER',id,paper:paper(late,{no:NO(14)})}),id).paperInvoice.no,NO(14));
+    assert.equal(bk(execute(s,'reception',{type:'PAPER_INVOICE_ENTER',id,paper:paper(s,{no:NO(14)})}),id).paperInvoice.status,'Pending');
+  });
+  test(T+'S2: a payment-type correction on a paper receipt is refused PAPER_RECEIPT_CORRECT with a plain message',()=>{
+    let s=open(withMan(seed()));const {s:t,id}=stay(s);s=t;s=rcpt(s,id,'R-0034',451000,'Cash');
+    const rid=bk(s,id).receipts.find(r=>r.paperNo).id;
+    const e=()=>execute(s,'manager',{type:'PAYMENT_TYPE_CORRECT',id,receiptId:rid,method:'UPI',reference:'UPI-REF-1',reason:'paid by UPI, written as cash'});
+    assert.equal(reason(e),'PAPER_RECEIPT_CORRECT');assert.match(msgOf(e),/written on paper/);
+  });
+  test(T+'S3: a paper shift difference is booked like a live one (cash short on the paper date); the handover and paid-outs are NOT booked',()=>{
+    let {s}=golden();const d=s.date;assert.equal(M.accCashDifference(s,d),0);
+    let u=open(withMan(seed()));const {s:t,id}=stay(u);u=rcpt(t,id,'R-0034',451000,'Cash');
+    u=execute(u,'cashier',{type:'PAPER_SHIFT_ENTER',date:u.date,shift:'Morning',opening:500000,receiptNos:['R-0034'],paidOuts:[{no:'PO-0005',purpose:'taxi fare',amount:20000}],handover:431000,counted:499000,differenceReason:'a Rs 10 note was missing at the count'});
+    assert.equal(M.accCashDifference(u,u.date),-1000,'short by Rs 10: only the difference is booked, never the handover (431,000) or the paid-out (20,000)');
+    assert.ok(M.accVouchers(u,u.date).some(v=>/Cash short/.test(v.narration)));
+  });
+  test(T+'S4: paper cash counts toward the Rs 2,00,000 day total; crossing it is warned and recorded, never refused',()=>{
+    let s=open(withMan(seed()));const {s:t,id}=stay(s);s=t;
+    const out=execute(s,'reception',{type:'PAPER_RECEIPT_ENTER',id,no:'R-0090',date:s.date,amount:21000000,method:'Cash',reference:''});
+    assert.equal(bk(out,id).receipts.at(-1).paperNo,'R-0090','recorded');
+    assert.match(out.audit[0].detail,/WARNING/,'the warning is in the audit line');
+    const small=execute(s,'reception',{type:'PAPER_RECEIPT_ENTER',id,no:'R-0091',date:s.date,amount:100000,method:'Cash',reference:''});assert.doesNotMatch(small.audit[0].detail,/WARNING/);
+  });
 }

@@ -101,6 +101,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
             if (f.ReservationStatus != "Departed") throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.Status, Rules.StatusText);
             if (await billing.IsSplitStayAsync(tx, req.FolioId, c).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.SplitV1, Rules.SplitV1Text);
             if (await invoices.InvoiceIdForSourceAsync(tx, ctx.PropertyId, FolioInvoiceSource.FolioKind, req.FolioId, c).ConfigureAwait(false) is not null) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.Status, Rules.StatusText);
+            if (outages is not null) await PaperOutageGuard.EnsureAsync(outages, tx, ctx.PropertyId, bd, bd, c).ConfigureAwait(false); // audit S1: marking a stay "checked out on paper" needs an open outage once one is on record
             await store.SetNeededAsync(tx, ctx.PropertyId, req.FolioId, bd, c).ConfigureAwait(false);
             await tx.AuditAsync("PAPER_INVOICE_NEEDED", "folio:" + N(req.FolioId), $"checked out on paper {bd:yyyy-MM-dd}: the paper invoice number is typed next", c).ConfigureAwait(false);
             return new PaperAckResult("Needed");
@@ -136,7 +137,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
             var leftOn = row.NeededDate ?? bd;
             if (date != leftOn) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.DateStay, Rules.DateStayText);
             await EnsureNotLockedAsync(tx, ctx.PropertyId, date, c).ConfigureAwait(false);
-            if (outages is not null) await PaperOutageGuard.EnsureAsync(outages, tx, ctx.PropertyId, date, bd, c).ConfigureAwait(false); // lane 4: once an outage is on record the paper bill needs an open one covering its date
+            // audit S1: no outage guard here: the stay was marked (CheckoutStay {PaperBill} / MarkPaperInvoiceNeeded) inside an open outage, so its number is accepted whatever has happened to the outage since
 
             var number = await CheckNumberAsync(tx, ctx.PropertyId, req.No, date, req.FolioId, c).ConfigureAwait(false);
 

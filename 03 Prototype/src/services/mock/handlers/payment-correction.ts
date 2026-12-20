@@ -2,6 +2,7 @@
 // Request by anyone with the payments permission; a Manager or the Owner who requests approves in the same step (the approval record is written already
 // Executed); anyone else files a 'payment-type' approval that only a Manager or the Owner decides (APPROVAL branch in folio.ts calls pcDecide).
 // The receipt is never edited: pcApply appends one MethodChange record. Rules and words: domain/streams/payment-correction.ts (same on the server).
+import {ppFail} from './paper-invoice'; // PAP FIX1
 import type {Handler,Kit} from '../commands';
 import {HccError,type ErrorCode} from '../../../domain/errors';
 import type {Booking,Receipt,Approval,State} from '../../../domain/types';
@@ -28,6 +29,7 @@ function pcCheck(k:Kit,x:Booking,receiptId:unknown,methodRaw:unknown,reasonRaw:u
   const {s}=k;
   const r=x.receipts.find(y=>y.id===receiptId);
   if(!r)throw new HccError('NOT_FOUND','Select the receipt whose payment type is wrong.');
+  if(r.paperNo)ppFail('INVALID_TRANSITION','PAPER_RECEIPT_CORRECT'); // PAP FIX1 S2: a paper receipt keeps the type written on the paper
   if(!PC_KINDS.includes(r.kind))pcFail('INVALID_TRANSITION','PC_NOT_PAYMENT',PC_NOT_PAYMENT_TEXT);
   const reason=txt(reasonRaw);
   if(reason.length<PC_MIN_REASON||reason.length>PC_MAX_REASON)pcFail('VALIDATION','PC_REASON',PC_REASON_TEXT);

@@ -254,9 +254,33 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
             throw new Hcc.Domain.Errors.HccException(Hcc.Contracts.HccErrorCode.UNAVAILABLE, "This paper receipt number is being entered by someone else; try again in a moment.");
     }
 
-    public async Task InsertPaperReceiptAsync(ICommandTransaction tx, long receiptId, int propertyId, string no, DateOnly date, int by, DateTime utc, CancellationToken ct)
+    public async Task<bool> IsPaperReceiptAsync(ICommandTransaction tx, long receiptId, CancellationToken ct)
     {
-        await using var cmd = Sql(tx).Command("INSERT ivc.paper_receipt(receipt_id, property_id, paper_no, paper_date, entered_by, entered_utc) VALUES (@r, @p, @n, @d, @by, @utc);");
+        await using var cmd = Sql(tx).Command("SELECT COUNT(*) FROM ivc.paper_receipt WHERE receipt_id = @r;");
+        P(cmd, "@r", SqlDbType.BigInt, receiptId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) > 0;
+    }
+
+    public async Task<long> CashOnFolioDayAsync(ICommandTransaction tx, long folioId, DateOnly date, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT ISNULL(SUM(r.amount_paise), 0) FROM pay.receipt_books r WHERE r.folio_id = @f AND r.business_date = @d AND r.kind IN ('payment','deposit') AND (r.shift_id IS NOT NULL OR EXISTS (SELECT 1 FROM ivc.paper_receipt pr WHERE pr.receipt_id = r.receipt_id AND pr.is_cash = 1));");
+        P(cmd, "@f", SqlDbType.BigInt, folioId);
+        P(cmd, "@d", SqlDbType.Date, Date(date));
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+    }
+
+    public async Task<(int Serial, DateOnly Date)?> LastRestorationAsync(ICommandTransaction tx, int propertyId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT TOP (1) serial, restored_date FROM ivc.paper_outage WHERE property_id = @p AND restored_date IS NOT NULL ORDER BY restored_date DESC, serial DESC;");
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (rd.GetInt32(0), D(rd, 1)) : null;
+    }
+
+    public async Task InsertPaperReceiptAsync(ICommandTransaction tx, long receiptId, int propertyId, string no, DateOnly date, bool isCash, int by, DateTime utc, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("INSERT ivc.paper_receipt(receipt_id, property_id, paper_no, paper_date, is_cash, entered_by, entered_utc) VALUES (@r, @p, @n, @d, @c, @by, @utc);");
+        P(cmd, "@c", SqlDbType.Bit, isCash);
         P(cmd, "@r", SqlDbType.BigInt, receiptId);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         P(cmd, "@n", SqlDbType.VarChar, no, 10);

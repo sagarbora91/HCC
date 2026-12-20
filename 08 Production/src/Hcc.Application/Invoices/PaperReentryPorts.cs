@@ -59,7 +59,16 @@ public interface IPaperReentryStore
 
     Task LockReceiptNoAsync(ICommandTransaction tx, int propertyId, string no, CancellationToken ct);
 
-    Task InsertPaperReceiptAsync(ICommandTransaction tx, long receiptId, int propertyId, string no, DateOnly date, int by, DateTime utc, CancellationToken ct);
+    Task InsertPaperReceiptAsync(ICommandTransaction tx, long receiptId, int propertyId, string no, DateOnly date, bool isCash, int by, DateTime utc, CancellationToken ct);
+
+    /// <summary>True when the receipt was written on paper (it has a row in ivc.paper_receipt).</summary>
+    Task<bool> IsPaperReceiptAsync(ICommandTransaction tx, long receiptId, CancellationToken ct);
+
+    /// <summary>Cash taken for the folio on a date: shift cash and paper cash (payments and deposits), for the Rs 2,00,000 warning.</summary>
+    Task<long> CashOnFolioDayAsync(ICommandTransaction tx, long folioId, DateOnly date, CancellationToken ct);
+
+    /// <summary>The latest restoration date of any outage of the property, or null.</summary>
+    Task<(int Serial, DateOnly Date)?> LastRestorationAsync(ICommandTransaction tx, int propertyId, CancellationToken ct);
 
     Task<IReadOnlyList<PaperReceiptRow>> ReceiptsByNoAsync(ICommandTransaction tx, int propertyId, IReadOnlyList<string> nos, CancellationToken ct);
 
