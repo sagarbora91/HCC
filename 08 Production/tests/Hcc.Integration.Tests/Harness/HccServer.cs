@@ -77,6 +77,16 @@ public sealed partial class HccServer : IAsyncDisposable
 
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
+            // TN1 note 6 (socket-error flake under load): on a busy PC a request body or response is read slowly for a few seconds (thread pool starved by SQL Express and other
+            // tests). Kestrel's default minimum data rates (240 bytes/s after a 5 s grace) then close the connection and the client sees "connection forcibly closed". A test server
+            // has no slow-loris to defend against, so the rate checks are off and the idle / header timeouts are generous.
+            builder.WebHost.ConfigureKestrel(k =>
+            {
+                k.Limits.MinRequestBodyDataRate = null;
+                k.Limits.MinResponseDataRate = null;
+                k.Limits.RequestHeadersTimeout = TimeSpan.FromMinutes(5);
+                k.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(10);
+            });
             builder.Configuration["Hcc:Access:PasswordIterations"] = "20000"; // fast test hashes (stored per credential)
             builder.Configuration["Hcc:Access:PinIterations"] = "20000";
             builder.Services.AddHcc(builder.Configuration, h.Platform);
@@ -95,12 +105,22 @@ public sealed partial class HccServer : IAsyncDisposable
     }
 
     /// <summary>A browser-like client: the session travels in the HttpOnly cookie set by sign-in.</summary>
-    public HttpClient CookieClient() => new(new HttpClientHandler { CookieContainer = new CookieContainer(), UseCookies = true }) { BaseAddress = BaseAddress };
+    public HttpClient CookieClient() => new(NewHandler(new CookieContainer())) { BaseAddress = BaseAddress, Timeout = TimeSpan.FromMinutes(10) };
+
+    /// <summary>TN1 note 6: a pooled connection is retired well before the server's keep-alive timeout (a connection the server closed while it sat idle is never reused), and a client never gives up first on a busy PC.</summary>
+    private static SocketsHttpHandler NewHandler(CookieContainer? cookies) => new()
+    {
+        CookieContainer = cookies ?? new CookieContainer(),
+        UseCookies = cookies is not null,
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(20),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(1),
+        ConnectTimeout = TimeSpan.FromMinutes(1),
+    };
 
     /// <summary>An APK-like client on a registered device: bearer session token + device header.</summary>
     public HttpClient DeviceClient(string deviceToken)
     {
-        var c = new HttpClient { BaseAddress = BaseAddress };
+        var c = new HttpClient(NewHandler(null)) { BaseAddress = BaseAddress, Timeout = TimeSpan.FromMinutes(10) };
         c.DefaultRequestHeaders.Add(AccessConventions.DeviceTokenHeader, deviceToken);
         return c;
     }
