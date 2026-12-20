@@ -8,61 +8,61 @@
    row, so the chip ran 13 to 50 px past the edge. Fix: the DEMO pill is icon only (as on the phone), the chip never shrinks or clips, and when the two halves still do not
    fit side by side (text 1.3, Android font 1.3) the right half drops to its own row under the breadcrumb, which then keeps the full width. */
 @media (min-width:481px) and (max-width:899.98px){
-  .app-shell.fit-shell .topbar.fit-topbar{height:auto;min-height:var(--fit-topbar);flex-wrap:wrap;row-gap:0;align-content:center}
-  .app-shell.fit-shell .fit-topbar .topbar-left{flex:1 1 200px;min-width:200px}
-  .app-shell.fit-shell .fit-topbar .topbar-right{flex:0 1 auto;margin-left:auto;flex-wrap:wrap;justify-content:flex-end;max-width:100%}
-  .app-shell.fit-shell .fit-topbar .fit-demo-pill{font-size:0;padding:0 8px;gap:2px}
-  .app-shell.fit-shell .fit-demo-pop{right:8px;width:calc(100vw - 16px)}
-  .app-shell.fit-shell .fit-topbar .topbar-right .current-user{flex:none;max-width:none;overflow:visible;text-overflow:clip;white-space:nowrap}
+  :root .app-shell.fit-shell .topbar.fit-topbar{height:auto;min-height:var(--fit-topbar);flex-wrap:wrap;row-gap:0;align-content:center}
+  :root .app-shell.fit-shell .fit-topbar .topbar-left{flex:1 1 200px;min-width:200px}
+  :root .app-shell.fit-shell .fit-topbar .topbar-right{flex:0 1 auto;margin-left:auto;flex-wrap:wrap;justify-content:flex-end;max-width:100%}
+  :root .app-shell.fit-shell .fit-topbar .fit-demo-pill{font-size:0;padding:0 8px;gap:2px}
+  :root .app-shell.fit-shell .fit-demo-pop{right:8px;width:calc(100vw - 16px)}
+  :root .app-shell.fit-shell .fit-topbar .topbar-right .current-user{flex:none;max-width:none;overflow:visible;text-overflow:clip;white-space:nowrap}
 }
 
 /* ── D28-T3 · wide tables in portrait: the row action stays visible ─────────────────────────────────────────────────────────────────────────────
-   Chosen: a sticky last column inside the panel that already scrolls (Arrivals 668 px, Reservations 786, Guests & folios 829, Cash book 678 in a 567 px panel). Every
+   Chosen: a sticky last column inside the panel that already scrolls (Arrivals 668 px, Reservations 786, Guests & folios 829, Cash book 678 in a 567 px panel; at 961 px landscape the Cash book still needs 678 px in a 616 px panel, so the rule runs up to 1023 px). Every
    table of the main lists ends in an action column with an empty header; that column stays at the right edge while the data columns scroll under it. Stacking cells as
    cards (the Owner digest way) was not chosen: these tables have 7 to 9 columns that staff compare across rows, and the page height is fixed. */
-@media (max-width:899.98px){
-  .fit-panel-body table:has(thead th:last-child:empty) :is(th,td):last-child{position:sticky;right:0;z-index:1;background:var(--surface);box-shadow:-6px 0 6px -6px var(--line)}
-  .fit-panel-body table:has(thead th:last-child:empty) thead th:last-child{background:var(--c-fffcf8)}
+@media (max-width:1023.98px){
+  :root .fit-panel-body table:has(thead th:last-child:empty) :is(th,td):last-child{position:sticky;right:0;z-index:1;background:var(--surface);box-shadow:-6px 0 6px -6px var(--line)}
+  :root .fit-panel-body table:has(thead th:last-child:empty) thead th:last-child{background:var(--c-fffcf8)}
 }
 
 /* ── D28-T5 / D28-T7 · page header in portrait: buttons wrap instead of being clipped; Day closing rail wraps ───────────────────────────────────────
    Cause: `.fit-page-head` is nowrap and `.fit-page-actions` is `overflow:hidden; justify-content:flex-end`, so a header whose buttons are wider than the room left of the
    title clipped them at the left edge ("e 24 Oct" on Day closing, "_, CSV" on the report pages). Fix: the header wraps and the actions wrap in their own row. */
 @media (max-width:899.98px){
-  .app-shell .content .fit-page>.fit-page-head{flex-wrap:wrap;row-gap:8px;height:auto}
-  .app-shell .fit-page-actions{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-start;overflow:visible;max-width:100%}
-  .app-shell .fit-page-actions>.inline{flex-wrap:wrap;justify-content:flex-start}
-  .app-shell .fit-page-heading{flex:1 1 220px}
+  :root .app-shell .content .fit-page>.fit-page-head{flex-wrap:wrap;row-gap:8px;height:auto}
+  :root .app-shell .fit-page-actions{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-start;overflow:visible;max-width:100%}
+  :root .app-shell .fit-page-actions>.inline{flex-wrap:wrap;justify-content:flex-start}
+  :root .app-shell .fit-page-heading{flex:1 1 220px}
   /* the seven steps of Day closing (and the other step pages) wrap in the rail instead of running off the right edge in a strip */
-  .fit-step-rail{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));overflow-x:hidden;overflow-y:auto;max-height:none}
-  .fit-step-rail>li{min-width:0}
-  .fit-step-rail .fit-step{width:100%}
-  .fit-step-rail .fit-rail-sum{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:100%}
+  :root .fit-step-rail{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));overflow-x:hidden;overflow-y:auto;max-height:none}
+  :root .fit-step-rail>li{min-width:0}
+  :root .fit-step-rail .fit-step{width:100%}
+  :root .fit-step-rail .fit-rail-sum{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:100%}
 }
 
 /* ── D28-T8 · folio tab buttons ("A · name · amount") ───────────────────────────────────────────────────────────────────────────────────────────
    Cause: they are plain `<button>`s in `.filters.sf-switcher`, not `.btn`, so the touch rule `.modal button{font-size:16px}` of z-tablet.css (all buttons of the
    dialog) won while every `.btn` of the folio dialog is 10 px (`.booking-actions .btn`). Fix: the tabs take the dialog's button size; the height stays 48 px. */
 @media screen and (pointer:coarse) and (min-width:600px){
-  .modal .sf-switcher button,.app-shell .sf-switcher button{font-size:10px}
+  :root .modal .sf-switcher button,:root .app-shell .sf-switcher button{font-size:10px}
 }
 
 /* ── D28-T4 · touch targets of 48 px on the tablet shell (touch screens below 1024 px; a desktop with a mouse is unchanged) ────────────────────────
    Filter chips, "Show more" and the other plain buttons, the list search field, row links (guest links, text links), icon buttons and the breadcrumb were 44 px (z-tablet.css "dense"); a tick box or a radio gets
    a 48 px tap area through its label, the drawn box does not change. */
 @media screen and (pointer:coarse) and (max-width:1023.98px){
-  .app-shell button,.modal button,.app-shell .filters button,.app-shell .m-chips button,.app-shell .chips button,.app-shell .fit-tabs-bar [role=tab],
-  .app-shell input:not([type=checkbox]):not([type=radio]),.app-shell select,.app-shell textarea,
-  .modal input:not([type=checkbox]):not([type=radio]),.modal select,
-  .app-shell .guest-link,.app-shell .text-btn,.app-shell .icon-btn,.app-shell .crumbs button,
-  .modal .guest-link,.modal .text-btn,.modal .icon-btn,.modal .sf-switcher button{min-height:48px!important}
-  .app-shell .icon-btn,.modal .icon-btn{min-width:48px}
-  .app-shell label:has(>input[type=checkbox]),.app-shell label:has(>input[type=radio]),
-  .modal label:has(>input[type=checkbox]),.modal label:has(>input[type=radio]){min-height:48px;display:flex;align-items:center;gap:10px}
+  :root .app-shell button,:root .modal button,:root .app-shell .filters button,:root .app-shell .m-chips button,:root .app-shell .chips button,:root .app-shell .fit-tabs-bar [role=tab],
+  :root .app-shell input:not([type=checkbox]):not([type=radio]),:root .app-shell select,:root .app-shell textarea,
+  :root .modal input:not([type=checkbox]):not([type=radio]),:root .modal select,
+  :root .app-shell .guest-link,:root .app-shell .text-btn,:root .app-shell .icon-btn,:root .app-shell .crumbs button,
+  :root .modal .guest-link,:root .modal .text-btn,:root .modal .icon-btn,:root .modal .sf-switcher button{min-height:48px!important}
+  :root .app-shell .icon-btn,:root .modal .icon-btn{min-width:48px}
+  :root .app-shell label:has(>input[type=checkbox]),:root .app-shell label:has(>input[type=radio]),
+  :root .modal label:has(>input[type=checkbox]),:root .modal label:has(>input[type=radio]){min-height:48px;display:flex;align-items:center;gap:10px}
 }
 
 /* D28-T4 · Day closing page: the banner under the title used 8, 9 and 10 px text ("CURRENT BUSINESS DATE" 8 px, the status pill 9 px, the time zone line 10 px).
    The other pages never go below 11 px (`.btn` 11 px, `small` 11 px, page subtitles 11 px), so on touch screens below 1024 px the banner uses 11 px. */
 @media screen and (pointer:coarse) and (max-width:1023.98px){
-  .app-shell [data-fit-page="closing"] .closing-banner .eyebrow,.app-shell [data-fit-page="closing"] .closing-banner p,.app-shell [data-fit-page="closing"] .closing-banner .pill{font-size:11px}
+  :root .app-shell [data-fit-page="closing"] .closing-banner .eyebrow,:root .app-shell [data-fit-page="closing"] .closing-banner p,:root .app-shell [data-fit-page="closing"] .closing-banner .pill{font-size:11px}
 }

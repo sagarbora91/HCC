@@ -17,6 +17,10 @@ export async function register({test,M,assert}){
     for(const m of c.matchAll(/font-size:\s*(\d+)px/g))assert.ok(+m[1]>=10,'font size '+m[1]);
     for(const f of ['y-scrfix.css','z-themefix.css'])assert.ok(!c.includes(f.replace('.css','')+'{'),'does not edit '+f);
   });
+  test(T+'every rule of the sheet starts with :root (it sorts before z-tablet.css and z-fit.css, so equal specificity would lose)',()=>{
+    const c=css().replace(/\/\*[\s\S]*?\*\//g,'');
+    for(const m of c.matchAll(/(^|[{}])\s*([^@{}]+?)\s*\{/g)){for(const sel of m[2].split(/,(?![^(]*\))/))assert.match(sel.trim(),/^:root /,sel.trim().slice(0,60));}
+  });
   test(T+'D28-T1: top bar in portrait: DEMO pill icon only, the user chip never clips, the bar may wrap and the squeeze counts a wrapped bar as tight',()=>{
     const b=block(css(),'@media (min-width:481px) and (max-width:899.98px)');
     assert.match(b,/\.topbar\.fit-topbar\{[^}]*flex-wrap:wrap/);
@@ -24,9 +28,9 @@ export async function register({test,M,assert}){
     assert.match(b,/\.current-user\{flex:none;[^}]*overflow:visible[^}]*white-space:nowrap/);
     assert.match(src('src/app/App.tsx'),/const tight=\(\)=>el\.scrollWidth>el\.clientWidth\+1\|\|el\.offsetHeight>/);
   });
-  test(T+'D28-T3: the action column (empty last header) is sticky inside the scrolling panel below 900 px',()=>{
+  test(T+'D28-T3: the action column (empty last header) is sticky inside the scrolling panel below 1024 px',()=>{
     const c=css();
-    assert.match(c,/@media \(max-width:899\.98px\)\{\s*\.fit-panel-body table:has\(thead th:last-child:empty\) :is\(th,td\):last-child\{position:sticky;right:0;[^}]*background:var\(--surface\)/);
+    assert.match(c,/@media \(max-width:1023\.98px\)\{\s*:root \.fit-panel-body table:has\(thead th:last-child:empty\) :is\(th,td\):last-child\{position:sticky;right:0;[^}]*background:var\(--surface\)/);
   });
   test(T+'D28-T5 / D28-T7: the page header and its actions wrap, nothing is clipped; the step rail wraps',()=>{
     const c=css();
@@ -35,15 +39,15 @@ export async function register({test,M,assert}){
     assert.match(c,/\.fit-step-rail\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(150px,1fr\)\);overflow-x:hidden/);
   });
   test(T+'D28-T8: the folio tab buttons take the dialog button size (10 px, as .booking-actions .btn), not the 16 px of the touch rule',()=>{
-    assert.match(css(),/\.modal \.sf-switcher button,\.app-shell \.sf-switcher button\{font-size:10px\}/);
+    assert.match(css(),/:root \.modal \.sf-switcher button,:root \.app-shell \.sf-switcher button\{font-size:10px\}/);
     assert.match(src('src/styles/folio.css'),/\.sf-switcher button\{/);
     assert.match(src('src/styles/z-tablet.css'),/\.modal button[^{]*\{\s*min-height:\s*var\(--hcc-touch-dense\)\s*!important;\s*font-size:\s*16px;/);
     assert.match(src('src/styles.css'),/\.booking-actions \.btn\{font-size:10px\}/);
   });
   test(T+'D28-T4: 48 px for touch screens below 1024 px (chips, search field, row links, icon buttons, breadcrumb), a 48 px label area for tick boxes and radios, the closing banner is 11 px',()=>{
     const c=css();
-    const b=block(c,'@media screen and (pointer:coarse) and (max-width:1023.98px){\n  .app-shell button,.modal button');
-    for(const s of ['.app-shell button,.modal button','.filters button','.m-chips button','input:not([type=checkbox]):not([type=radio])','.guest-link','.icon-btn','.crumbs button'])assert.ok(b.includes(s),s);
+    const b=block(c,'@media screen and (pointer:coarse) and (max-width:1023.98px){\n  :root .app-shell button,:root .modal button');
+    for(const s of [':root .app-shell button,:root .modal button','.filters button','.m-chips button','input:not([type=checkbox]):not([type=radio])','.guest-link','.icon-btn','.crumbs button'])assert.ok(b.includes(s),s);
     assert.match(b,/min-height:48px!important/);
     assert.match(b,/label:has\(>input\[type=checkbox\]\)[\s\S]*label:has\(>input\[type=radio\]\)[\s\S]*\{min-height:48px/);
     assert.match(c,/\[data-fit-page="closing"\] \.closing-banner \.eyebrow[\s\S]*\{font-size:11px\}/);
