@@ -200,4 +200,41 @@ public sealed class Sf2bEstimateTests
         await s.ScalarAsync("UPDATE bill.meal_plan_price SET effective_from = '2026-11-01'; SELECT 1;", Ct);
         Assert.Equal(2 * 315_000L, await StaysOfAsync(staff, st.CompanyX));
     }
+
+    // ── TN2 (inventory note 4): a SINGLE-folio company stay (reservation.company_id = the company, no company folio) counts the unposted nights' plan lines too ──
+
+    /// <summary>In-house stay of room 201 (24-27 Oct, 3 × 3,000 + 5 % = 3,150) billed to company X by the reservation's own company link: folio A only, no company folio. Nothing posted.</summary>
+    private static async Task<(long ReservationId, long CompanyX, CheckInResult CheckIn)> OpenSingleFolioAsync(HccServer s, EndToEndTests.Staff staff, string phone, string code, string gst, long addOnPaise)
+    {
+        var st = await OpenAsync(s, staff, phone, ["room"], code, gst, addOnPaise);
+        // drop the company folio B again: the stay is billed to X through its own company link, the single-folio case of the note
+        await s.ScalarAsync($"UPDATE bill.folio SET removed_utc = SYSUTCDATETIME() WHERE folio_id = {st.FolioB}; UPDATE inv.reservation SET company_id = {st.CompanyX} WHERE reservation_id = {st.ReservationId}; SELECT 1;", Ct);
+        return (st.ReservationId, st.CompanyX, st.CheckIn);
+    }
+
+    [Fact]
+    public async Task TN2_ESTIMATE_single_folio_company_stay_counts_a_separate_plan_for_every_unposted_night()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenSingleFolioAsync(s, staff, "9800000621", "SEPX", "separate", 20000);
+        // golden by hand: 3 nights × (3,000 + 5 % = 3,150) = 9,450; plan 200 × 1 guest + 5 % food = 210 a night × 3 = 630; 9,450 + 630 = 10,080 (before: 9,450)
+        Assert.Equal(ThreeNights + 63_000, await StaysOfAsync(staff, st.CompanyX));
+        // 2 guests: 3 × (400 + 20) = 1,260
+        await s.ScalarAsync($"UPDATE inv.reservation SET adults = 2 WHERE reservation_id = {st.ReservationId}; SELECT 1;", Ct);
+        Assert.Equal(ThreeNights + 126_000, await StaysOfAsync(staff, st.CompanyX));
+    }
+
+    [Fact]
+    public async Task TN2_ESTIMATE_single_folio_company_stay_counts_a_bundled_plan_at_the_composite_slab_and_a_posted_night_is_not_counted_twice()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenSingleFolioAsync(s, staff, "9800000622", "CPX", "bundled", 20000);
+        // golden by hand: 3,000 + 200 = 3,200 ≤ 7,500 → both at 5 %: night 3,150 + add-on 210 = 3,360 a night × 3 = 10,080
+        Assert.Equal(3 * 336_000L, await StaysOfAsync(staff, st.CompanyX));
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(st.CheckIn.StayId, new DateOnly(2026, 10, 24)), Ct);
+        await Wire.CommandAsync<MealPlanNightsResult>(staff.Owner, "PostMealPlanNights", new PostMealPlanNightsRequest(), Ct);
+        Assert.Equal(3 * 336_000L, await StaysOfAsync(staff, st.CompanyX)); // posted night + its plan line + two unposted nights: unchanged
+    }
 }

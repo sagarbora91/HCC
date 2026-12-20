@@ -146,10 +146,16 @@ export function grpSweep(s:State):string[]{
 }
 
 /** Estimated unpaid value of a stay: posted lines + unposted agreed nights, GST per night, less net payments. Company credit stays owed. */
-export function grpBookingExposure(s:State,b:Booking){
+export function grpBookingExposure(s:State,b:Booking,withPlan=true){
   if(!GRP_ACTIVE.includes(b.status))return 0;
   const t=totals(b);let net=t.net,tax=t.tax;
-  if(b.status!=='Departed')for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){net+=b.rate;tax+=gstLineTax(b.rate,gstForRoomNight(s,d,b.rate).bps);}
+  if(b.status!=='Departed')for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){
+    // TN2 (inventory note 4): a single-folio stay counts the meal plan of every unposted night like a split company folio does (sfFolioExposure) and the server estimate does:
+    // a separate plan = its own line at the food rate; a bundled plan rides with the night, both at the slab of (rate + add-on). `withPlan` false = the group ledger's member estimate, which never counted plans.
+    const pl=withPlan?catPlanNightLine(s,b,d):undefined,bundled=!!pl?.planBundled;
+    net+=b.rate;tax+=gstLineTax(b.rate,bundled?pl!.taxBps:gstForRoomNight(s,d,b.rate).bps);
+    if(pl){net+=pl.amount;tax+=gstLineTax(pl.amount,pl.taxBps);}
+  }
   return Math.max(0,net+tax-t.paid);
 }
 // F8-SF-DOMAIN · D7 per company folio (SF-CONTRACT §7.2)
@@ -274,7 +280,7 @@ export function grpAttritionGst(s:State,l:GRPAttritionLine){const rate=gstForRoo
 
 /** Read-only master folio: each member stay with its folio totals, and the group sum. */
 export function grpMasterFolio(s:State,blk:GRPBlock){
-  const rows=grpMembers(s,blk).map(m=>{const t=totals(m.b);return {id:m.b.id,guest:m.b.guest,room:m.b.room,type:m.type,status:m.b.status,rate:m.b.rate,net:t.net,tax:t.tax,total:t.total,paid:t.paid,balance:t.balance,estimate:grpBookingExposure(s,m.b)};});
+  const rows=grpMembers(s,blk).map(m=>{const t=totals(m.b);return {id:m.b.id,guest:m.b.guest,room:m.b.room,type:m.type,status:m.b.status,rate:m.b.rate,net:t.net,tax:t.tax,total:t.total,paid:t.paid,balance:t.balance,estimate:grpBookingExposure(s,m.b,false)};});
   const live=rows.filter(r=>GRP_ACTIVE.includes(r.status));
   const sum=(k:'net'|'tax'|'total'|'paid'|'balance'|'estimate')=>live.reduce((a,r)=>a+r[k],0);
   return {rows,totals:{net:sum('net'),tax:sum('tax'),total:sum('total'),paid:sum('paid'),balance:sum('balance'),estimate:sum('estimate')}};
