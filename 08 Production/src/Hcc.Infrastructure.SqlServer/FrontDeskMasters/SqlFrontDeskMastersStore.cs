@@ -110,7 +110,7 @@ internal static class FdmSql
     {
         var (table, date, filter) = document switch
         {
-            "INV" or "BOS" => ("ivc.invoice", "invoice_date", " AND doc_type = @t"),
+            "INV" or "BOS" or "MAN" => ("ivc.invoice", "invoice_date", " AND doc_type = @t"),
             "CRN" => ("ivc.credit_note", "note_date", string.Empty),
             _ => (null, null, null),
         };

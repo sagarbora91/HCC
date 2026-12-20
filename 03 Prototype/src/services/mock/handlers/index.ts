@@ -123,6 +123,7 @@ import {handlers as paymentCorrection} from './payment-correction'; // SF3 payco
 // /SF3-B1
 // SF3-C1
 import {handlers as compStay} from './comp-stay'; // SF3 compstay: STAY_COMPLIMENTARY, STAY_COMPLIMENTARY_REVOKE
+import {handlers as paperInvoice} from './paper-invoice'; // PAP lanes 1-2: PAPER_BOOK_RECORD, PAPER_NO_CANCEL, PAPER_INVOICE_ENTER / CONFIRM / REJECT
 // /SF3-C1
 import {handlers as digest} from './digest'; // F4-T2
 import {handlers as catalogue} from './catalogue'; // MA-2 (last: wraps folio APPROVAL)
@@ -201,6 +202,7 @@ const F8:Record<string,Handler>={ // F8 lanes (F8_Briefs): spread your NEW comma
   // /SF3-B1
   // SF3-C1
   ...compStay,
+  ...paperInvoice,
   // /SF3-C1
   // F8-QW-NA
   // F8-QW-NA end

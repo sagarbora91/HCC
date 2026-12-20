@@ -20,10 +20,10 @@ public static partial class FrontDeskMastersRules
 {
     public static readonly IReadOnlyList<string> Segments = ["DIRECT", "OTA", "CORPORATE", "AGENT", "GROUP", "OTHER"];
     public static readonly IReadOnlyList<string> ChannelSegments = ["OTA", "CORPORATE", "AGENT"];
-    public static readonly IReadOnlyList<string> Documents = ["INV", "BOS", "CRN", "RCP", "KOT", "REG", "RST"];
+    public static readonly IReadOnlyList<string> Documents = ["INV", "BOS", "CRN", "RCP", "KOT", "REG", "RST", "MAN"];
     /// <summary>GST documents (yearly reset, PREFIX/FY/digits within 16 characters). MA-11: RST = Wave B's restaurant tax invoices (DEC-072),
     /// read by the invoices module through <c>INumberSeriesSource</c> exactly like the tax-invoice series.</summary>
-    public static readonly IReadOnlyList<string> GstDocuments = ["INV", "BOS", "CRN", "RST"];
+    public static readonly IReadOnlyList<string> GstDocuments = ["INV", "BOS", "CRN", "RST", "MAN"];
     /// <summary>MA-11: series defined but RESERVED — no command numbers these documents yet (receipts print the receipt id, KOTs a per-outlet
     /// counter, registration cards the booking). Kept so the Owner can set them up before they are switched on.</summary>
     public static readonly IReadOnlyList<string> ReservedDocuments = ["RCP", "KOT", "REG"];
@@ -67,6 +67,7 @@ public static partial class FrontDeskMastersRules
         "KOT" => "KOT",
         "REG" => "registration card",
         "RST" => "restaurant tax invoice",
+        "MAN" => "manual bill book (tax invoice typed from paper)",
         _ => doc,
     };
 

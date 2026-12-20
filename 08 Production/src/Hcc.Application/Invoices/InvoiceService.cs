@@ -61,6 +61,25 @@ public sealed class InvoiceService(ICommandRunner runner, IAccessPolicy policy, 
         return IssueCoreAsync(tx, Source(req.SourceKind), req, ct);
     }
 
+    /// <summary>PAP lanes 1-2: the supplier (hotel) as a tax invoice shows it, for the paper-invoice service. A paper invoice needs the same valid hotel GSTIN as any other tax invoice.</summary>
+    internal async Task<(SupplierInfo Supplier, string Gstin, string State)> PaperSupplierAsync(ICommandTransaction tx, int propertyId, CancellationToken ct)
+    {
+        var supplier = await SupplierAsync(tx, propertyId, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(supplier.Gstin)) throw new HccException(HccErrorCode.INVALID_TRANSITION, MissingGstinMessage);
+        if (Gstin.Problem(supplier.Gstin, "hotel") is { } problem) throw HccException.Validation($"{problem} {GstinSettingHint}");
+        var g = Gstin.Validate(supplier.Gstin, "hotel");
+        return (supplier, g, Gstin.StateCode(g));
+    }
+
+    /// <summary>PAP lanes 1-2: the prefix of the manual bill-book series on a date: the optional MAN row of the numbering-series master, else the tax-invoice prefix in force (DEC-197: HPE), else the invoicePrefix setting.</summary>
+    internal async Task<string> PaperPrefixAsync(ICommandTransaction tx, int propertyId, DateOnly date, CancellationToken ct)
+    {
+        var man = series is null ? null : await series.InForceAsync(tx, propertyId, InvoiceNumbering.Code(InvoiceDocType.ManualInvoice), date, ct).ConfigureAwait(false);
+        if (man?.Prefix is { Length: > 0 } mp) return mp;
+        var inv = series is null ? null : await series.InForceAsync(tx, propertyId, InvoiceNumbering.Code(InvoiceDocType.TaxInvoice), date, ct).ConfigureAwait(false);
+        return inv?.Prefix is { Length: > 0 } ip ? ip : await PrefixAsync(tx, propertyId, ct).ConfigureAwait(false);
+    }
+
     /// <summary>The plain reason no tax invoice can be numbered (hotel GSTIN missing or invalid), or null when the hotel can issue one.</summary>
     internal async Task<string?> SupplierProblemAsync(ICommandTransaction tx, int propertyId, CancellationToken ct)
     {

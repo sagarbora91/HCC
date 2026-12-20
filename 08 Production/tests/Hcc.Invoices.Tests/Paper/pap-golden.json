@@ -1,0 +1,94 @@
+{
+ "no": "HPE/2627/M0012",
+ "paper": {
+  "lines": [
+   {
+    "desc": "Room accommodation, 2 nights",
+    "sac": "996311",
+    "qty": 2,
+    "bps": 500,
+    "gross": 700000,
+    "taxable": 666666,
+    "cgst": 16666,
+    "sgst": 16666
+   },
+   {
+    "desc": "Food (room service)",
+    "sac": "996331",
+    "qty": 1,
+    "bps": 500,
+    "gross": 21000,
+    "taxable": 20000,
+    "cgst": 500,
+    "sgst": 500
+   },
+   {
+    "desc": "Laundry",
+    "sac": "999715",
+    "qty": 1,
+    "bps": 1800,
+    "gross": 30000,
+    "taxable": 25424,
+    "cgst": 2288,
+    "sgst": 2288
+   }
+  ],
+  "roundOff": 2,
+  "total": 751000
+ },
+ "folio": [
+  {
+   "net": 333333,
+   "bps": 500
+  },
+  {
+   "net": 333333,
+   "bps": 500
+  },
+  {
+   "net": 20000,
+   "bps": 500
+  },
+  {
+   "net": 25424,
+   "bps": 1800
+  }
+ ],
+ "expected": {
+  "hcc": {
+   "taxable": 712090,
+   "cgst": 19456,
+   "sgst": 19454,
+   "total": 751000,
+   "slabs": [
+    {
+     "bps": 500,
+     "taxable": 686666,
+     "cgst": 17168,
+     "sgst": 17166
+    },
+    {
+     "bps": 1800,
+     "taxable": 25424,
+     "cgst": 2288,
+     "sgst": 2288
+    }
+   ]
+  },
+  "variance": [
+   {
+    "bps": 500,
+    "taxable": 0,
+    "cgst": -2,
+    "sgst": 0
+   },
+   {
+    "bps": 1800,
+    "taxable": 0,
+    "cgst": 0,
+    "sgst": 0
+   }
+  ],
+  "overBand": false
+ }
+}

@@ -55,6 +55,8 @@ public partial class RbacV2MatrixTests(AccessDatabase db) : IClassFixture<Access
         ["PERM-NET-002"] = ["A", "A", "—", "—", "—", "—", "—", "—", "—", "—"],
         // SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026, migration 4942): close.override (close past open POS checks, key cards or backup with a written reason) = Owner, Manager.
         ["PERM-CLS-005"] = ["A", "A", "—", "—", "—", "—", "—", "—", "—", "—"],
+        // PAP lanes 1-2 (migration 5013, DEC-326): invoices.paper.confirm (confirm / reject a paper invoice, record bill books, cancel a paper number) = Owner, Manager.
+        ["PERM-INV-007"] = ["A", "A", "—", "—", "—", "—", "—", "—", "—", "—"],
     };
 
     /// <summary>L cells: the Manager's limit in paise (DEC-063 G1 Rs 1,000; GRP-003 Rs 10,000 as seeded by 2201).</summary>

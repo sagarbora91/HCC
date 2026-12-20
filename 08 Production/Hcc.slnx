@@ -423,6 +423,10 @@
     <!-- SF3-QRSURVEY -->
     <File Path="database/migrations/4988_meas_survey_token.sql" />
     <File Path="database/migrations/4989_meas_survey_token_stats.sql" />
+    <File Path="database/migrations/5010_paper_invoice_types.sql" />
+    <File Path="database/migrations/5011_paper_invoice.sql" />
+    <File Path="database/migrations/5012_paper_books.sql" />
+    <File Path="database/migrations/5013_paper_rbac_seed.sql" />
     <!-- /SF3-QRSURVEY -->
   </Folder>
 </Solution>

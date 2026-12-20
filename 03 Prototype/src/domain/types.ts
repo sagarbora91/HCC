@@ -192,6 +192,10 @@ export type Booking={id:string;guest:string;email:string;people:number;room:stri
   rateSource?:'tariff'|'agreed';
   /** A2: earlier invoice revisions of this stay; `invoiceNo` is always the current one. */
   invoiceRevisions?:{no:string;date:string;supersedes:string}[];
+  /** PAP lanes 1-2 (design note HCC_Paper_Bills_Reentry_Design_v1): the paper invoice (manual bill book HPE/2627/M####) typed from the paper copy; Pending until a Manager / the Owner confirms,
+   *  then `invoiceNo` = its number. `paperInvoiceNeeded` = the business date the stay checked out on paper while it has no paper invoice yet (a rejected entry puts it back here; it never gets a system number). */
+  paperInvoice?:import('./streams/paper-invoice').PaperInvoice;
+  paperInvoiceNeeded?:string;
   // F8
   /** F8 SF split folio (SCHEMA 16, SF-CONTRACT §2): the stay's folios A…D with payer and routing; absent = one implicit folio A (today's stay).
    *  On a split stay `invoiceNo` is the first folio invoice issued (back-compat); each folio keeps its own in SFFolio.invoiceNo. */
@@ -420,6 +424,8 @@ export type State={
   sysHealthX?:import('./streams/syshealth').SYSState;
   /** MA-5 front-desk lists: numbering-series allocation counters (absent until a non-seeded series issues a number). */
   frontdeskMasterX?:import('./streams/frontdesk-master').FDMState;
+  /** PAP lanes 1-2: recorded bill books, cancelled / spoilt paper numbers and the paper log (optional slice; no SCHEMA bump). */
+  paperX?:import('./streams/paper-invoice').PaperState;
   /** DEC-120 SCC expense features: monthly budgets, recurring templates, petty-cash float top-ups, the Udhaar credit register, month locks. */
   expensesX?:import('./streams/expenses-scc').EXPState;
 

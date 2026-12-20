@@ -18,6 +18,7 @@
 //             GUEST_SAVE → with a booking and `verified`: RegisterGuest; otherwise SaveGuestProfile (create / edit, versioned).
 //   Customers 360 has no command of its own in the prototype (read only); the server's CRM commands (tags, notes, consent, merge)
 //   have no prototype screen yet — see `unmapped`.
+import {paperBody} from './paper-invoice'; // PAP lanes 1-2
 import type {Command,State} from '../../services/mock';
 import {HccClientError} from '../errors';
 import {isIsoDate} from '../wire';
@@ -161,6 +162,17 @@ export const frontdesk:SyncArea={
       // W4 D1: the checkout has happened on the server. An invoice refusal (e.g. no hotel GSTIN yet) must not report the checkout as
       // failed: the slices still reload (the stay shows Departed) and the screen shows the warning; "Issue invoice" retries later.
       const reload:SliceKey[]=['rooms','tasks',...FOLIO_SLICES];
+      // PAP lanes 1-2: a stay billed on paper takes no system number: its paper invoice is typed in (EnterPaperInvoice) or waits (paperNeeded). Never IssueInvoice.
+      if(c.cmd.paper||c.cmd.paperNeeded){
+        if(!c.cmd.paper){
+          try{await c.api.command('MarkPaperInvoiceNeeded',{folioId:c.ids.server('folio',id)},{step:'paper'});}
+          catch(e){if(e instanceof HccClientError&&e.wireCode==='UNAUTHENTICATED')throw e;return {reload,warning:`Checked out on paper, but the stay was not marked as waiting for its paper invoice: ${e instanceof Error?e.message:'refused'}.`};}
+          return {reload,warning:'Checked out on paper: type the paper invoice number next (Paper invoices). No system invoice number was issued.'};
+        }
+        try{await c.api.command('EnterPaperInvoice',paperBody(c.ids.server('folio',id),c.cmd.paper as Record<string,unknown>),{step:'paper'});}
+        catch(e){if(e instanceof HccClientError&&e.wireCode==='UNAUTHENTICATED')throw e;return {reload,warning:`Checked out, but the paper invoice was not entered: ${e instanceof Error?e.message:'refused'}. Enter it from the stay (Paper invoices); no system number was issued.`};}
+        return {reload};
+      }
       let invoice:unknown;
       try{invoice=await issueInvoiceAfterCheckout(c,id);}
       catch(e){if(e instanceof HccClientError&&e.wireCode==='UNAUTHENTICATED')throw e;return {reload,warning:invoiceStepWarning(e)};}

@@ -20,6 +20,9 @@ public static class InvoicePermissions
     /// <summary>Request a credit note (MGR A; REC, CSH, ACC R).</summary>
     public const string Request = "PERM-INV-005";
 
+    /// <summary>PAP lanes 1-2 (DEC-326): confirm or reject a paper invoice typed from the manual bill book, record bill books, mark a paper number cancelled (OWN, MGR; migration 5013). PERM-INV-006 stays reserved for e-invoice.</summary>
+    public const string PaperConfirm = "PERM-INV-007";
+
     /// <summary>Master configuration key of the tax-invoice prefix (W2-1 built-in setting).</summary>
     public const string PrefixSetting = "invoicePrefix";
 }
@@ -69,7 +72,7 @@ public sealed record SupplierInfo(string Name, string? Gstin, string StateName, 
 public sealed record InvoiceRecord(long InvoiceId, int PropertyId, InvoiceDocType DocType, string InvoiceNo, string FyCode, int Seq, DateOnly InvoiceDate,
     string SourceKind, long SourceId, string SourceRef, DateOnly? PeriodFrom, DateOnly? PeriodTo, Recipient Recipient, string SupplierName,
     string SupplierGstin, string SupplierState, string? SupplierAddress, IReadOnlyList<InvoiceLine> Lines, InvoiceFigures Figures, string AmountWords,
-    int IssuedBy, DateTime IssuedUtc, int Revision = 1);
+    int IssuedBy, DateTime IssuedUtc, int Revision = 1, Paise RoundOff = default);
 
 public sealed record CreditNoteRecord(long CreditNoteId, int PropertyId, string CreditNoteNo, string FyCode, int Seq, DateOnly NoteDate, long InvoiceId,
     long RequestId, CreditMode Mode, string Reason, IReadOnlyList<CreditLine> Lines, IReadOnlyList<long?> FolioChargeIds, InvoiceFigures Figures,

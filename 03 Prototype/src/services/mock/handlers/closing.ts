@@ -2,6 +2,7 @@
 // Register new or replacement command handlers here. A handler with the same name as a built-in command replaces it.
 // Kept built-in: POST_NIGHTS (M1 compatibility, no UI button). SHIFT_CLOSE (exact-count close by close-permission users) is re-registered here
 // with the same rules so the counter is recorded (W05 review F1: the person who counted may not lock the cash book day).
+import {ppCloseBlockers} from '../../../domain/streams/paper-invoice'; // PAP lanes 1-2
 import {fbkSweep} from '../../../domain/streams/feedback'; // F4-T3
 import type {Handler,Kit} from '../commands';
 import type {Expense} from '../../../domain/types';
@@ -122,6 +123,9 @@ export const handlers:Record<string,Handler>={
       if(!closingCanOverride(s,uid))fail('FORBIDDEN','Only an Owner or a Manager can close past these checks with a written reason.');
       const r=closingOverrideReason(cmd.overrideReason);if(r.ok)why=r.reason;else fail('VALIDATION',r.message);
     }
+    // PAP lanes 1-2: a checked-out paper stay with no confirmed invoice (Pending, or its number not typed yet) holds the close; never overridable. Server twin: CloseRules.Paper.
+    const paperHold=ppCloseBlockers(s);
+    assert(!paperHold.length,`Day close ${s.date} is blocked: ${paperHold.length} paper invoice${paperHold.length===1?'':'s'} not confirmed — ${paperHold.map(x=>x.label).join('; ')}. A Manager or the Owner confirms or rejects it (a stay checked out on paper needs its number typed).`,'INVALID_TRANSITION');
     const reopened=closingReopened(s); // DEC-077: the reopened earlier day is closed again first
     assert(!reopened,`Day close ${s.date} is blocked: reopened day closed again — close ${reopened?.date} again (Day closing) before closing today.`,'INVALID_TRANSITION');
     assert(!s.bookings.some(b=>b.status==='Confirmed'&&b.arrival<=s.date),'Resolve pending arrivals: check in or cancel after refunding advances.','INVALID_TRANSITION');

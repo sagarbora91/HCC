@@ -20,6 +20,8 @@ public static class InvoicesEndpoints
         services.AddSingleton<Hcc.Application.Pos.IPosInvoicePort, PosInvoicePort>(); // the POS settle / void issue their documents through it
         services.AddSingleton<IInvoiceDocumentRenderer, SimpleInvoiceRenderer>(); // ETP-REUSE: ETP PDF exporter behind the same port
         services.AddSingleton<InvoiceService>();
+        services.AddSingleton<IPaperInvoiceStore>(sp => new SqlPaperInvoiceStore()); // PAP lanes 1-2: paper bills re-entry (the manual bill-book series typed from paper)
+        services.AddSingleton<PaperInvoiceService>();
         services.AddSingleton<InvoiceQueries>();
         return services;
     }
@@ -34,6 +36,20 @@ public static class InvoicesEndpoints
             http.HccReply(await s.RequestCreditNoteAsync(http.HccCommand(InvoiceService.OpRequestCreditNote), body, ct)));
         g.MapPost("/commands/" + InvoiceService.OpDecideCreditNote, async (HttpContext http, DecideCreditNoteRequest body, InvoiceService s, CancellationToken ct) =>
             http.HccReply(await s.DecideCreditNoteAsync(http.HccCommand(InvoiceService.OpDecideCreditNote), body, ct)));
+
+        // PAP lanes 1-2 (DEC-326 / 327): the manual bill-book series is typed in from the paper copy; HCC never generates a number of it.
+        g.MapPost("/commands/" + PaperInvoiceService.OpEnter, async (HttpContext http, EnterPaperInvoiceRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.EnterAsync(http.HccCommand(PaperInvoiceService.OpEnter), body, ct)));
+        g.MapPost("/commands/" + PaperInvoiceService.OpConfirm, async (HttpContext http, FolioPaperRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.ConfirmAsync(http.HccCommand(PaperInvoiceService.OpConfirm), body, ct)));
+        g.MapPost("/commands/" + PaperInvoiceService.OpReject, async (HttpContext http, RejectPaperInvoiceRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.RejectAsync(http.HccCommand(PaperInvoiceService.OpReject), body, ct)));
+        g.MapPost("/commands/" + PaperInvoiceService.OpNeeded, async (HttpContext http, FolioPaperRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.MarkNeededAsync(http.HccCommand(PaperInvoiceService.OpNeeded), body, ct)));
+        g.MapPost("/commands/" + PaperInvoiceService.OpBook, async (HttpContext http, RecordPaperBookRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.RecordBookAsync(http.HccCommand(PaperInvoiceService.OpBook), body, ct)));
+        g.MapPost("/commands/" + PaperInvoiceService.OpCancel, async (HttpContext http, CancelPaperNumberRequest body, PaperInvoiceService s, CancellationToken ct) =>
+            http.HccReply(await s.CancelNumberAsync(http.HccCommand(PaperInvoiceService.OpCancel), body, ct)));
 
         g.MapGet("/invoices", async (HttpContext http, InvoiceQueries q, DateOnly from, DateOnly to, CancellationToken ct) =>
         {
