@@ -329,6 +329,26 @@ public sealed class PaperReentrySqlTests
     }
 
     [Fact]
+    public async Task M2_a_paper_shift_with_its_paid_out_vouchers_books_no_false_cash_short()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var (_, folio) = await InHouseAsync(w, "105");
+        await OpenAsync(w);
+        await ReceiptAsync(w, folio, "R-0034", 220_000, "Cash");
+        PaperPaidOut[] outs = [new("PO-0005", "taxi fare", 20_000)];
+        // expected = opening 5,000.00 + cash 2,200.00 - paid-out 200.00 - handed over 2,000.00 = 5,000.00: counted 5,000.00 is no difference
+        var ok = (await Re(w).EnterShiftAsync(w.H.Ctx(w.H.Cashier, PaperReentryService.OpShift), new EnterPaperShiftRequest(D24, "Morning", "06:00", "14:00", "Desk cashier (fictional)", 500_000, 200_000, 500_000, ["R-0034"], outs, null), Ct)).Value;
+        Assert.Equal(0L, ok.DifferencePaise);
+        Assert.Equal(0L, await w.H.LongAsync("SELECT COUNT(*) FROM plat.outbox WHERE event_type = 'ShiftDifferenceDecided' AND aggregate_id < 0;", Ct));
+        // the same sheet typed without the paid-out is short by exactly the paid-out and needs a reason
+        await using var w2 = await InvoiceWorld.CreateAsync(ct: Ct);
+        var (_, folio2) = await InHouseAsync(w2, "105");
+        await OpenAsync(w2);
+        await ReceiptAsync(w2, folio2, "R-0034", 220_000, "Cash");
+        Assert.Equal("PAPER_SHIFT_DIFF", await ReasonAsync(() => Re(w2).EnterShiftAsync(w2.H.Ctx(w2.H.Cashier, PaperReentryService.OpShift), new EnterPaperShiftRequest(D24, "Morning", "06:00", "14:00", "Desk cashier (fictional)", 500_000, 200_000, 500_000, ["R-0034"], [], null), Ct)));
+    }
+
+    [Fact]
     public async Task S1b_the_CheckoutStay_PaperBill_door_is_refused_after_the_outage_and_rolls_back_the_check_out()
     {
         await using var w = await InvoiceWorld.CreateAsync(ct: Ct);

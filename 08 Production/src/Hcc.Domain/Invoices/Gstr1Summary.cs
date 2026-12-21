@@ -50,17 +50,22 @@ public static class Gstr1Summary
     /// PAP lane 5: the summary with the manual bill book row of Table 13 (MAN): total numbers = entered paper invoices + paper numbers marked cancelled in the period, cancelled = those marked numbers, net issued = entered.
     /// The row also appears when the period holds only cancelled paper numbers. Twin of the prototype's gstr1Build.
     /// </summary>
-    public static Gstr1Result Build(IReadOnlyList<Gstr1Invoice> invoices, IReadOnlyList<Gstr1CreditNote> notes, IReadOnlyList<Gstr1LegacyBill> legacy, int manualCancelled)
+    public static Gstr1Result Build(IReadOnlyList<Gstr1Invoice> invoices, IReadOnlyList<Gstr1CreditNote> notes, IReadOnlyList<Gstr1LegacyBill> legacy, IReadOnlyList<string> manualCancelled)
     {
+        ArgumentNullException.ThrowIfNull(manualCancelled);
         var r = Build(invoices, notes, legacy);
-        if (manualCancelled <= 0) return r;
+        if (manualCancelled.Count <= 0) return r;
         var docs = r.Documents.ToList();
         var at = docs.FindIndex(d => d.DocType == "MAN");
-        if (at >= 0) docs[at] = docs[at] with { Count = docs[at].Count + manualCancelled, Cancelled = manualCancelled };
+        // fix round 3 S2: first and last cover the entered AND the cancelled numbers, to match the count (total = entered + cancelled)
+        var entered = invoices.Where(i => InvoiceNumbering.Code(i.DocType) == "MAN").Select(i => i.Number);
+        var all = entered.Concat(manualCancelled).OrderBy(n => n, StringComparer.Ordinal).ToList();
+        var row = new Gstr1DocRow("MAN", all[0], all[^1], (at >= 0 ? docs[at].Count : 0) + manualCancelled.Count, manualCancelled.Count);
+        if (at >= 0) docs[at] = row;
         else
         {
             var pos = docs.FindIndex(d => d.DocType == "CRN");
-            docs.Insert(pos < 0 ? docs.Count : pos, new Gstr1DocRow("MAN", string.Empty, string.Empty, manualCancelled, manualCancelled));
+            docs.Insert(pos < 0 ? docs.Count : pos, row);
         }
 
         return r with { Documents = docs };

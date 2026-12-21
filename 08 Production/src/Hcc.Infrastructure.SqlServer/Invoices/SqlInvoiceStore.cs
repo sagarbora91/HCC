@@ -494,13 +494,29 @@ public sealed class SqlInvoiceStore(SqlConnectionFactory connections) : IInvoice
         }, ct);
 
     // LF B7 (LF-CONTRACT §5; migrations 4684 index, 4685 cancel flag): the legacy Lodge series in the period.
-    public Task<int> ManualCancelledCountAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct) =>
-        WithAsync<int>(null, "SELECT COUNT(*) FROM ivc.paper_cancelled WHERE property_id = @p AND CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE) BETWEEN @f AND @t;", async cmd =>
+    public Task<IReadOnlyList<string>> ManualCancelledNosAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct) =>
+        WithAsync<IReadOnlyList<string>>(null, "SELECT invoice_no FROM ivc.paper_cancelled WHERE property_id = @p AND CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE) BETWEEN @f AND @t ORDER BY invoice_no;", async cmd =>
         {
             P(cmd, "@p", SqlDbType.Int, propertyId);
             P(cmd, "@f", SqlDbType.Date, Date(from));
             P(cmd, "@t", SqlDbType.Date, Date(to));
-            return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
+            var list = new List<string>();
+            await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(rd.GetString(0).Trim());
+            return list;
+        }, ct);
+
+    public Task<long> PaperTaxVarianceAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct) =>
+        WithAsync<long>(null, """
+            SELECT ISNULL(SUM((i.cgst_paise + i.sgst_paise) - (CAST(JSON_VALUE(p.hcc_json, '$.cgst') AS BIGINT) + CAST(JSON_VALUE(p.hcc_json, '$.sgst') AS BIGINT))), 0)
+              FROM ivc.paper_invoice p JOIN ivc.invoice i ON i.invoice_id = p.invoice_id
+             WHERE p.property_id = @p AND p.status = 'Confirmed' AND i.invoice_date BETWEEN @f AND @t;
+            """, async cmd =>
+        {
+            P(cmd, "@p", SqlDbType.Int, propertyId);
+            P(cmd, "@f", SqlDbType.Date, Date(from));
+            P(cmd, "@t", SqlDbType.Date, Date(to));
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
         }, ct);
 
     public Task<IReadOnlyList<Hcc.Domain.Invoices.Gstr1LegacyBill>> LegacyBillsInRangeAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct) =>

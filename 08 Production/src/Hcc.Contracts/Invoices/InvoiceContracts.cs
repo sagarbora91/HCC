@@ -72,7 +72,7 @@ public sealed record Gstr1SacView(string Sac, int TaxBps, long TaxablePaise, lon
 public sealed record Gstr1DocView(string DocType, string First, string Last, int Count, int Cancelled = 0);
 
 /// <summary>GET /api/v1/invoices/gstr1?from=&amp;to= (PERM-INV-001): a working summary for the CA (illustrative — CA to confirm), not a return file.</summary>
-public sealed record Gstr1View(DateOnly From, DateOnly To, IReadOnlyList<Gstr1RateView> Rates, IReadOnlyList<Gstr1SacView> Sac, IReadOnlyList<Gstr1DocView> Documents, string Note);
+public sealed record Gstr1View(DateOnly From, DateOnly To, IReadOnlyList<Gstr1RateView> Rates, IReadOnlyList<Gstr1SacView> Sac, IReadOnlyList<Gstr1DocView> Documents, string Note, long PaperTaxVariancePaise = 0);
 
 /// <summary>GET /api/v1/invoices/{id}/document?format=html|text and /credit-notes/{id}/document (PERM-INV-002 print).</summary>
 public sealed record RenderedDocumentView(string Number, string ContentType, string Content);

@@ -1163,7 +1163,7 @@
     "key": "who",
     "type": "text",
     "money": false,
-    "mask": null,
+    "mask": "guestName",
     "computed": null
    },
    {

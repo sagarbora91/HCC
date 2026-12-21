@@ -57,6 +57,9 @@ public interface IPaperReentryStore
 
     Task<IReadOnlyList<string>> UsedNumbersAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct);
 
+    /// <summary>Every paper number marked cancelled with the time it was marked (fix round 3 M1: a cancelled number fills a gap anywhere, but only one marked inside the outage's own window widens its range).</summary>
+    Task<IReadOnlyList<(string No, DateTime Utc)>> CancelledNumbersAsync(int propertyId, CancellationToken ct);
+
     Task<IReadOnlyList<PaperReceiptRow>> ReceiptsAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct);
 
     Task<(int Count, long Total)> ConfirmedInvoicesOnAsync(int propertyId, DateOnly date, OutageScope scope, CancellationToken ct);

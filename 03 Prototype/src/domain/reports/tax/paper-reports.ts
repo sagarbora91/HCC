@@ -55,7 +55,7 @@ export const paperRounding=registerReport({
   },
 });
 
-export const PAPER_REENTRY_COLS:RptColumn[]=[col('outage','Outage (CC-01)','text'),col('type','Document','text'),col('no','Number','text'),col('date','Paper date','date'),col('who','Guest / room / note','text'),col('amount','Amount','money',true),col('status','Status','text')];
+export const PAPER_REENTRY_COLS:RptColumn[]=[col('outage','Outage (CC-01)','text'),col('type','Document','text'),col('no','Number','text'),col('date','Paper date','date'),col('who','Guest / room / note','text',false,{mask:'guestName'}),col('amount','Amount','money',true),col('status','Status','text')];
 export const paperReentry=registerReport({
   id:'rpt.admin.paper-reentry',title:'Paper re-entry log (CC-03) and number gaps',area:'admin',priority:'P1',status:'built',moneyFlag:true,moneyGate:'PERM-ACC-013',viewPerms:['PERM-ACC-013'],dateClass:'D-B',
   params:rangeParams('D-B'),columns:PAPER_REENTRY_COLS,

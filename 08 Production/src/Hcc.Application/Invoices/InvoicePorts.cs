@@ -146,7 +146,10 @@ public interface IInvoiceStore
     Task<IReadOnlyList<Hcc.Domain.Invoices.Gstr1LegacyBill>> LegacyBillsInRangeAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
 
     /// <summary>PAP lane 5: paper numbers marked cancelled in the period (the (IST) day they were marked), for the cancelled count of the manual series row of Table 13.</summary>
-    Task<int> ManualCancelledCountAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
+    Task<IReadOnlyList<string>> ManualCancelledNosAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
+
+    /// <summary>Fix round 3 S1: the summed GST (paper minus HCC) of the confirmed paper invoices dated in the period: GSTR-1 reads the paper's GST, the books keep HCC's (DEC-327).</summary>
+    Task<long> PaperTaxVarianceAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
 
     Task<IReadOnlyList<CreditNoteRequestRow>> RequestsAsync(int propertyId, string? status, CancellationToken ct);
 }

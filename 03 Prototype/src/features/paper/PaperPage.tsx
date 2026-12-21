@@ -115,7 +115,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
       <F label="Time"><input type="time" value={h.time} onChange={e=>setH({...h,time:e.target.value})}/></F>
       <F label="Bill to" wide><input value={h.name} maxLength={120} onChange={e=>setH({...h,name:e.target.value})}/></F>
       <F label="Buyer GSTIN (company bill)"><input value={h.gstin} maxLength={15} onChange={e=>setH({...h,gstin:e.target.value.toUpperCase()})}/></F>
-      {lines.map((l,i)=><fieldset key={i} className="paper-line"><legend>Line {i+1}</legend>
+      <div className="paper-lines" role="group" aria-label="Invoice lines" tabIndex={0}>{lines.map((l,i)=><fieldset key={i} className="paper-line"><legend>Line {i+1}</legend>
         <F label="Description" wide><input value={l.desc} maxLength={80} onChange={e=>set(i,{desc:e.target.value})}/></F>
         <F label="SAC"><input inputMode="numeric" value={l.sac} onChange={e=>set(i,{sac:e.target.value})}/></F>
         <F label="Qty"><input inputMode="numeric" value={l.qty} onChange={e=>set(i,{qty:e.target.value})}/></F>
@@ -124,7 +124,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
         <F label="Taxable (₹)"><input inputMode="decimal" value={l.taxable} onChange={e=>set(i,{taxable:e.target.value})}/></F>
         <F label="CGST (₹)"><input inputMode="decimal" value={l.cgst} onChange={e=>set(i,{cgst:e.target.value})}/></F>
         <F label="SGST (₹)"><input inputMode="decimal" value={l.sgst} onChange={e=>set(i,{sgst:e.target.value})}/></F>
-        {lines.length>1&&<button type="button" className="text-btn" onClick={()=>setLines(lines.filter((_,j)=>j!==i))}>Remove line</button>}</fieldset>)}
+        {lines.length>1&&<button type="button" className="text-btn" onClick={()=>setLines(lines.filter((_,j)=>j!==i))}>Remove line</button>}</fieldset>)}</div>
       {lines.length<8&&<button type="button" className="btn" onClick={()=>setLines([...lines,blankLine()])}>Add a line</button>}
       <F label="Round-off on the paper (₹)"><input inputMode="decimal" value={h.roundOff} onChange={e=>setH({...h,roundOff:e.target.value})}/></F>
       <F label="Total on the paper (₹)"><input inputMode="decimal" value={h.total} onChange={e=>setH({...h,total:e.target.value})}/></F>
@@ -139,6 +139,7 @@ function MoneyTab(){
   const [r,setR]=useState({id:'',no:'',date:s.date,amount:'',method:'Cash',reference:'',kind:'payment'});
   const methods=(s.settings as {paymentMethods?:string[]}).paymentMethods??['Cash','UPI','Card','Bank transfer'];
   const [sh,setSh]=useState({date:s.date,shift:'Morning',from:'',to:'',cashier:'',opening:'',handover:'',counted:'',nos:'',reason:''});
+  const [outs,setOuts]=useState<{no:string;purpose:string;amount:string}[]>([]); // FO-12 paid-out vouchers of the shift
   const entered=ppReceipts(s);
   return <><ScrollPanel label="Paper receipts" title="Paper receipt (FO-09)">
     <form className="paper-form" onSubmit={e=>{e.preventDefault();void run({type:'PAPER_RECEIPT_ENTER',id:r.id,no:r.no,date:r.date,amount:paise(r.amount),method:r.method,reference:r.reference,kind:r.kind,key:'paper:rc:'+nonce()},'Paper receipt entered').then(ok=>{if(ok)setR({...r,no:'',amount:'',reference:''});});}}>
@@ -153,7 +154,7 @@ function MoneyTab(){
     <p className="muted padded">{entered.length} paper receipt{entered.length===1?'':'s'} entered. Paper cash never goes into a live till: it goes on a paper shift below.</p>
   </ScrollPanel>
   <ScrollPanel label="Paper shift" title="Cashier shift sheet (FO-10)">
-    <form className="paper-form" onSubmit={e=>{e.preventDefault();void run({type:'PAPER_SHIFT_ENTER',date:sh.date,shift:sh.shift,from:sh.from,to:sh.to,cashier:sh.cashier,opening:paise(sh.opening),receiptNos:sh.nos.split(/[ ,]+/).filter(Boolean).map(x=>x.toUpperCase()),paidOuts:[],handover:paise(sh.handover),counted:paise(sh.counted),...(sh.reason?{differenceReason:sh.reason}:{}),key:'paper:sh:'+nonce()},'Paper shift entered');}}>
+    <form className="paper-form" onSubmit={e=>{e.preventDefault();void run({type:'PAPER_SHIFT_ENTER',date:sh.date,shift:sh.shift,from:sh.from,to:sh.to,cashier:sh.cashier,opening:paise(sh.opening),receiptNos:sh.nos.split(/[ ,]+/).filter(Boolean).map(x=>x.toUpperCase()),paidOuts:outs.filter(o=>o.amount).map(o=>({no:o.no,purpose:o.purpose,amount:paise(o.amount)})),handover:paise(sh.handover),counted:paise(sh.counted),...(sh.reason?{differenceReason:sh.reason}:{}),key:'paper:sh:'+nonce()},'Paper shift entered');}}>
       <F label="Date"><input type="date" value={sh.date} onChange={e=>setSh({...sh,date:e.target.value})}/></F>
       <F label="Shift"><select value={sh.shift} onChange={e=>setSh({...sh,shift:e.target.value})}><option>Morning</option><option>Evening</option><option>Night</option></select></F>
       <F label="From"><input type="time" value={sh.from} onChange={e=>setSh({...sh,from:e.target.value})}/></F>
@@ -164,7 +165,14 @@ function MoneyTab(){
       <F label="Counted cash (₹)"><input inputMode="decimal" value={sh.counted} onChange={e=>setSh({...sh,counted:e.target.value})}/></F>
       <F label="Cash receipts on this shift (R-0034 R-0035 …)" wide><input value={sh.nos} onChange={e=>setSh({...sh,nos:e.target.value})}/></F>
       <F label="Reason, if the count differs" wide><input value={sh.reason} maxLength={200} onChange={e=>setSh({...sh,reason:e.target.value})}/></F>
-      <p className="paper-warn"><AlertTriangle size={14}/> Do not enter paid-out vouchers (FO-12) as ordinary till expenses: they would hit a live drawer. Keep them on the paper shift sheet.</p>
+      <h3 className="paper-h">Paid-out vouchers (FO-12) of this shift</h3>
+      {outs.map((o,i)=><fieldset key={i} className="paper-line"><legend>Paid-out {i+1}</legend>
+        <F label="Voucher no"><input value={o.no} maxLength={20} onChange={e=>setOuts(outs.map((x,j)=>j===i?{...x,no:e.target.value}:x))}/></F>
+        <F label="Purpose" wide><input value={o.purpose} maxLength={80} onChange={e=>setOuts(outs.map((x,j)=>j===i?{...x,purpose:e.target.value}:x))}/></F>
+        <F label="Amount (₹)"><input inputMode="decimal" value={o.amount} onChange={e=>setOuts(outs.map((x,j)=>j===i?{...x,amount:e.target.value}:x))}/></F>
+        <button type="button" className="text-btn" onClick={()=>setOuts(outs.filter((_,j)=>j!==i))}>Remove paid-out</button></fieldset>)}
+      <button type="button" className="btn" onClick={()=>setOuts([...outs,{no:'',purpose:'',amount:''}])}>Add a paid-out</button>
+      <p className="paper-warn"><AlertTriangle size={14}/> Do not enter paid-out vouchers (FO-12) as ordinary till expenses: they would hit a live drawer. Type them here: expected cash is opening + cash receipts − paid-outs − handed over, so a paid-out left out shows as a false cash short.</p>
       <button className="btn primary" disabled={busy||!sh.cashier||!sh.counted}>Enter shift</button></form>
   </ScrollPanel></>;
 }
@@ -173,6 +181,7 @@ function NumbersTab(){
   const {s,run,busy,permission}=useHcc();
   const [bk,setBk]=useState({from:'',to:'',issuedTo:''});
   const [c,setC]=useState({no:'',reason:''});
+  const [back,setBack]=useState('');
   const o=ppOpenOutage(s)??(s.paperX?.outages??[]).at(-1);
   const gaps=o?ppGapList(s,o):[];
   const can=permission('approve');
@@ -189,7 +198,8 @@ function NumbersTab(){
       <F label="Reason" wide><input value={c.reason} maxLength={200} onChange={e=>setC({...c,reason:e.target.value})}/></F>
       <button className="btn" disabled={busy||!c.no||c.reason.trim().length<10}>Mark cancelled</button></form>}
     {(s.paperX?.cancelled??[]).map(x=><div key={x.no} className="paper-row"><div><strong>{x.no}</strong><small>{x.reason}</small></div>
-      {can&&<button className="text-btn" disabled={busy} onClick={()=>void run({type:'PAPER_NO_UNCANCEL',no:x.no,reason:'cancelled by mistake, the form is fine',key:'paper:ux:'+x.no},'Number is no longer cancelled')}>Take back</button>}</div>)}
+      {can&&<button className="text-btn" disabled={busy||back.trim().length<10} title="Write the reason first" onClick={()=>void run({type:'PAPER_NO_UNCANCEL',no:x.no,reason:back.trim(),key:'paper:ux:'+x.no},'Number is no longer cancelled').then(ok=>{if(ok)setBack('');})}>Take back</button>}</div>)}
+    {can&&(s.paperX?.cancelled??[]).length>0&&<F label="Reason to take a cancelled number back (10 to 200 characters)" wide><input value={back} maxLength={200} onChange={e=>setBack(e.target.value)}/></F>}
   </ScrollPanel>
   <ScrollPanel label="Number gaps" title={`Numbers neither entered nor cancelled (${gaps.length})`}>
     {gaps.length?<ul className="paper-block">{gaps.map(g=><li key={g}><AlertTriangle size={14}/> {g}</li>)}</ul>:<Empty title="No gaps" body="Every number between the first and the last used is entered or marked cancelled."/>}
@@ -201,7 +211,7 @@ function LogTab(){
   const outages=[...(s.paperX?.outages??[])].sort((a,b)=>b.serial-a.serial);
   return <ScrollPanel label="Re-entry log" title="Re-entry log (CC-03)" actions={<button className="btn" onClick={()=>{void printDocument();}}><Printer size={15}/>Print</button>}>
     {outages.length?outages.map(o=>{const log=ppOutageLog(s,o);return <section key={o.id} className="paper-log"><h3 className="paper-h">CC-01 Sr. {o.serial} · {o.status} · from {o.startDate}{o.restoredDate?` to ${o.restoredDate}`:''}</h3>
-      <div className="table-wrap"><table><thead><tr><th>Type</th><th>Number</th><th>Date</th><th>Who</th><th>Amount</th><th>Status</th></tr></thead>
+      <div className="table-wrap paper-log-table"><table><thead><tr><th>Type</th><th>Number</th><th>Date</th><th>Who</th><th>Amount</th><th>Status</th></tr></thead>
         <tbody>{log.rows.map((r,i)=><tr key={i}><td>{r.type}</td><td>{r.no}</td><td>{r.date||'—'}</td><td>{r.who}</td><td>{r.type==='cancelled'?'—':money(r.amount)}</td><td>{r.status}</td></tr>)}</tbody></table></div>
       <p className="muted">Paper invoices {money(log.manualTotal)} (FO-23) · HCC {money(log.hccTotal)} · {log.gaps.length} gap{log.gaps.length===1?'':'s'}</p></section>;})
       :<Empty title="No outage recorded" body="The log of paper documents appears here once manual mode has been declared."/>}

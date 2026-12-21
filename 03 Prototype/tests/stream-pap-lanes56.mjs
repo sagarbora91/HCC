@@ -5,7 +5,7 @@ import {build} from 'esbuild';
 await build({entryPoints:['tests/pap-docs-entry.ts'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/pap-docs.mjs',logLevel:'error'});
 const D=await import('./.generated/pap-docs.mjs');
 export function register({test,M,assert}){
-  const {seed,execute,gstr1Summary,runReport,ppFolioLine}=M;const {buildDocument}=D;
+  const {seed,execute,gstr1Summary,runReport,ppFolioLine,ppGapList}=M;const {buildDocument}=D;
   const T='[PAP56] ';
   const bk=(s,id)=>s.bookings.find(b=>b.id===id);
   const reason=fn=>{try{fn();}catch(e){return e.details?.reason??e.code;}return 'none';};
@@ -41,7 +41,7 @@ export function register({test,M,assert}){
     assert.deepEqual(g.sac.map(x=>[x.sac,x.taxable]).sort(),[['996311',666666],['996331',20000],['999712',25424]].sort(),'the typed SAC of the laundry line (999715) is mapped to the hotel SAC 999712');
     s=execute(s,'manager',{type:'PAPER_NO_CANCEL',no:NO(13),reason:'spoilt while writing, kept in the book'});
     const g2=gstr1Summary(s,d,d).documents[0];
-    assert.deepEqual([g2.first,g2.last,g2.count,g2.cancelled],[NO(12),NO(12),2,1],'total numbers = entered + cancelled; net = entered');
+    assert.deepEqual([g2.first,g2.last,g2.count,g2.cancelled],[NO(12),NO(13),2,1],'total numbers = entered + cancelled; net = entered; first / last cover both (fix round 3 S2)');
     // a period with no paper invoice but a cancelled number still shows the row
     const g3=gstr1Summary(execute(withMan(seed()),'manager',{type:'PAPER_NO_CANCEL',no:NO(5),reason:'spoilt while writing, kept in the book'}),seed().date,seed().date).documents.find(x=>x.docType==='MAN');
     assert.ok(!g3||g3.cancelled===1);
@@ -74,13 +74,65 @@ export function register({test,M,assert}){
   test(T+'deadline: re-entry is due 24 hours after the restoration or at the end of the next GSTR-1 day (the 11th), whichever is earlier; red when past, never blocking',()=>{
     const o=(d,t,status='Restored')=>({status,restoredDate:d,restoredTime:t});
     assert.equal(M.ppDueAt(o('2026-10-24','16:00')),'2026-10-25T16:00');
-    assert.equal(M.ppDueAt(o('2026-10-11','10:00')),'2026-10-11T23:59','restored on the 11th: the return date comes first');
-    assert.equal(M.ppDueAt(o('2026-10-05','23:00')),'2026-10-06T23:00');
-    assert.equal(M.ppDueAt(o('2026-10-12','09:00')),'2026-10-13T09:00','after the 11th the next return date is next month\'s');
+    assert.equal(M.ppDueAt(o('2026-10-11','10:00')),'2026-10-12T10:00','the 11th counts from the month of the paper documents (here October: 11 Nov), so 24 hours come first');
     assert.equal(M.ppDueAt(o('2026-12-31','23:00')),'2027-01-01T23:00');
+    assert.equal(M.ppDueAt(o('2026-12-12','09:00'),'2026-11-28'),'2026-12-11T23:59','fix round 3 S3: bills of 28 Nov, restored 12 Dec: the November return was due on 11 Dec, before the restoration');
     assert.equal(M.ppDueAt({status:'Open'}),undefined);
-    const s=structuredClone(seed());s.clock='2026-10-11T23:58';assert.equal(M.ppOverdue(s,o('2026-10-11','10:00')),false);s.clock='2026-10-12T00:00';assert.equal(M.ppOverdue(s,o('2026-10-11','10:00')),true);
-    assert.equal(M.ppOverdue(s,o('2026-10-11','10:00','Closed')),false);
+    const s=structuredClone(seed());const late={...o('2026-12-12','09:00'),id:'x',serial:1,startDate:'2026-11-28',declaredAt:''};
+    s.clock='2026-12-11T23:58';assert.equal(M.ppOverdue(s,late),false);s.clock='2026-12-12T00:00';assert.equal(M.ppOverdue(s,late),true,'red at once when the return date has already passed');
+    assert.equal(M.ppOverdue(s,{...late,status:'Closed'}),false);
+  });
+  /** Two closed outages and their documents, built straight into the state: o1 = 24 Oct, o2 = 25 Oct. */
+  function twoOutages({cancelled,o1First,o2First}){
+    const s=structuredClone(seed());s.paperX={books:[],cancelled,log:[],outages:[
+      {id:'O1',serial:1,startDate:'2026-10-24',startTime:'08:00',cause:'x',...(o1First?{firstInvoiceNo:o1First}:{}),declaredBy:'manager',declaredAt:'2026-10-24T07:00',status:'Closed',restoredDate:'2026-10-24',restoredTime:'20:00',days:[]},
+      {id:'O2',serial:2,startDate:'2026-10-25',startTime:'08:00',cause:'x',...(o2First?{firstInvoiceNo:o2First}:{}),declaredBy:'manager',declaredAt:'2026-10-25T07:00',status:'Restored',restoredDate:'2026-10-25',restoredTime:'20:00',days:[]}]};
+    return s;
+  }
+  const withInvoices=(s,rows)=>{rows.forEach(([n,date,at],i)=>{const b=s.bookings[i];b.paperInvoice={no:NO(n),date,enteredAt:at,status:'Confirmed',lines:[],recipient:{type:'B2C',name:'x'},roundOff:0,total:0,time:'',copy:'',enteredBy:'m',hcc:{slabs:[],taxable:0,cgst:0,sgst:0,total:0},variance:[],overBand:false};});return s;};
+  test(T+'M1 (fix round 3): an outage answers only for its own range: numbers entered or cancelled under an earlier outage are never its gaps; a leaf torn and cancelled before it opened does not widen it',()=>{
+    for(const first of [false,true]){
+      // case A: outage 1 cancelled M0001 and entered M0002-M0005; outage 2 entered M0006-M0007 (with or without a typed first number)
+      let s=twoOutages({cancelled:[{no:NO(1),reason:'spoilt',by:'manager',at:'2026-10-24T08:30'}],o1First:first?NO(1):undefined,o2First:first?NO(6):undefined});
+      s=withInvoices(s,[[2,'2026-10-24','2026-10-24T09:00'],[3,'2026-10-24','2026-10-24T09:10'],[4,'2026-10-24','2026-10-24T09:20'],[5,'2026-10-24','2026-10-24T09:30'],[6,'2026-10-25','2026-10-25T09:00'],[7,'2026-10-25','2026-10-25T09:10']]);
+      const [o1,o2]=s.paperX.outages;
+      assert.deepEqual(ppGapList(s,o2),[],'case A, outage 2'+(first?' with':' without')+' a first number');assert.deepEqual(ppGapList(s,o1),[],'case A, outage 1');
+      // case B: the last leaf of the book, M0050, was torn and cancelled when the book arrived (before the outage opened)
+      let t=twoOutages({cancelled:[{no:NO(50),reason:'torn last leaf',by:'manager',at:'2026-10-01T10:00'}],o1First:first?NO(12):undefined});
+      t=withInvoices(t,[[12,'2026-10-24','2026-10-24T09:00'],[13,'2026-10-24','2026-10-24T09:10']]);
+      assert.deepEqual(ppGapList(t,t.paperX.outages[0]),[],'case B'+(first?' with':' without')+' a first number');
+    }
+    // a real gap is still found, and a cancelled number inside the range fills it
+    let g=twoOutages({cancelled:[{no:NO(13),reason:'spoilt',by:'manager',at:'2026-10-24T08:30'}],o1First:NO(12)});g=withInvoices(g,[[12,'2026-10-24','2026-10-24T09:00'],[15,'2026-10-24','2026-10-24T09:10']]);
+    assert.deepEqual(ppGapList(g,g.paperX.outages[0]),[NO(14)]);
+  });
+  test(T+'S7: the CC-03 log of an outage lists only the numbers cancelled inside it, as the server does',()=>{
+    let s=twoOutages({cancelled:[{no:NO(1),reason:'spoilt',by:'manager',at:'2026-10-24T08:30'},{no:NO(9),reason:'torn',by:'manager',at:'2026-10-25T08:30'}]});
+    const [o1,o2]=s.paperX.outages;
+    assert.deepEqual(M.ppOutageLog(s,o1).rows.filter(r=>r.type==='cancelled').map(r=>r.no),[NO(1)]);assert.deepEqual(M.ppOutageLog(s,o2).rows.filter(r=>r.type==='cancelled').map(r=>r.no),[NO(9)]);
+  });
+  test(T+'S1: a paper invoice whose GST differs from HCC\'s shows as its own named line in the GST summary and the GSTR-1 check ties (books unchanged until C8)',()=>{
+    const {s}=billed(),m=s.date.slice(0,7),g=M.accGstSummary(s,m),d=g.ties.differences;
+    assert.ok(d.some(x=>/^Paper invoices: the GST as written on the paper differs from HCC's by .*\(paper minus books\)/.test(x)),d.join('|'));
+    // the seed state has other sales without an invoice, so the summary has its own (unrelated) difference; what must hold is that the paper variance is NOT part of it:
+    // the same state with the paper figures made equal to HCC's (no variance) shows the very same unexplained difference
+    const s2=structuredClone(s);s2.bookings.find(b=>b.paperInvoice).paperInvoice.lines[0].cgst+=2;
+    const amount=x=>x.differences.map(y=>/differ by (\S+)/.exec(y)?.[1]).find(Boolean);
+    assert.equal(amount(g.ties),amount(M.accGstSummary(s2,m).ties),'the unexplained difference is the same with and without the paper variance');
+    assert.ok(!M.accGstSummary(s2,m).ties.differences.some(x=>/^Paper invoices/.test(x)),'no paper line when there is no variance');
+  });
+  test(T+'S4 / S6: the log report masks guest names; the SAC goes by the typed line kind, not by the words (breakfast in a room line stays accommodation)',()=>{
+    assert.equal(M.reportDef('rpt.admin.paper-reentry').columns.find(c=>c.key==='who').mask,'guestName');
+    assert.equal(M.ppCategoryOfDesc('Room 105, 2 nights with breakfast (CP)','996311'),'room');assert.equal(M.ppCategoryOfDesc('Room 105, 2 nights with breakfast (CP)'),'food','no typed SAC: the words decide (as before)');
+    assert.equal(M.ppCategoryOfDesc('Food (room service)','996331'),'food');assert.equal(M.ppCategoryOfDesc('Laundry','999715'),'laundry','another SAC falls back to the words');assert.equal(M.ppCategoryOfDesc('Hall hire','996334'),'banquet');
+  });
+  test(T+'M2: a paper shift with its paid-out vouchers books no false cash short; the same shift typed without them is a difference of the paid-out total',()=>{
+    let s=execute(withMan(seed()),'manager',{type:'PAPER_OUTAGE_OPEN',startDate:seed().date,startTime:'22:10',cause:'Server stopped, screen frozen'});
+    const {s:t,id}=stay(s);s=execute(t,'reception',{type:'PAPER_RECEIPT_ENTER',id,no:'R-0034',date:t.date,amount:451000,method:'Cash',reference:''});
+    const shift={type:'PAPER_SHIFT_ENTER',date:s.date,shift:'Morning',opening:500000,receiptNos:['R-0034'],handover:431000,counted:500000};
+    const ok=execute(s,'cashier',{...shift,paidOuts:[{no:'PO-0005',purpose:'taxi fare',amount:20000}]});
+    assert.equal(ok.paperX.shifts[0].difference,0);assert.equal(M.accCashDifference(ok,ok.date),0,'no false cash short in the books');
+    assert.equal(reason(()=>execute(s,'cashier',{...shift,paidOuts:[]})),'PAPER_SHIFT_DIFF','without the paid-out the count is short by exactly the paid-out');
   });
   test(T+'N4: cancel and un-cancel of a paper number respect the GST month lock (refused PAPER_MONTH_LOCKED until the Owner unlocks it)',()=>{
     let s=execute(withMan(seed()),'manager',{type:'PAPER_NO_CANCEL',no:NO(5),reason:'spoilt while writing, kept in the book'});   // cancelled in October

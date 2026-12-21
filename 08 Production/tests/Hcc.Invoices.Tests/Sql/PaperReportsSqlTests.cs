@@ -55,6 +55,10 @@ public sealed class PaperReportsSqlTests
         Assert.Equal(Hcc.Domain.Tax.GstCategory.Food, PaperInvoiceRules.CategoryOf("Food (room service)"));
         Assert.Equal(Hcc.Domain.Tax.GstCategory.Room, PaperInvoiceRules.CategoryOf("Room accommodation, 2 nights"));
         Assert.Equal(Hcc.Domain.Tax.GstCategory.Other, PaperInvoiceRules.CategoryOf("Extra bed"));
+        // fix round 3 S6: the typed SAC is the line's kind; a room line that names breakfast stays accommodation
+        Assert.Equal(Hcc.Domain.Tax.GstCategory.Room, PaperInvoiceRules.CategoryOf("Room 105, 2 nights with breakfast (CP)", "996311"));
+        Assert.Equal(Hcc.Domain.Tax.GstCategory.Food, PaperInvoiceRules.CategoryOf("Room 105, 2 nights with breakfast (CP)"));
+        Assert.Equal(Hcc.Domain.Tax.GstCategory.Laundry, PaperInvoiceRules.CategoryOf("Laundry", "999715"));
     }
 
     [Fact]
@@ -72,7 +76,7 @@ public sealed class PaperReportsSqlTests
         await Svc(w).CancelNumberAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpCancel), new CancelPaperNumberRequest("INV/2627/M0013", "spoilt while writing, kept in the book", D24), Ct);
         // the number is counted on the day it was marked cancelled (the real day, IST), so the period runs to today
         var man2 = Assert.Single((await q.Gstr1Async(w.H.PropertyId, w.H.Owner, D24, DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5)), Ct)).Documents, d => d.DocType == "MAN");
-        Assert.Equal((2, 1), (man2.Count, man2.Cancelled));               // total numbers = entered + cancelled, net issued = entered
+        Assert.Equal((No12, "INV/2627/M0013", 2, 1), (man2.First, man2.Last, man2.Count, man2.Cancelled));               // total numbers = entered + cancelled, net issued = entered; first / last cover both (fix round 3 S2)
     }
 
     [Fact]
@@ -118,11 +122,45 @@ public sealed class PaperReportsSqlTests
     }
 
     [Fact]
+    public async Task S1_the_gstr1_view_carries_the_paper_tax_variance_and_the_gst_summary_names_it_as_its_own_line()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var st = await w.DepartedStayAsync("105", ac006: false, ct: Ct);
+        await Svc(w).MarkNeededAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpNeeded), new FolioPaperRequest(st.FolioId), Ct);
+        // paper GST 19,999 against HCC's 20,000: CGST +1, SGST -2, round-off +1 (inside the 5-paise band)
+        var lines = new List<PaperLineRequest> { new("Room accommodation, 2 nights", "996311", 2, 500, 420_000, 400_000, 10_001, 9_998) };
+        await Svc(w).EnterAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpEnter), new EnterPaperInvoiceRequest(st.FolioId, No12, D24, "14:05", "Original", new PaperRecipientRequest("B2C", "Meera Joshi (fictional)", null, null), lines, 1, 420_000, null), Ct);
+        var g = await w.H.Get<InvoiceQueries>().Gstr1Async(w.H.PropertyId, w.H.Owner, D24, D24, Ct);
+        Assert.Equal(-1L, g.PaperTaxVariancePaise);
+        var projector = new Hcc.Infrastructure.SqlServer.Accounting.AccountingVoucherProjector(w.H.Platform.Connections, w.H.Platform.Outbox, new Hcc.Infrastructure.SqlServer.Accounting.StoredChargeGstReader(), TimeProvider.System);
+        await projector.RunOnceAsync(ct: Ct);
+        var summary = await w.H.Get<Hcc.Application.Accounting.GstSummaryQueries>().SummaryAsync(new Caller(w.H.PropertyId, w.H.Owner), "2026-10", Ct);
+        Assert.Contains(summary.Ties.Differences, d => d.StartsWith("Paper invoices: the GST as written on the paper differs from HCC's by", StringComparison.Ordinal));
+        Assert.DoesNotContain(summary.Ties.Differences, d => d.StartsWith("Books output GST", StringComparison.Ordinal));
+        Assert.True(summary.Ties.Gstr1);
+    }
+
+    [Fact]
+    public async Task M1_an_outage_with_a_leaf_torn_and_cancelled_before_it_opened_still_has_no_gaps()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        await w.SetBusinessDateAsync("2026-10-24", Ct);
+        await Svc(w).CancelNumberAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpCancel), new CancelPaperNumberRequest("INV/2627/M0050", "torn last leaf of the book", D24), Ct);
+        var re = w.H.Get<PaperReentryService>();
+        await re.OpenAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpOpen), new OpenPaperOutageRequest(D24, "22:10", "Server stopped, screen frozen", No12, null, null), Ct);
+        await ConfirmedAsync(w);
+        var view = (await re.OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single();
+        Assert.Empty(view.Gaps);
+        Assert.DoesNotContain(view.Blockers, b => b.Contains("neither entered", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task The_deadline_is_24_hours_or_the_next_return_date_whichever_is_earlier_and_the_view_flags_it_red()
     {
         Assert.Equal(new DateTime(2026, 10, 25, 16, 0, 0), PaperReentryRules.DueAt(new DateOnly(2026, 10, 24), "16:00"));
-        Assert.Equal(new DateTime(2026, 10, 11, 23, 59, 0), PaperReentryRules.DueAt(new DateOnly(2026, 10, 11), "10:00"));      // restored on the 11th: the return date comes first
-        Assert.Equal(new DateTime(2026, 10, 13, 9, 0, 0), PaperReentryRules.DueAt(new DateOnly(2026, 10, 12), "09:00"));        // after the 11th the next return date is next month's
+        Assert.Equal(new DateTime(2026, 10, 12, 10, 0, 0), PaperReentryRules.DueAt(new DateOnly(2026, 10, 11), "10:00"));      // the return date counts from the month of the paper (October: 11 Nov), so 24 hours come first
+        Assert.Equal(new DateTime(2026, 10, 13, 9, 0, 0), PaperReentryRules.DueAt(new DateOnly(2026, 10, 12), "09:00"));
+        Assert.Equal(new DateTime(2026, 12, 11, 23, 59, 0), PaperReentryRules.DueAt(new DateOnly(2026, 12, 12), "09:00", new DateOnly(2026, 11, 28)));   // fix round 3 S3: bills of 28 Nov, restored 12 Dec: the November return was due on 11 Dec
         Assert.Equal(new DateTime(2027, 1, 1, 23, 0, 0), PaperReentryRules.DueAt(new DateOnly(2026, 12, 31), "23:00"));
         await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
         await w.SetBusinessDateAsync("2026-10-24", Ct);

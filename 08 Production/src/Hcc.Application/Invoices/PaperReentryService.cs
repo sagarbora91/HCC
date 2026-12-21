@@ -142,8 +142,11 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         var scope = await ScopeAsync(propertyId, o, ct).ConfigureAwait(false);
         var upTo = o.RestoredDate ?? businessDate;
         var used = await store.UsedNumbersAsync(propertyId, o.StartDate, upTo, scope, ct).ConfigureAwait(false);
-        var prefix = (o.FirstInvoiceNo ?? used.FirstOrDefault())?.Split('/')[0] ?? string.Empty;
-        IReadOnlyList<string> gaps = prefix.Length == 0 ? Array.Empty<string>() : Re.GapList(prefix, o.FirstInvoiceNo, used);
+        var cancelled = await store.CancelledNumbersAsync(propertyId, ct).ConfigureAwait(false);
+        var windowEnd = scope.NextFrom;
+        var widening = cancelled.Where(c => c.Utc >= o.DeclaredUtc && c.Utc < windowEnd).Select(c => c.No).ToList();   // fix round 3 M1: marked inside this outage's own window
+        var prefix = (o.FirstInvoiceNo ?? used.Concat(widening).FirstOrDefault())?.Split('/')[0] ?? string.Empty;
+        IReadOnlyList<string> gaps = prefix.Length == 0 ? Array.Empty<string>() : Re.GapList(prefix, o.FirstInvoiceNo, used, widening, cancelled.Select(c => c.No));
         hard.AddRange(gaps.Select(g => $"Paper number {g} is neither entered nor marked cancelled"));
         var to = o.RestoredDate ?? businessDate;
         var cash = PaymentMethodBook.Effective(await methods.MethodsAsync(null, propertyId, ct).ConfigureAwait(false)).Where(m => m.SettlesToTill).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
@@ -324,7 +327,14 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         foreach (var o in await store.AllAsync(propertyId, ct).ConfigureAwait(false))
         {
             var dayRows = await store.DaysAsync(o.OutageId, ct).ConfigureAwait(false);
-            DateTime? due = o.RestoredDate is { } rd ? Re.DueAt(rd, o.RestoredTime) : null; // PAP lane 5: the 24-hour / return-date deadline, red when past, never blocking
+            DateOnly? earliest = null;
+            if (o.RestoredDate is not null)
+            {
+                var own = await store.LogAsync(propertyId, o.StartDate, o.RestoredDate.Value, await ScopeAsync(propertyId, o, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                earliest = own.Where(r => r.Type != "Cancelled number" && r.Date is not null).Select(r => r.Date).Min() ?? o.StartDate;
+            }
+
+            DateTime? due = o.RestoredDate is { } rd ? Re.DueAt(rd, o.RestoredTime, earliest) : null; // PAP lane 5: the 24-hour / return-date deadline, red when past, never blocking
             IReadOnlyList<string> gaps = [];
             var blockers = new List<string>();
             if (o.Status != "Closed")

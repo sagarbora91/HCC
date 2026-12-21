@@ -102,8 +102,18 @@ public static partial class PaperInvoiceRules
     /// PAP lane 5 (design 3.2-D9): the GST category of a typed paper line by its words (HCC's rule for service lines; room when it names the stay), so the stored invoice line carries HCC's SAC.
     /// Twin of the prototype's ppCategoryOfDesc (same words, same order).
     /// </summary>
-    public static Hcc.Domain.Tax.GstCategory CategoryOf(string description)
+    public static Hcc.Domain.Tax.GstCategory CategoryOf(string description, string? typedSac = null)
     {
+        // fix round 3 S6 (default until the CA answers C10): the line's kind is the SAC the desk typed from the paper when it is one of the hotel's own (a room line that names breakfast stays accommodation);
+        // only another SAC falls back to the words of the description
+        switch ((typedSac ?? string.Empty).Trim())
+        {
+            case "996311": return Hcc.Domain.Tax.GstCategory.Room;
+            case "996331" or "996332": return Hcc.Domain.Tax.GstCategory.Food;
+            case "996334": return Hcc.Domain.Tax.GstCategory.Banquet;
+            case "999712": return Hcc.Domain.Tax.GstCategory.Laundry;
+        }
+
         var t = (description ?? string.Empty).ToLowerInvariant();
         if (System.Text.RegularExpressions.Regex.IsMatch(t, @"laund|dry.?clean|ironing|press(ing)?\b", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))) return Hcc.Domain.Tax.GstCategory.Laundry;
         if (System.Text.RegularExpressions.Regex.IsMatch(t, @"banquet|\bhall\b|conference|meeting room", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))) return Hcc.Domain.Tax.GstCategory.Banquet;

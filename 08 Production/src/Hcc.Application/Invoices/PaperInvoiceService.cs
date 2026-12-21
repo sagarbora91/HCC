@@ -216,7 +216,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
         // PAP lane 5 (DEC-327): the stored invoice carries the PAPER lines as typed (the register, GSTR-1, the re-print read them); the folio, the cash book and the ledgers keep HCC's own figures. SAC = HCC's by the line's words.
         var paperLines = typed.Select((l, i) =>
         {
-            var category = Rules.CategoryOf(l.Desc);
+            var category = Rules.CategoryOf(l.Desc, l.Sac);
             return new InvoiceLine(i + 1, null, "paper", date, l.Desc, category, SacCodes.For(category), new Paise(l.Taxable), l.Bps, new Paise(l.Cgst + l.Sgst), new Paise(l.Cgst), new Paise(l.Sgst), Paise.Zero);
         }).ToList();
         var record = new InvoiceRecord(0, ctx.PropertyId, InvoiceDocType.ManualInvoice, number.No, number.Fy, number.Seq, date, FolioInvoiceSource.FolioKind, row.FolioId, doc.Reference, doc.PeriodFrom, doc.PeriodTo,

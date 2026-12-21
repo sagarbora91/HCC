@@ -50,7 +50,7 @@ export type Gstr1LegacyBills=(from:string,to:string)=>Gstr1LegacyBill[];
 export function gstr1Summary(s:State,from:string,to:string,legacyBills?:Gstr1LegacyBills):Gstr1Summary{
   const {docs,notes}=gstr1Documents(s,from,to);
   // PAP lane 5: paper numbers marked cancelled in the period (by the day they were marked) are the cancelled count of the manual series row
-  const manualCancelled=(s.paperX?.cancelled??[]).filter(c=>{const d=String(c.at??'').slice(0,10);return d>=from&&d<=to;}).length;
+  const manualCancelled=(s.paperX?.cancelled??[]).filter(c=>{const d=String(c.at??'').slice(0,10);return d>=from&&d<=to;}).map(c=>c.no);
   return gstr1Build(from,to,docs,notes,legacyBills,manualCancelled);
 }
 /** F7-R5: the issued documents and credit notes of the period (the collection step of gstr1Summary, unchanged, plus the header facts the tax reports list). */
@@ -64,7 +64,7 @@ export function gstr1Documents(s:State,from:string,to:string):{docs:Gstr1Documen
     const pp=b0.paperInvoice;
     if(pp){
       if(pp.status==='Confirmed'&&within(pp.date)){
-        const lines:DocLine[]=pp.lines.map(l=>{const cat=ppCategoryOfDesc(l.desc);return {sac:cat==='room'?GSTR1_SAC.room!:GSTR1_SAC[cat]!,bps:l.bps,taxable:l.taxable,cgst:l.cgst,sgst:l.sgst,label:l.desc,qty:l.qty};});
+        const lines:DocLine[]=pp.lines.map(l=>{const cat=ppCategoryOfDesc(l.desc,l.sac);return {sac:cat==='room'?GSTR1_SAC.room!:GSTR1_SAC[cat]!,bps:l.bps,taxable:l.taxable,cgst:l.cgst,sgst:l.sgst,label:l.desc,qty:l.qty};});
         docs.push({no:pp.no,series:'MAN',supply:pp.recipient.type==='B2B'?'B2B':'B2C',lines,meta:{date:pp.date,party:pp.recipient.name,gstin:pp.recipient.gstin??'',room:roomOf(b0),booking:b0.id,source:'folio'},
           paper:{date:pp.date,time:pp.time,roundOff:pp.roundOff,total:pp.total,enteredBy:pp.enteredBy,confirmedBy:pp.confirmedBy??''}});
       }
@@ -106,7 +106,7 @@ export function gstr1Documents(s:State,from:string,to:string):{docs:Gstr1Documen
   return {docs,notes};
 }
 /** The rate / SAC / documents tables from collected documents (second half of gstr1Summary, unchanged). */
-function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:Gstr1LegacyBills,manualCancelled=0):Gstr1Summary{
+function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:Gstr1LegacyBills,manualCancelled:string[]=[]):Gstr1Summary{
   const rates=new Map<string,Gstr1Rate&{docs:Set<string>}>(),sac=new Map<string,Gstr1Sac>();
   const add=(section:Gstr1Section,l:DocLine,sign:number,no:string)=>{
     const k=section+'|'+l.bps,r=rates.get(k)??{section,bps:l.bps,taxable:0,cgst:0,sgst:0,igst:0,documents:0,docs:new Set<string>()};
@@ -127,7 +127,7 @@ function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:G
     return [{docType:'LGC',first:nos[0]!,last:nos[nos.length-1]!,count:nos.length,cancelled:ok.filter(x=>x.cancelled).length}];};
   const of=(k:'INV'|'RST'|'MAN')=>docs.filter(d=>d.series===k);
   // PAP lane 5: the manual bill book row (first / last typed number, count, cancelled numbers); it also appears when the period holds only cancelled paper numbers
-  const manual=():Gstr1Doc[]=>{const xs=of('MAN').map(d=>d.no).sort();if(!xs.length&&!manualCancelled)return [];return [{docType:'MAN',first:xs[0]??'',last:xs[xs.length-1]??'',count:xs.length+manualCancelled,cancelled:manualCancelled}];}; // table 13: total numbers = entered + cancelled, net issued = entered
+  const manual=():Gstr1Doc[]=>{const xs=of('MAN').map(d=>d.no),all=[...xs,...manualCancelled].sort();if(!all.length)return [];return [{docType:'MAN',first:all[0]!,last:all[all.length-1]!,count:xs.length+manualCancelled.length,cancelled:manualCancelled.length}];}; // S2: first / last cover entered and cancelled numbers // table 13: total numbers = entered + cancelled, net issued = entered
   const sacDocs:Record<string,Set<string>>={};for(const d of docs)for(const l of d.lines){if(nil(l))continue;(sacDocs[l.sac]??=new Set()).add(d.no);}
   const result:Gstr1Summary={from,to,
     rates:[...rates.values()].sort((a,b)=>order.indexOf(a.section)-order.indexOf(b.section)||a.bps-b.bps).map(({docs,...r})=>({...r,documents:docs.size})),

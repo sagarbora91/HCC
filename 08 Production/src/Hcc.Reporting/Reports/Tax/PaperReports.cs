@@ -159,7 +159,7 @@ public sealed class PaperReentryReport(IPaperReentryStore store, PaperReentrySer
 
     public static readonly IReadOnlyList<ReportColumn> Columns =
     [
-        T("outage", "Outage (CC-01)"), T("type", "Document"), T("no", "Number"), D("date", "Paper date"), T("who", "Guest / room / note"), M("amount", "Amount"), T("status", "Status"),
+        T("outage", "Outage (CC-01)"), T("type", "Document"), T("no", "Number"), D("date", "Paper date"), T("who", "Guest / room / note", ReportMask.GuestName), M("amount", "Amount"), T("status", "Status"),
     ];
 
     public ReportDefinition Definition { get; } = new(Id, "Paper re-entry log (CC-03) and number gaps", "admin", "P1", "built", true, "PERM-ACC-013", ["PERM-ACC-013"], [], "PERM-RPT-003", ReportDateClass.Business,

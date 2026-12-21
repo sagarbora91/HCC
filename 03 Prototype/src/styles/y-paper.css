@@ -5,6 +5,7 @@
 .paper-f.wide,.paper-form>.paper-h,.paper-form>p,.paper-form>.paper-warn{grid-column:1/-1}
 .paper-f>span{font-size:.85rem;color:var(--muted)}
 .paper-f input,.paper-f select{min-height:44px;width:100%;box-sizing:border-box}
+.paper-lines{grid-column:1/-1;display:grid;gap:8px;max-height:min(44vh,420px);overflow:auto;padding:2px;min-width:0}
 .paper-line{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px 10px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
 .paper-h{font-size:1rem;margin:6px 0 2px}
 .paper-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:10px 4px;border-bottom:1px solid var(--line)}
@@ -19,5 +20,14 @@
 .paper-outage,.paper-close,.paper-log{padding:4px 2px 10px}
 .paper-sub{display:inline-flex;gap:6px;align-items:center}
 .paper-log .table-wrap{overflow-x:auto;max-width:100%}
+/* S8: on the phone the log is a stack of cards (label over value), never a sideways scroll; inputs are 48 px like every phone target */
+@media(max-width:899.98px){
+  .paper-log-table table,.paper-log-table tbody,.paper-log-table tr,.paper-log-table td{display:block;width:100%;min-width:0;box-sizing:border-box}
+  .paper-log-table thead{position:absolute;left:-9999px}
+  .paper-log-table tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  .paper-log-table td{border:0;padding:2px 0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  .paper-log-table td:first-child{font-weight:600}
+}
+.m-shell .paper-f input,.m-shell .paper-f select{min-height:48px}
 .m-shell .paper-page .btn,.m-shell .paper-row .btn,.m-shell .paper-form .btn,.m-shell .paper-row .text-btn{min-height:48px}
 @media print{.paper-form,.paper-close{display:none}}

@@ -139,7 +139,10 @@ export function ppVariance(paper:readonly PaperSlab[],hcc:readonly PaperSlab[]):
 export const ppOverBand=(v:readonly PaperSlab[],band=PAPER_BAND_PAISE)=>v.some(x=>Math.abs(x.taxable)>band||Math.abs(x.cgst)>band||Math.abs(x.sgst)>band);
 
 /** PAP lane 5 (design 3.2-D9): the GST category of a typed paper line by its words (HCC's own rule for service lines, room when it names the stay), so GSTR-1 table 12 and the register read HCC's SAC; server twin PaperInvoiceRules.CategoryOf. */
-export const ppCategoryOfDesc=(desc:string):'room'|'food'|'laundry'|'banquet'|'other'=>{const c=gstCategoryOfLabel(desc);return c==='other'&&/room|accommodation|night|tariff|stay|lodging|suite/i.test(desc)?'room':c;};
+export const ppCategoryOfDesc=(desc:string,sac?:string):'room'|'food'|'laundry'|'banquet'|'other'=>{
+  // fix round 3 S6 (default until the CA answers C10): the line's kind is the SAC the desk typed when it is one of the hotel's own (a room line that names breakfast stays accommodation); only another SAC falls back to the words
+  const k=String(sac??'').trim();if(k==='996311')return 'room';if(k==='996331'||k==='996332')return 'food';if(k==='996334')return 'banquet';if(k==='999712')return 'laundry';
+  const c=gstCategoryOfLabel(desc);return c==='other'&&/room|accommodation|night|tariff|stay|lodging|suite/i.test(desc)?'room':c;};
 /** "HPE/2627/M0012 · 15 Nov 2026" style words for the folio line and the invoice copy mark. */
 export const ppCopyMark=(p:Pick<PaperInvoice,'no'|'date'>)=>`COPY of manual invoice ${p.no} issued on paper on ${p.date} — original held by the guest`;
 /** "15 Nov 2026" for the copy mark. */
@@ -179,19 +182,24 @@ export function ppOwns(s:State,o:PaperOutage,date:string,at?:string):boolean{
 /** Every paper receipt of the property (on any stay). */
 export const ppReceipts=(s:State)=>s.bookings.flatMap(b=>b.receipts.filter(r=>r.paperNo).map(r=>({b,r})));
 const prefixSeq=(no:string)=>{const m=/^(.*)\/(\d{4})\/M(\d{4})$/.exec(no);return m?{prefix:m[1]!,fy:m[2]!,seq:Number(m[3])}:undefined;};
+/** A cancelled number marked inside the outage's own window (from its declaration to the declaration of the next outage). */
+export const ppCancelledOwn=(s:State,o:PaperOutage,c:PaperCancelled)=>{const nxt=ppNeighbours(s,o).next,at=c.at??'';return at>=o.declaredAt&&(!nxt||at<nxt.declaredAt);};
 /** Numbers between the first and the last number used (entered as an invoice or cancelled) that are neither: the desk must enter them or mark them cancelled before the outage closes. */
 export function ppGapList(s:State,o:PaperOutage):string[]{
   const used=new Map<string,Set<number>>(); // "prefix/fy" -> seqs
   const put=(no?:string)=>{const p=no?prefixSeq(no):undefined;if(!p)return;const k=p.prefix+'/'+p.fy;(used.get(k)??used.set(k,new Set()).get(k)!).add(p.seq);};
-  const nxt=ppNeighbours(s,o).next;
+  // fix round 3 M1: the range of an outage runs from its first number (or its lowest own number) to its highest own number; its own numbers are the invoices it owns and the numbers marked cancelled inside its window.
+  // Any cancelled number fills a gap inside the range, but one marked before the outage opened or under another outage never widens it. Server twin: PaperReentryRules.GapList.
+  const fill=new Map<string,Set<number>>();
+  const putFill=(no:string)=>{const p=prefixSeq(no);if(!p)return;const k=p.prefix+'/'+p.fy;(fill.get(k)??fill.set(k,new Set()).get(k)!).add(p.seq);};
   for(const b of s.bookings)if(b.paperInvoice&&ppOwns(s,o,b.paperInvoice.date,b.paperInvoice.enteredAt))put(b.paperInvoice.no);
-  for(const c of s.paperX?.cancelled??[])if(!nxt||!c.at||c.at<nxt.declaredAt)put(c.no);
+  for(const c of s.paperX?.cancelled??[]){putFill(c.no);if(ppCancelledOwn(s,o,c))put(c.no);}
   const first=o.firstInvoiceNo?prefixSeq(o.firstInvoiceNo):undefined,out:string[]=[];
   for(const [k,seqs] of used){
     if(first&&k!==first.prefix+'/'+first.fy)continue;
     const lo=first?first.seq:Math.min(...seqs),hi=Math.max(...seqs);
     const [prefix,fy]=[k.slice(0,k.lastIndexOf('/')),k.slice(k.lastIndexOf('/')+1)];
-    for(let n=lo;n<=hi;n++)if(!seqs.has(n))out.push(`${prefix}/${fy}/M${String(n).padStart(4,'0')}`);
+    for(let n=lo;n<=hi;n++)if(!seqs.has(n)&&!fill.get(k)?.has(n))out.push(`${prefix}/${fy}/M${String(n).padStart(4,'0')}`);
   }
   return out.sort();
 }
@@ -200,7 +208,7 @@ export function ppOutageLog(s:State,o:PaperOutage){
   const rows:{type:'invoice'|'receipt'|'cancelled';no:string;date:string;who:string;amount:number;status:string}[]=[];
   for(const b of s.bookings){const p=b.paperInvoice;if(p&&ppOwns(s,o,p.date,p.enteredAt))rows.push({type:'invoice',no:p.no,date:p.date,who:`${b.guest} · room ${b.room}`,amount:p.total,status:p.status});
     for(const r of b.receipts)if(r.paperNo&&ppOwns(s,o,r.paperDate??r.date,r.paperAt))rows.push({type:'receipt',no:r.paperNo,date:r.paperDate??r.date,who:`${b.guest} · room ${b.room}`,amount:r.amount,status:'Entered'});}
-  for(const c of s.paperX?.cancelled??[])rows.push({type:'cancelled',no:c.no,date:'',who:c.reason,amount:0,status:'Cancelled'});
+  for(const c of s.paperX?.cancelled??[])if(ppCancelledOwn(s,o,c))rows.push({type:'cancelled',no:c.no,date:String(c.at??'').slice(0,10),who:c.reason,amount:0,status:'Cancelled'}); // S7: only the cancelled numbers marked inside this outage, as the server
   rows.sort((a,b)=>(a.date+a.no<b.date+b.no?-1:1));
   const confirmed=rows.filter(r=>r.type==='invoice'&&r.status==='Confirmed');
   return {rows,manualTotal:o.days.reduce((n,d)=>n+d.invoiceTotal,0),hccTotal:confirmed.reduce((n,r)=>n+r.amount,0),gaps:ppGapList(s,o)};
@@ -226,11 +234,16 @@ export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:st
 /** The 24-hour re-entry deadline after restoration (shown red when it has passed; it never blocks an entry). */
 export const ppDeadline=(o:PaperOutage)=>o.restoredDate?{date:o.restoredDate,time:o.restoredTime??'00:00'}:undefined;
 /** PAP lane 5 (design D5; default until the CA confirms the return date): re-entry is due 24 hours after the restoration or at the end of the next GSTR-1 due day (the 11th: this month's when the restoration is on or before the 11th, else next month's), whichever is earlier. Server twin PaperReentryRules.DueAt. */
-export function ppDueAt(o:PaperOutage):string|undefined{
+export function ppDueAt(o:PaperOutage,earliestDocument?:string):string|undefined{
   if(!o.restoredDate)return undefined;
   const plus=new Date(new Date(`${o.restoredDate}T${o.restoredTime||'00:00'}:00Z`).getTime()+24*3600*1000).toISOString().slice(0,16);
-  const [y,m,d]=o.restoredDate.split('-').map(Number),ny=d!<=11?y!:m===12?y!+1:y!,nm=d!<=11?m!:m===12?1:m!+1;
+  // fix round 3 S3 (default until the CA answers C9): the return date counts from the month of the paper documents: the 11th of the month AFTER the earliest paper document's month
+  const [y,m]=(earliestDocument||o.restoredDate).split('-').map(Number),ny=m===12?y!+1:y!,nm=m===12?1:m!+1;
   const ret=`${ny}-${String(nm).padStart(2,'0')}-11T23:59`;
   return plus<ret?plus:ret;
 }
-export const ppOverdue=(s:State,o:PaperOutage)=>{const due=ppDueAt(o);if(!due||o.status==='Closed')return false;const now=s.clock.length>=16?s.clock.slice(0,16):s.date+'T00:00';return now>due;};
+/** The date of the earliest paper invoice or receipt the outage owns (its start day when it owns none yet). */
+export const ppEarliestDoc=(s:State,o:PaperOutage):string=>{const d:string[]=[];
+  for(const b of s.bookings){if(b.paperInvoice&&ppOwns(s,o,b.paperInvoice.date,b.paperInvoice.enteredAt))d.push(b.paperInvoice.date);for(const r of b.receipts)if(r.paperNo&&ppOwns(s,o,r.paperDate??r.date,r.paperAt))d.push(r.paperDate??r.date);}
+  return d.sort()[0]??o.startDate;};
+export const ppOverdue=(s:State,o:PaperOutage)=>{const due=ppDueAt(o,ppEarliestDoc(s,o));if(!due||o.status==='Closed')return false;const now=s.clock.length>=16?s.clock.slice(0,16):s.date+'T00:00';return now>due;};

@@ -23,11 +23,13 @@ public static partial class PaperReentryRules
     /// PAP lane 5 (design D5; default until the CA confirms the return date): re-entry is due 24 hours after the restoration, or at the end of the next GSTR-1 due day (the 11th of the month: this month's when the restoration
     /// falls on or before the 11th, else the next month's), whichever is earlier. It is shown red when past and never blocks an entry. Twin of the prototype's ppDueAt (local hotel time).
     /// </summary>
-    public static DateTime DueAt(DateOnly restored, string? time)
+    public static DateTime DueAt(DateOnly restored, string? time, DateOnly? earliestDocument = null)
     {
         var at = time is { Length: 5 } && TimeOnly.TryParseExact(time, "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) ? t : TimeOnly.MinValue;
         var plus = restored.ToDateTime(at).AddHours(24);
-        var (y, m) = restored.Day <= 11 ? (restored.Year, restored.Month) : restored.Month == 12 ? (restored.Year + 1, 1) : (restored.Year, restored.Month + 1);
+        // fix round 3 S3 (default until the CA answers C9): the return date counts from the month of the paper documents: the 11th of the month AFTER the earliest paper document's month
+        var basis = earliestDocument ?? restored;
+        var (y, m) = basis.Month == 12 ? (basis.Year + 1, 1) : (basis.Year, basis.Month + 1);
         var ret = new DateTime(y, m, 11, 23, 59, 0, DateTimeKind.Unspecified);
         return plus < ret ? plus : ret;
     }
@@ -60,14 +62,24 @@ public static partial class PaperReentryRules
     }
 
     /// <summary>Numbers between the first and the last number used (entered as an invoice or cancelled) that are neither: the desk enters them or marks them cancelled before the outage closes.</summary>
-    public static IReadOnlyList<string> GapList(string prefix, string? firstInvoiceNo, IEnumerable<string> usedNumbers)
+    public static IReadOnlyList<string> GapList(string prefix, string? firstInvoiceNo, IEnumerable<string> usedNumbers, IEnumerable<string>? widening = null, IEnumerable<string>? fillers = null)
     {
         ArgumentNullException.ThrowIfNull(usedNumbers);
+        // fix round 3 M1: the range of an outage runs from its first number (or its lowest own number) to its highest own number; its own numbers are the invoices it owns and the cancelled numbers marked inside its window
+        // (`widening`). Any cancelled number (`fillers`) fills a gap inside the range, but one marked before the outage opened or under another outage never widens it.
         var byYear = new SortedDictionary<string, SortedSet<int>>(StringComparer.Ordinal);
-        foreach (var no in usedNumbers)
+        var fill = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        foreach (var no in usedNumbers.Concat(widening ?? []))
             if (PaperInvoiceRules.Parse(prefix, no) is { } p)
             {
                 if (!byYear.TryGetValue(p.Fy, out var set)) byYear[p.Fy] = set = [];
+                set.Add(p.Seq);
+            }
+
+        foreach (var no in fillers ?? [])
+            if (PaperInvoiceRules.Parse(prefix, no) is { } p)
+            {
+                if (!fill.TryGetValue(p.Fy, out var set)) fill[p.Fy] = set = [];
                 set.Add(p.Seq);
             }
 
@@ -78,7 +90,7 @@ public static partial class PaperReentryRules
             if (first is { } f && f.Fy != fy) continue;
             var lo = first is { } f2 ? f2.Seq : seqs.Min;
             for (var n = lo; n <= seqs.Max; n++)
-                if (!seqs.Contains(n)) gaps.Add(string.Create(CultureInfo.InvariantCulture, $"{prefix}/{fy}/{PaperInvoiceRules.Marker}{n.ToString("D" + PaperInvoiceRules.Digits, CultureInfo.InvariantCulture)}"));
+                if (!seqs.Contains(n) && !(fill.TryGetValue(fy, out var fl) && fl.Contains(n))) gaps.Add(string.Create(CultureInfo.InvariantCulture, $"{prefix}/{fy}/{PaperInvoiceRules.Marker}{n.ToString("D" + PaperInvoiceRules.Digits, CultureInfo.InvariantCulture)}"));
         }
 
         return gaps;

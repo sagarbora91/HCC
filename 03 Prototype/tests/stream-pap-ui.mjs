@@ -47,5 +47,9 @@ export function render(s:any,uid:string,mobile=false){
     assert.ok(/\.m-shell \.paper-form \.btn[^}]*min-height:48px/.test(css));assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(css),'no hex colour');
     assert.ok(/auto-fit,minmax\(min\(100%,/.test(css),'columns collapse to one at phone width');
     const src=await readFile('src/features/paper/PaperPage.tsx','utf8');assert.ok(src.includes('Do not enter paid-out vouchers (FO-12) as ordinary till expenses'));
+    // fix round 3 M2 / S5 / S8
+    assert.ok(src.includes('Paid-out vouchers (FO-12) of this shift')&&src.includes('Add a paid-out')&&/paidOuts:outs/.test(src),'the shift form types and sends the paid-outs');
+    assert.ok(src.includes('Reason to take a cancelled number back')&&!src.includes('cancelled by mistake, the form is fine'),'Take back asks for the reason');
+    assert.ok(/\.m-shell \.paper-f input[^}]*min-height:48px/.test(css),'phone inputs are 48 px');assert.ok(/\.paper-lines\{[^}]*max-height[^}]*overflow:auto/.test(css),'the invoice lines scroll in their own panel');assert.ok(css.includes('.paper-log-table'),'the log is cards on the phone');
   });
 }
