@@ -145,8 +145,9 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         var cancelled = await store.CancelledNumbersAsync(propertyId, ct).ConfigureAwait(false);
         var windowEnd = scope.NextFrom;
         var widening = cancelled.Where(c => c.Utc >= o.DeclaredUtc && c.Utc < windowEnd).Select(c => c.No).ToList();   // fix round 3 M1: marked inside this outage's own window
-        var prefix = (o.FirstInvoiceNo ?? used.Concat(widening).FirstOrDefault())?.Split('/')[0] ?? string.Empty;
-        IReadOnlyList<string> gaps = prefix.Length == 0 ? Array.Empty<string>() : Re.GapList(prefix, o.FirstInvoiceNo, used, widening, cancelled.Select(c => c.No));
+        var prefix = (o.FirstInvoiceNo ?? used.FirstOrDefault())?.Split('/')[0] ?? string.Empty;
+        var entered = await store.EnteredNumbersAsync(propertyId, ct).ConfigureAwait(false);
+        IReadOnlyList<string> gaps = prefix.Length == 0 ? Array.Empty<string>() : Re.GapList(prefix, o.FirstInvoiceNo, used, widening, cancelled.Select(c => c.No).Concat(entered));
         hard.AddRange(gaps.Select(g => $"Paper number {g} is neither entered nor marked cancelled"));
         var to = o.RestoredDate ?? businessDate;
         var cash = PaymentMethodBook.Effective(await methods.MethodsAsync(null, propertyId, ct).ConfigureAwait(false)).Where(m => m.SettlesToTill).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);

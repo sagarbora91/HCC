@@ -204,6 +204,16 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
             return list;
         }, ct);
 
+    public Task<IReadOnlyList<string>> EnteredNumbersAsync(int propertyId, CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<string>>("SELECT invoice_no FROM ivc.paper_invoice WHERE property_id = @p AND invoice_no IS NOT NULL;", async cmd =>
+        {
+            P(cmd, "@p", SqlDbType.Int, propertyId);
+            var list = new List<string>();
+            await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(rd.GetString(0).Trim());
+            return list;
+        }, ct);
+
     public Task<IReadOnlyList<(string No, DateTime Utc)>> CancelledNumbersAsync(int propertyId, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<(string No, DateTime Utc)>>("SELECT invoice_no, cancelled_utc FROM ivc.paper_cancelled WHERE property_id = @p ORDER BY invoice_no;", async cmd =>
         {

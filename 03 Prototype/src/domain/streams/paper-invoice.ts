@@ -192,12 +192,14 @@ export function ppGapList(s:State,o:PaperOutage):string[]{
   // Any cancelled number fills a gap inside the range, but one marked before the outage opened or under another outage never widens it. Server twin: PaperReentryRules.GapList.
   const fill=new Map<string,Set<number>>();
   const putFill=(no:string)=>{const p=prefixSeq(no);if(!p)return;const k=p.prefix+'/'+p.fy;(fill.get(k)??fill.set(k,new Set()).get(k)!).add(p.seq);};
-  for(const b of s.bookings)if(b.paperInvoice&&ppOwns(s,o,b.paperInvoice.date,b.paperInvoice.enteredAt))put(b.paperInvoice.no);
-  for(const c of s.paperX?.cancelled??[]){putFill(c.no);if(ppCancelledOwn(s,o,c))put(c.no);}
+  // fix round 4 R2: the range ends at the highest own ENTERED number; a cancelled number widens it only below that, and an outage with no entered number has no range. R1: any entered number, whichever outage (or none) it was entered under, fills like a cancelled one.
+  const below=new Map<string,number[]>();
+  for(const b of s.bookings)if(b.paperInvoice){putFill(b.paperInvoice.no);if(ppOwns(s,o,b.paperInvoice.date,b.paperInvoice.enteredAt))put(b.paperInvoice.no);}
+  for(const c of s.paperX?.cancelled??[]){putFill(c.no);const p=prefixSeq(c.no);if(p&&ppCancelledOwn(s,o,c)){const k=p.prefix+'/'+p.fy;(below.get(k)??below.set(k,[]).get(k)!).push(p.seq);}}
   const first=o.firstInvoiceNo?prefixSeq(o.firstInvoiceNo):undefined,out:string[]=[];
   for(const [k,seqs] of used){
     if(first&&k!==first.prefix+'/'+first.fy)continue;
-    const lo=first?first.seq:Math.min(...seqs),hi=Math.max(...seqs);
+    const hi=Math.max(...seqs),lo=first?first.seq:Math.min(...seqs,...(below.get(k)??[]).filter(n=>n<=hi));
     const [prefix,fy]=[k.slice(0,k.lastIndexOf('/')),k.slice(k.lastIndexOf('/')+1)];
     for(let n=lo;n<=hi;n++)if(!seqs.has(n)&&!fill.get(k)?.has(n))out.push(`${prefix}/${fy}/M${String(n).padStart(4,'0')}`);
   }

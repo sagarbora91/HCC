@@ -69,10 +69,20 @@ public static partial class PaperReentryRules
         // (`widening`). Any cancelled number (`fillers`) fills a gap inside the range, but one marked before the outage opened or under another outage never widens it.
         var byYear = new SortedDictionary<string, SortedSet<int>>(StringComparer.Ordinal);
         var fill = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
-        foreach (var no in usedNumbers.Concat(widening ?? []))
+        // fix round 4 R2: the range ends at the highest own ENTERED number; a cancelled number widens it only below that (it never stretches it to a torn leaf far ahead), and an outage with no entered
+        // number has no range. Fix round 4 R1: any entered number, whichever outage (or none) it was entered under, fills like a cancelled one (pass them in `fillers`) but never widens.
+        foreach (var no in usedNumbers)
             if (PaperInvoiceRules.Parse(prefix, no) is { } p)
             {
                 if (!byYear.TryGetValue(p.Fy, out var set)) byYear[p.Fy] = set = [];
+                set.Add(p.Seq);
+            }
+
+        var below = new Dictionary<string, SortedSet<int>>(StringComparer.Ordinal);
+        foreach (var no in widening ?? [])
+            if (PaperInvoiceRules.Parse(prefix, no) is { } p && byYear.TryGetValue(p.Fy, out var own) && p.Seq <= own.Max)
+            {
+                if (!below.TryGetValue(p.Fy, out var set)) below[p.Fy] = set = [];
                 set.Add(p.Seq);
             }
 
@@ -88,7 +98,7 @@ public static partial class PaperReentryRules
         foreach (var (fy, seqs) in byYear)
         {
             if (first is { } f && f.Fy != fy) continue;
-            var lo = first is { } f2 ? f2.Seq : seqs.Min;
+            var lo = first is { } f2 ? f2.Seq : below.TryGetValue(fy, out var bl) ? Math.Min(seqs.Min, bl.Min) : seqs.Min;
             for (var n = lo; n <= seqs.Max; n++)
                 if (!seqs.Contains(n) && !(fill.TryGetValue(fy, out var fl) && fl.Contains(n))) gaps.Add(string.Create(CultureInfo.InvariantCulture, $"{prefix}/{fy}/{PaperInvoiceRules.Marker}{n.ToString("D" + PaperInvoiceRules.Digits, CultureInfo.InvariantCulture)}"));
         }

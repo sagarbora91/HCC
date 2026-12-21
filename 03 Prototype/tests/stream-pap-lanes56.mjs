@@ -106,6 +106,19 @@ export function register({test,M,assert}){
     let g=twoOutages({cancelled:[{no:NO(13),reason:'spoilt',by:'manager',at:'2026-10-24T08:30'}],o1First:NO(12)});g=withInvoices(g,[[12,'2026-10-24','2026-10-24T09:00'],[15,'2026-10-24','2026-10-24T09:10']]);
     assert.deepEqual(ppGapList(g,g.paperX.outages[0]),[NO(14)]);
   });
+  test(T+'R1 / R2 (fix round 4): any entered number fills a gap whichever outage it was entered under; a cancelled number stretches the range only to the last entered number; only cancelled numbers = no range',()=>{
+    // R2: a torn leaf far ahead, cancelled inside the window
+    let s=twoOutages({cancelled:[{no:NO(50),reason:'torn last leaf',by:'manager',at:'2026-10-24T08:30'}],o1First:NO(12)});s=withInvoices(s,[[12,'2026-10-24','2026-10-24T09:00'],[13,'2026-10-24','2026-10-24T09:10']]);
+    assert.deepEqual(ppGapList(s,s.paperX.outages[0]),[]);
+    // R2: only cancelled numbers (marked inside the window), with and without a typed first number: no range, the outage closes
+    for(const first of [undefined,NO(20)]){const t=twoOutages({cancelled:[{no:NO(20),reason:'spoilt',by:'manager',at:'2026-10-24T08:30'},{no:NO(22),reason:'spoilt',by:'manager',at:'2026-10-24T08:40'}],o1First:first});assert.deepEqual(ppGapList(t,t.paperX.outages[0]),[]);}
+    // a real gap below the last entered still shows
+    let g=twoOutages({cancelled:[{no:NO(18),reason:'spoilt',by:'manager',at:'2026-10-24T08:30'}],o1First:NO(12)});g=withInvoices(g,[[12,'2026-10-24','2026-10-24T09:00'],[13,'2026-10-24','2026-10-24T09:10'],[15,'2026-10-24','2026-10-24T09:20']]);
+    assert.deepEqual(ppGapList(g,g.paperX.outages[0]),[NO(14)]);
+    // R1: M0013 was entered under another outage (dated 25 Oct, outage 2) and M0040 under none; outage 1's range 12..15 takes M0013 as present, M0040 never widens it
+    let r=twoOutages({cancelled:[],o1First:NO(12)});r=withInvoices(r,[[12,'2026-10-24','2026-10-24T09:00'],[15,'2026-10-24','2026-10-24T09:10'],[13,'2026-10-25','2026-10-25T09:00'],[40,'2026-09-01','2026-09-01T09:00']]);
+    assert.deepEqual(ppGapList(r,r.paperX.outages[0]),[NO(14)]);
+  });
   test(T+'S7: the CC-03 log of an outage lists only the numbers cancelled inside it, as the server does',()=>{
     let s=twoOutages({cancelled:[{no:NO(1),reason:'spoilt',by:'manager',at:'2026-10-24T08:30'},{no:NO(9),reason:'torn',by:'manager',at:'2026-10-25T08:30'}]});
     const [o1,o2]=s.paperX.outages;
