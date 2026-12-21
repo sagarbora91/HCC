@@ -20,10 +20,10 @@ public static partial class FrontDeskMastersRules
 {
     public static readonly IReadOnlyList<string> Segments = ["DIRECT", "OTA", "CORPORATE", "AGENT", "GROUP", "OTHER"];
     public static readonly IReadOnlyList<string> ChannelSegments = ["OTA", "CORPORATE", "AGENT"];
-    public static readonly IReadOnlyList<string> Documents = ["INV", "BOS", "CRN", "RCP", "KOT", "REG", "RST"];
+    public static readonly IReadOnlyList<string> Documents = ["INV", "BOS", "CRN", "RCP", "KOT", "REG", "RST", "MAN"];
     /// <summary>GST documents (yearly reset, PREFIX/FY/digits within 16 characters). MA-11: RST = Wave B's restaurant tax invoices (DEC-072),
     /// read by the invoices module through <c>INumberSeriesSource</c> exactly like the tax-invoice series.</summary>
-    public static readonly IReadOnlyList<string> GstDocuments = ["INV", "BOS", "CRN", "RST"];
+    public static readonly IReadOnlyList<string> GstDocuments = ["INV", "BOS", "CRN", "RST", "MAN"];
     /// <summary>MA-11: series defined but RESERVED — no command numbers these documents yet (receipts print the receipt id, KOTs a per-outlet
     /// counter, registration cards the booking). Kept so the Owner can set them up before they are switched on.</summary>
     public static readonly IReadOnlyList<string> ReservedDocuments = ["RCP", "KOT", "REG"];
@@ -67,6 +67,7 @@ public static partial class FrontDeskMastersRules
         "KOT" => "KOT",
         "REG" => "registration card",
         "RST" => "restaurant tax invoice",
+        "MAN" => "manual bill book (tax invoice typed from paper)",
         _ => doc,
     };
 
@@ -111,7 +112,7 @@ public static partial class FrontDeskMastersRules
         {
             if (r != "FY") throw Bad($"{Cap(DocumentLabel(doc))}: GST documents restart every financial year (the number carries the FY) — CA to confirm.", "reset");
             if (p.Length > InvoiceNumbering.MaxPrefix) throw Bad($"Prefix: at most {InvoiceNumbering.MaxPrefix} characters for GST documents.", "prefix");
-            var len = p.Length + 6 + padding;
+            var len = p.Length + 6 + padding + (doc == "MAN" ? 1 : 0); // MAN: the "M" marker of the manual bill book (PAP FIX1 6)
             if (len > InvoiceNumbering.MaxLength)
                 throw Bad($"The number would be {len} characters ({p}/2627/{new string('0', padding)}); GST allows at most {InvoiceNumbering.MaxLength}. Shorten the prefix or the digits.", "padding");
         }

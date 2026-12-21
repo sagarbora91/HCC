@@ -19,6 +19,7 @@
   <ItemGroup>
     <Compile Include="..\Hcc.Closing.Tests\Harness\Hotel.cs" Link="Linked\Hotel.cs" />
     <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Paper\pap-golden.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

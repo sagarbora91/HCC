@@ -1,5 +1,6 @@
 // Stream C · Folio dialogs: booking/folio (SCR-08), payment with mixed tenders (SCR-09), charge/discount, checkout with
 // company credit (SCR-10), sample invoice, refund request, correction request and credit note.
+import {ppStayState,ppFolioLine,ppCopyMark,ppCopyDate} from '../../domain/streams/paper-invoice'; // PAP lane 3: server-mode paper state; lane 5: folio line + copy mark
 import {CompStayNote} from './CompStay'; // SF3-C1
 import {PrintTitle,PrintNotes} from '../exports/PrintNotes';
 import {DocPrintButton} from '../reports/documents/DocButton'; // F7-R7
@@ -30,9 +31,9 @@ import {sfCurrent,sfFolioOfModal,sfOpen,sfWithFolio,sfSettleSheet,sfFolioPayer,s
 const useBooking=(id:string)=>{const c=useHcc();return {...c,b:c.s.bookings.find(b=>b.id===id)};};
 /** Production only (W4 D1): issue the tax invoice for a departed stay that has none — the step after checkout was refused (e.g. no hotel
  *  GSTIN yet) or the checkout user could not issue invoices. Maps to IssueInvoice (sync/money.ts INVOICE_ISSUE) with a stable key. */
-export function IssueInvoiceAction({b,className='btn primary'}:{b:{id:string;status:string;invoiceNo?:string;folios?:Booking['folios'];lines?:Booking['lines']};className?:string}){
-  const {run,busy,permission}=useHcc();
-  if(process.env.HCC_BUILD!=='production'||!sfIssueInvoiceDue(b)||!permission('checkout'))return null; // SF2B-INV: shown while a folio with lines has no number
+export function IssueInvoiceAction({b,className='btn primary'}:{b:{id:string;status:string;invoiceNo?:string;folios?:Booking['folios'];lines?:Booking['lines'];paperInvoice?:Booking['paperInvoice'];paperInvoiceNeeded?:Booking['paperInvoiceNeeded']};className?:string}){
+  const {run,busy,permission,s}=useHcc();
+  if(process.env.HCC_BUILD!=='production'||!sfIssueInvoiceDue(b)||!permission('checkout')||ppStayState(s,b))return null; // PAP FIX1 1: never offered on a paper stay; // SF2B-INV: shown while a folio with lines has no number
   return <button className={className} disabled={busy} onClick={()=>run({type:'INVOICE_ISSUE',id:b.id,key:'invoice:'+b.id},'Tax invoice issued')}><Receipt size={16}/> Issue invoice</button>;
 }
 const Missing=()=><Empty title="This record is unavailable" body="The booking may have been removed when a scenario was reloaded."/>;
@@ -83,6 +84,7 @@ export function BookingModal({id}:{id:string}){
         <span className={'folio-nights '+(n.posted<n.agreed?'short':'')} title="Room nights are posted by the nightly audit">Nights posted {n.posted} of {n.agreed} agreed</span></div>
       {b.company&&<p className="folio-company"><Building2 size={14}/>{b.company.name}{b.company.gstin?` · ${process.env.HCC_BUILD==='production'?'GSTIN':'GSTIN (placeholder)'} ${b.company.gstin}`:''}</p>}</div>
     <CompStayNote b={b}/>{/* SF3-C1 */}
+    {b.paperInvoice&&<p className="folio-company paper-folio-line" data-testid="paper-folio-line"><Receipt size={14}/>{ppFolioLine(b,id=>userName(s,id))}</p>}{/* PAP lane 5 */}
     <SfSwitcher b={b} value={fol} onChange={setChosen}/>{/* F8-SF-UI */}
     <SfFolioBar b={b} folio={fol}/>{/* F8-SF-UI */}
     <div className="booking-actions">
@@ -236,6 +238,7 @@ export function InvoiceModal({id}:{id:string}){
     {process.env.HCC_BUILD==='production'?<div className="invoice-stamp">Folio summary — the tax invoice is issued and kept on the hotel server</div>
       :<div className="invoice-stamp" aria-label="Demonstration — not a tax invoice">Demonstration — not a tax invoice · fictional records only</div>}
     <PrintTitle doc="invoice"/>
+    {b.paperInvoice?.status==='Confirmed'&&<div className="invoice-stamp" aria-label="Copy of a manual invoice">{ppCopyMark({no:b.paperInvoice.no,date:ppCopyDate(b.paperInvoice.date)})}</div>}{/* PAP lane 5: never "Original" */}
     <div className="invoice-meta"><div><small>GUEST</small><h3>{sfIsSplit(b0)?sfFolioPayer(b0,fol):b.guest}</h3><p>Room {b.room} · {plural(b.people,'guest')}{sfIsSplit(b0)?` · folio ${fol}`:''}</p>{b.company&&<p>Bill to: {b.company.name}{b.company.gstin?<><br/>GSTIN (placeholder): {b.company.gstin}</>:null}</p>}</div>
       <div><small>{b.invoiceNo?(process.env.HCC_BUILD==='production'?'TAX INVOICE NO.':'SAMPLE INVOICE NO.'):'FOLIO PREVIEW'}</small><h3>{b.invoiceNo??'Not yet issued'}</h3><p>{process.env.HCC_BUILD==='production'?(b.invoiceNo?'Issued by the hotel server':'Issued after checkout'):b.invoiceNo?'Allocated once at checkout':'A number is allocated once at checkout'}</p><IssueInvoiceAction b={b} className="btn small-btn no-print"/><p>{shortDate(b.arrival)} — {shortDate(b.departure)} · {b.id}</p></div></div>
     <table><thead><tr><th>Description</th><th>Date</th><th>Net</th><th>GST rate</th><th>CGST</th><th>SGST</th></tr></thead><tbody>{b.lines.map(l=>{const g=gstLineSplit(l);return <tr key={l.id}><td>{folioLineDesc(s,b0,l,sfIsSplit(b0))}</td><td>{shortDate(l.date)}</td><td>{money(l.amount)}</td><td>{gstPct(l.taxBps)}</td><td>{money(g.cgst)} <small>@{gstHalfPct(l.taxBps)}</small></td><td>{money(g.sgst)} <small>@{gstHalfPct(l.taxBps)}</small></td></tr>;})}</tbody></table>

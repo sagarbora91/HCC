@@ -51,7 +51,7 @@ public interface IReceiptMethodChangeStore
 /// <summary>CorrectPaymentType and the decision of its 'payment-type' approval.</summary>
 public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessPolicy policy, IBillingStore billing, IReceiptMethodChangeStore changes, TimeProvider clock,
     IPaymentMethodSource? methods = null, ISplitFolioStore? split = null, Closing.IBusinessDayGuard? days = null, Accounting.IAccountingDayHooks? dayHooks = null,
-    Accounting.IYearLockGuard? years = null, Accounting.CashGuardService? cashGuard = null) : ILfApprovalHandler
+    Accounting.IYearLockGuard? years = null, Accounting.CashGuardService? cashGuard = null, Invoices.IPaperReentryStore? paper = null) : ILfApprovalHandler
 {
     public const string Op = "CorrectPaymentType";
 
@@ -82,6 +82,8 @@ public sealed class PaymentTypeCorrectionService(ICommandRunner runner, IAccessP
     private async Task<Plan> PlanAsync(ICommandTransaction tx, int propertyId, FolioHeader folio, PostedReceipt receipt, string? tender, string? reasonRaw, string? reference, int? tillId,
         long? exceptApprovalId, bool request, CancellationToken ct)
     {
+        // PAP FIX1 S2: a receipt written on paper keeps the type written on the paper (no drawer leg can be made for cash the drawer never held)
+        if (paper is not null && await paper.IsPaperReceiptAsync(tx, receipt.ReceiptId, ct).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Invoices.PaperReentryRules.ReceiptCorrect, Hcc.Domain.Invoices.PaperReentryRules.ReceiptCorrectText);
         if (!Rules.HasPaymentType(receipt.Kind)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NotPayment, Rules.NotPaymentText);
         var reason = Rules.CleanReason(reasonRaw);
         var list = methods is null ? null : await methods.MethodsAsync(tx, propertyId, ct).ConfigureAwait(false);

@@ -20,6 +20,9 @@ public static class InvoicePermissions
     /// <summary>Request a credit note (MGR A; REC, CSH, ACC R).</summary>
     public const string Request = "PERM-INV-005";
 
+    /// <summary>PAP lanes 1-2 (DEC-326): confirm or reject a paper invoice typed from the manual bill book, record bill books, mark a paper number cancelled (OWN, MGR; migration 5013). PERM-INV-006 stays reserved for e-invoice.</summary>
+    public const string PaperConfirm = "PERM-INV-007";
+
     /// <summary>Master configuration key of the tax-invoice prefix (W2-1 built-in setting).</summary>
     public const string PrefixSetting = "invoicePrefix";
 }
@@ -69,7 +72,7 @@ public sealed record SupplierInfo(string Name, string? Gstin, string StateName, 
 public sealed record InvoiceRecord(long InvoiceId, int PropertyId, InvoiceDocType DocType, string InvoiceNo, string FyCode, int Seq, DateOnly InvoiceDate,
     string SourceKind, long SourceId, string SourceRef, DateOnly? PeriodFrom, DateOnly? PeriodTo, Recipient Recipient, string SupplierName,
     string SupplierGstin, string SupplierState, string? SupplierAddress, IReadOnlyList<InvoiceLine> Lines, InvoiceFigures Figures, string AmountWords,
-    int IssuedBy, DateTime IssuedUtc, int Revision = 1);
+    int IssuedBy, DateTime IssuedUtc, int Revision = 1, Paise RoundOff = default);
 
 public sealed record CreditNoteRecord(long CreditNoteId, int PropertyId, string CreditNoteNo, string FyCode, int Seq, DateOnly NoteDate, long InvoiceId,
     long RequestId, CreditMode Mode, string Reason, IReadOnlyList<CreditLine> Lines, IReadOnlyList<long?> FolioChargeIds, InvoiceFigures Figures,
@@ -142,6 +145,12 @@ public interface IInvoiceStore
     /// <summary>LF B7 (LF-CONTRACT §5): legacy Lodge bills (lgc.bill) dated in the period — GSTR-1 Table 13 'LGC' row only.</summary>
     Task<IReadOnlyList<Hcc.Domain.Invoices.Gstr1LegacyBill>> LegacyBillsInRangeAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
 
+    /// <summary>PAP lane 5: paper numbers marked cancelled in the period (the (IST) day they were marked), for the cancelled count of the manual series row of Table 13.</summary>
+    Task<IReadOnlyList<string>> ManualCancelledNosAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
+
+    /// <summary>Fix round 3 S1: the summed GST (paper minus HCC) of the confirmed paper invoices dated in the period: GSTR-1 reads the paper's GST, the books keep HCC's (DEC-327).</summary>
+    Task<long> PaperTaxVarianceAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
+
     Task<IReadOnlyList<CreditNoteRequestRow>> RequestsAsync(int propertyId, string? status, CancellationToken ct);
 }
 
@@ -159,7 +168,7 @@ public sealed record DocumentLine(string Description, string Sac, Paise Taxable,
 /// <summary>What a printed tax invoice / bill of supply / credit note shows (r.46 / r.49 / r.53 particulars as read; CA to confirm the layout).</summary>
 public sealed record InvoiceDocumentModel(string Title, string Number, DateOnly Date, DocumentParty Supplier, DocumentParty Recipient, string PlaceOfSupply,
     bool InterState, string? Reference, string? AgainstInvoice, string? Reason, IReadOnlyList<DocumentLine> Lines, InvoiceFigures Figures, string AmountWords,
-    string Footer, string? Supersession = null);
+    string Footer, string? Supersession = null, string? CopyMark = null, Paise RoundOff = default);
 
 /// <summary>LF-int (LF A2 print note): "Supersedes INV/…" on a revision, "Superseded by INV/… (credit note CRN/…)" on an earlier invoice; null when neither.</summary>
 public interface IInvoiceSupersessionReader

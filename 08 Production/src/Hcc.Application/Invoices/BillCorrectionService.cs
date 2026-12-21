@@ -99,6 +99,7 @@ public sealed class BillCorrectionService(ICommandRunner runner, IAccessPolicy p
                     : Hcc.Domain.Billing.SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, Hcc.Domain.Billing.SplitFolioRules.FolioNoInvoice,
                         $"Folio {req.Folio.Trim().ToUpperInvariant()} has no tax invoice yet: nothing to correct.")); // SF2B-INV
             var inv = (await invoicesStore.ReadInvoiceAsync(tx, ctx.PropertyId, invoiceId, c).ConfigureAwait(false))!;
+            if (inv.DocType == InvoiceDocType.ManualInvoice) throw PaperInvoiceRules.Refuse(HccErrorCode.INVALID_TRANSITION, PaperInvoiceRules.CnV1, PaperInvoiceRules.CnV1Text); // PAP FIX1 7: waits for lane papcn
             if (inv.SourceKind != FolioInvoiceSource.FolioKind) throw new HccException(HccErrorCode.INVALID_TRANSITION, "Only a stay's tax invoice is corrected here.");
             var f = await billing.LockFolioAsync(tx, inv.SourceId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
             if (f.ReservationStatus != "Departed") throw new HccException(HccErrorCode.INVALID_TRANSITION, "A bill is corrected after check-out.");
@@ -163,6 +164,7 @@ public sealed class BillCorrectionService(ICommandRunner runner, IAccessPolicy p
 
         if (a.TargetVersion != f.Version) throw new HccException(HccErrorCode.STALE_VERSION, "The folio changed after this request. Reject it and request again.");
         var inv = (await invoicesStore.ReadInvoiceAsync(tx, caller.PropertyId, row.OldInvoiceId, ct).ConfigureAwait(false))!;
+        if (inv.DocType == InvoiceDocType.ManualInvoice) throw PaperInvoiceRules.Refuse(HccErrorCode.INVALID_TRANSITION, PaperInvoiceRules.CnV1, PaperInvoiceRules.CnV1Text); // PAP FIX1 7
         var bd = await BusinessDateAsync(tx, caller.PropertyId, ct).ConfigureAwait(false);
         if (BillCorrectionRules.WindowRefusal(inv.InvoiceDate, bd, inv.InvoiceNo) is { } late) throw new HccException(HccErrorCode.INVALID_TRANSITION, late);
         var changes = stored.Select(ToChange).ToList();

@@ -8,7 +8,7 @@ import {taxLegacyBills} from './shared';
 const T=(key:string,label:string):RptColumn=>({key,label,type:'text',money:false});
 const I=(key:string,label:string):RptColumn=>({key,label,type:'int',money:false});
 export const DOC_COLS:RptColumn[]=[T('nature','Nature of document'),T('series','Series'),T('fromNo','From no'),T('toNo','To no'),I('total','Total'),I('cancelled','Cancelled'),I('net','Net issued')];
-const NATURE:Record<string,string>={LGC:'Invoices for outward supply (legacy Lodge bills)',INV:'Invoices for outward supply',RST:'Invoices for outward supply (restaurant)',BOS:'Bills of supply',CRN:'Credit notes'};
+const NATURE:Record<string,string>={LGC:'Invoices for outward supply (legacy Lodge bills)',INV:'Invoices for outward supply',RST:'Invoices for outward supply (restaurant)',BOS:'Bills of supply',MAN:'Invoices for outward supply (manual bill book)',CRN:'Credit notes'};
 
 export const documentsIssued=registerReport({
   id:'rpt.tax.documents-issued',title:'Documents issued (Table 13)',area:'tax',priority:'P1',status:'built',

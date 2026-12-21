@@ -128,12 +128,14 @@ public sealed class InvoiceQueries(IInvoiceStore store, IAccessPolicy policy, II
                 var i = originals[n.InvoiceId];
                 return new Gstr1CreditNote(n.CreditNoteNo, i.Recipient.Type, i.Recipient.InterState, i.Figures.Total, n.Lines);
             }).ToList(),
-            await store.LegacyBillsInRangeAsync(propertyId, from, to, ct).ConfigureAwait(false)); // LF B7: legacy Lodge series → Table 13 'LGC'
+            await store.LegacyBillsInRangeAsync(propertyId, from, to, ct).ConfigureAwait(false), // LF B7: legacy Lodge series → Table 13 'LGC'
+            await store.ManualCancelledNosAsync(propertyId, from, to, ct).ConfigureAwait(false)); // PAP lane 5: manual bill book row
         return new Gstr1View(from, to,
             result.Rates.Select(r => new Gstr1RateView(r.Section, r.Bps, r.Taxable.Value, r.Cgst.Value, r.Sgst.Value, r.Igst.Value, r.Documents)).ToList(),
             result.Sac.Select(r => new Gstr1SacView(r.Sac, r.Bps, r.Taxable.Value, r.Cgst.Value, r.Sgst.Value, r.Igst.Value)).ToList(),
             result.Documents.Select(d => new Gstr1DocView(d.DocType, d.First, d.Last, d.Count, d.Cancelled)).ToList(),
-            "Working summary from issued documents — illustrative, CA to confirm before filing (thresholds, SAC codes, sections).");
+            "Working summary from issued documents — illustrative, CA to confirm before filing (thresholds, SAC codes, sections).",
+            await store.PaperTaxVarianceAsync(propertyId, from, to, ct).ConfigureAwait(false)); // fix round 3 S1
     }
 
     public async Task<IReadOnlyList<CreditNoteRequestView>> RequestsAsync(int propertyId, int principalId, string? status, CancellationToken ct = default)
@@ -177,7 +179,8 @@ public sealed class InvoiceQueries(IInvoiceStore store, IAccessPolicy policy, II
             $"{GstStates.Name(i.Recipient.PlaceOfSupply)} ({i.Recipient.PlaceOfSupply})", i.Recipient.InterState,
             $"{i.SourceRef}{(i.PeriodFrom is { } a && i.PeriodTo is { } b ? $" · {a:dd-MM-yyyy} to {b:dd-MM-yyyy}" : "")}", null, null,
             i.Lines.Select(l => new DocumentLine(l.Description, l.Sac, l.Taxable, l.Bps, l.Cgst, l.Sgst, l.Igst)).ToList(), i.Figures, i.AmountWords, Footer,
-            supersession is null ? null : await supersession.NoteAsync(propertyId, i.InvoiceId, ct).ConfigureAwait(false));
+            supersession is null ? null : await supersession.NoteAsync(propertyId, i.InvoiceId, ct).ConfigureAwait(false),
+            i.DocType == InvoiceDocType.ManualInvoice ? $"COPY of manual invoice {i.InvoiceNo} issued on paper on {i.InvoiceDate.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture)} — original held by the guest" : null, i.RoundOff); // PAP lane 5: a re-print of a paper invoice is a COPY with the paper figures, never "Original"
         var r = renderer.Render(doc, f);
         return new RenderedDocumentView(i.InvoiceNo, r.ContentType, r.Content);
     }

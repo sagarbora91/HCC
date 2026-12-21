@@ -92,7 +92,9 @@ public static class AccountingEventMapper
     {
         var diff = checked(countedPaise - expectedPaise);
         return SourceRules.WithParties(SourceRules.CashDifference(CashDifferenceKey(shiftId), businessDate, diff,
-            $"Cash {(diff > 0 ? "over" : "short")} accepted at shift close · shift {N(shiftId)} · till {tillId.ToString(CultureInfo.InvariantCulture)}"), parties);
+            shiftId < 0
+                ? $"Cash {(diff > 0 ? "over" : "short")} accepted at shift close · paper shift {N(-shiftId)} (FO-10)" // PAP audit N2: a paper shift has a negative id and no till
+                : $"Cash {(diff > 0 ? "over" : "short")} accepted at shift close · shift {N(shiftId)} · till {tillId.ToString(CultureInfo.InvariantCulture)}"), parties);
     }
 
     public static AccountingSource PosBill(PosBillSettledEvent e, PartyContext? parties = null)

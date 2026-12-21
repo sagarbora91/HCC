@@ -23,6 +23,7 @@ import './tax/gst-by-bill';
 import './tax/invoice-register';
 import './tax/bill-corrections';
 import './tax/gst-summary';
+import './tax/paper-reports'; // PAP lane 5
 // F7-R5 end
 // F7-R6
 import './acc/trial-balance';

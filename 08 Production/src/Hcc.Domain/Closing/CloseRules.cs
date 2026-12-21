@@ -71,7 +71,9 @@ public sealed record PreflightData(DateOnly BusinessDate, IReadOnlyList<PendingA
     // SF2A-CLOSEBLOCK (QWQ-1): rooms of departed guests that still hold a live key card, and what is wrong with the backup (empty = fine / not checked).
     IReadOnlyList<PreflightItem>? KeyCards = null, IReadOnlyList<PreflightItem>? BackupIssues = null,
     // SF3-SMALLFIX: open measurement exceptions, only while the Owner's switch meas.daily.blockClose is ON (empty = switch off / nothing open / not checked).
-    IReadOnlyList<PreflightItem>? MeasIssues = null);
+    IReadOnlyList<PreflightItem>? MeasIssues = null,
+    // PAP lanes 1-2: a checked-out paper stay whose invoice is Pending (paper date on or before the business date) or whose paper invoice number is not typed yet (empty = none).
+    IReadOnlyList<PreflightItem>? PaperIssues = null);
 
 /// <summary>
 /// Closing checks ported from the prototype (<c>closingPreflight</c>, <c>DAY_CLOSE</c> in <c>03 Prototype/src/domain/streams/closing.ts</c>
@@ -100,6 +102,9 @@ public static class CloseRules
     /// <summary>SF3-SMALLFIX: measurement exceptions block the close while the Owner's switch <c>meas.daily.blockClose</c> is on. NOT overridable (the override passes only POS, keys and backup).</summary>
     public const string Meas = "meas";
 
+    /// <summary>PAP lanes 1-2 (DEC-326, review point 1): a paper invoice waits for confirmation, or a stay that checked out on paper has no paper invoice yet. NOT overridable: no day closes with a checked-out stay that has no confirmed invoice.</summary>
+    public const string Paper = "paper";
+
     /// <summary>
     /// SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): the only three blockers an Owner or Manager may pass with a written reason (open POS checks,
     /// key cards, backup). Pending POS void requests, arrivals, nights, approvals, expenses, shifts and the reopened day are never overridable.
@@ -110,7 +115,7 @@ public static class CloseRules
     public const string Reopened = "reopened";
 
     /// <summary>Checks the preflight step blocks on (before the night posting).</summary>
-    public static readonly IReadOnlySet<string> PreflightBlocking = new HashSet<string>(StringComparer.Ordinal) { Reopened, Arrivals, Departures, Holds, Approvals, Expenses, Pos, PosVoidRequests, Keys, Backup, Meas };
+    public static readonly IReadOnlySet<string> PreflightBlocking = new HashSet<string>(StringComparer.Ordinal) { Reopened, Arrivals, Departures, Holds, Approvals, Expenses, Pos, PosVoidRequests, Keys, Backup, Meas, Paper };
 
     /// <summary>Checks the cash step blocks on.</summary>
     public static readonly IReadOnlySet<string> CashBlocking = new HashSet<string>(StringComparer.Ordinal) { Shift };
@@ -161,6 +166,8 @@ public static class CloseRules
                     : $"Till {s.TillCode} · shift open ({Iso(s.BusinessDate)}) · {s.Expected} expected", "shift:" + s.ShiftId))),
             // SF3-SMALLFIX: listed only while it has items (the list of checks stays what it was while the switch is off)
             .. (data.MeasIssues is { Count: > 0 } ? (PreflightCheck[])[MeasCheck(data.MeasIssues)] : []),
+            // PAP lanes 1-2: listed only while it has items (the list of checks stays what it was when no paper invoice is waiting)
+            .. (data.PaperIssues is { Count: > 0 } ? (PreflightCheck[])[new PreflightCheck(Paper, "Paper invoices confirmed", "A Manager or the Owner confirms (or rejects) the paper invoice; a stay that checked out on paper needs its invoice number typed (Paper invoices).", true, data.PaperIssues)] : []),
         ];
     }
 

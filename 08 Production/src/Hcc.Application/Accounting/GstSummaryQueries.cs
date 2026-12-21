@@ -69,9 +69,12 @@ public static class GstSummaryRules
 
         var diffs = new List<string>();
         var bookNet = oi + oc + os - a11 + b11;
-        var tie1 = bookNet == g1;
+        // fix round 3 S1 (default until the CA answers C8): GSTR-1 reads the GST written on the paper invoices (DEC-327), the books keep HCC's; the difference is its own named line and the check ties without it
+        var paperVar = gstr1.PaperTaxVariancePaise;
+        var tie1 = bookNet + paperVar == g1;
+        if (paperVar != 0) diffs.Add($"Paper invoices: the GST as written on the paper differs from HCC's by {Rs(paperVar)} (paper minus books). The books keep HCC's figures until the CA decides (C8).");
         if (!tie1)
-            diffs.Add($"Books output GST {Rs(bookNet)} (net of advances 11A {Rs(a11)} / 11B {Rs(b11)}) vs GSTR-1 working summary {Rs(g1)}: differ by {Rs(bookNet - g1)} — a sale booked without an invoice in the period (e.g. an Udhaar credit or a folio not yet invoiced) or an invoice dated in another month.");
+            diffs.Add($"Books output GST {Rs(bookNet)} (net of advances 11A {Rs(a11)} / 11B {Rs(b11)}) vs GSTR-1 working summary {Rs(g1)}: differ by {Rs(bookNet + paperVar - g1)} — a sale booked without an invoice in the period (e.g. an Udhaar credit or a folio not yet invoiced) or an invoice dated in another month.");
         var tie3 = true;
         var book = new GstHeads(oi, oc, os);
         foreach (var (n, b, m) in new[] { ("IGST", book.Igst, f.Output.Igst), ("CGST", book.Cgst, f.Output.Cgst), ("SGST", book.Sgst, f.Output.Sgst) })

@@ -14,6 +14,7 @@ import {mnyMethod,mnyMethodFor,mnyIsDrawer,mnySameMethod} from '../../../domain/
 import {mstFail} from '../../../domain/streams/masters';
 import {recentEqualReceipt,folioDupMessage,FOLIO_DUP_REASON,FOLIO_MANAGER_CREDIT_LIMIT,folioExpiresAt,folioKind,folioApprovalExpired,folioRefundable,folioOutstandingRefunds,folioLineCorrectable} from '../../../domain/streams/folio';
 import {fdmAllocate} from '../../../domain/streams/frontdesk-master';
+import {ppEnterInCheckout,ppFail} from './paper-invoice'; // PAP lanes 1-2
 import {closingReopened} from '../../../domain/streams/closing';
 import {grpAccountOf,grpExposure,grpBookingExposure,grpCreditRefusal} from '../../../domain/streams/groups';
 
@@ -349,6 +350,7 @@ const CREDIT_NOTE:Handler=k=>{
   // PERM-FOL-005 credit note: DEC-063 G3 — as CORRECTION_REQUEST.
   const {s,cmd,b,open,positive,assert,fail,uid}=k;
   if(!rbacCanRequestCorrection(s,uid))fail('FORBIDDEN','Access denied: billing permission or the Accountant role is required.');open();const x=b();positive(cmd.amount);
+  if(x.paperInvoice||x.paperInvoiceNeeded)ppFail('INVALID_TRANSITION','PAPER_CN_V1'); // PAP FIX1 7: a credit note on a paper bill waits for lane papcn
   assert(x.status==='Departed','A credit note applies only to a departed (invoiced) stay. Use a correction while the guest is in house.','INVALID_TRANSITION');
   assert(String(cmd.reason??'').trim(),'A reason is required.');
   // F8-SF-DOMAIN · CREDIT_NOTE {folio?}: cap = that folio's net, target = that folio's invoice (SF-CONTRACT §6)
@@ -498,6 +500,7 @@ const CHECKOUT:Handler=k=>{
   const {s,cmd,req,open,b,assert,id,uid}=k;
   req('checkout');open();const x=b();assert(x.status==='In house','This stay is not in house.','INVALID_TRANSITION');
   for(let d=x.arrival;d<x.departure;d=addDays(d,1))assert(x.lines.some(l=>l.kind==='room'&&l.date===d),'Post all agreed stay charges before checkout.','INVALID_TRANSITION');
+  if((cmd.paper||cmd.paperNeeded)&&sfIsSplit(x))ppFail('INVALID_TRANSITION','PAPER_SPLIT_V1'); // PAP v1: a split stay takes no paper number
   // LF-DESK · CHECKOUT late check-out (half-day / full-night / waived, §8.4)
   const lateNote=deskCheckoutLate(k,x);
   // LF-DESK end
@@ -569,10 +572,12 @@ const CHECKOUT:Handler=k=>{
   assert(!pending.length,'Resolve the pending approval request on this folio before checkout.','INVALID_TRANSITION');
   x.status='Departed';x.version++;s.rooms.find(r=>r.id===x.room)!.hk='Dirty';
   // Sample invoice number allocated once, at checkout (Financial Rulebook §5).
-  if(!x.invoiceNo)x.invoiceNo=fdmAllocate(s,'INV'); // MA-5: numbering series (seeded INV series continues s.invoiceSeqC)
+  // PAP lanes 1-2: a bill written by hand in the manual series is typed in; HCC never numbers it (and never gives a paper stay a system number). Without cmd.paper / cmd.paperNeeded nothing changes.
+  if(cmd.paper||cmd.paperNeeded)detail+=ppEnterInCheckout(k,x);
+  else if(!x.invoiceNo)x.invoiceNo=fdmAllocate(s,'INV'); // MA-5: numbering series (seeded INV series continues s.invoiceSeqC)
   if(!s.tasks.some(t=>t.booking===x.id))s.tasks.push({id:id('task'),room:x.room,booking:x.id,assignee:'housekeeper',status:'To do',checked:[false,false,false]});
   void cmd;
-  return x.id+' · departed; room dirty; housekeeping task created; sample invoice '+x.invoiceNo+detail;
+  return x.id+' · departed; room dirty; housekeeping task created; sample invoice '+(x.invoiceNo??'(paper invoice waits)')+detail;
 };
 
 export const handlers:Record<string,Handler>={PAYMENT,CHARGE,DISCOUNT,APPROVAL,CHECKOUT,REFUND_REQUEST,REFUND_EXECUTE,COMPANY_CREDIT_REQUEST,CORRECTION_REQUEST,CREDIT_NOTE};

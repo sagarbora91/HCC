@@ -36,6 +36,7 @@ public sealed class EngineTests
         .. F7R3Reports(),
         .. F7R5Reports(),
         .. F7R6Reports(), // F7-R6
+        new Hcc.Reporting.Reports.Tax.PaperRegisterReport(null!), new Hcc.Reporting.Reports.Tax.PaperRoundingReport(null!), new Hcc.Reporting.Reports.Tax.PaperReentryReport(null!, null!), // PAP lane 5
         .. MeasRevenueCatalogue.Reports(), // F12-RPT-REVENUE (lane meas-rpt-revenue; Reports/MeasRevenueTests.cs)
         // F12-RPT-PEOPLE
         new Hcc.Reporting.Reports.MeasPeople.StaffProductivityReport(null!), new Hcc.Reporting.Reports.MeasPeople.AttritionReport(null!), new Hcc.Reporting.Reports.MeasPeople.AgentScorecardReport(null!, null!),

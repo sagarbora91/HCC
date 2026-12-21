@@ -65,7 +65,7 @@ export function occupant(s:State,room:string){return s.bookings.find(b=>b.room==
  *  Expected drawer cash = opening float + cash receipts/deposits − cash refunds/returns + restaurant / room-service cash (net of same-day voids)
  *  − posted cash expenses (Financial Rulebook §4; shared till, DEC-052) ± bank deposits, till transfers and Owner drawings (DEC-073). */
 export function drawer(s:State){
-  const receipts=s.bookings.flatMap(b=>pcReceiptsOf(b)).filter(r=>r.date===s.date&&mnyIsDrawer(s,r.method)).reduce((a,r)=>a+(['payment','deposit'].includes(r.kind)?r.amount:-r.amount),0);
+  const receipts=s.bookings.flatMap(b=>pcReceiptsOf(b)).filter(r=>!r.paperNo&&r.date===s.date&&mnyIsDrawer(s,r.method)) /* PAP lane 3: a receipt written on paper is on a paper shift, never in the live drawer */.reduce((a,r)=>a+(['payment','deposit'].includes(r.kind)?r.amount:-r.amount),0);
   const outlet=drawerOutletCash(s);
   const expenses=s.expenses.filter(e=>e.date===s.date&&(e.status==='Posted'||e.status==='Reversed')&&mnyIsDrawer(s,e.method)).reduce((a,e)=>a+e.amount,0);
   // DEC-130: Udhaar (customer credit) payments taken in cash are desk receipts into the drawer.

@@ -121,6 +121,21 @@
             "PERM-KEY-"
           ],
           "note": "Key cards through the Key Agent (KEYS)"
+        },
+        {
+          "id": "frontdesk.paper",
+          "label": "Paper re-entry",
+          "core": false,
+          "pages": [
+            "paper"
+          ],
+          "prefixes": [
+            "PAPER_"
+          ],
+          "except": [],
+          "requires": [],
+          "permPrefixes": [],
+          "note": "Bills, receipts and shifts written by hand while HCC was down, entered when it is back (PAP)"
         }
       ]
     },

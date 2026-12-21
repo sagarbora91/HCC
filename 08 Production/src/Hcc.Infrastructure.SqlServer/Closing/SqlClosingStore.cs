@@ -149,6 +149,10 @@ public sealed class SqlClosingStore(SqlConnectionFactory connections) : IClosing
             SELECT q.request_id, i.invoice_no, CASE q.mode WHEN 'amount' THEN q.amount_paise WHEN 'full' THEN i.taxable_paise END
               FROM ivc.credit_note_request q JOIN ivc.invoice i ON i.invoice_id = q.invoice_id
              WHERE q.property_id = @p AND q.status = 'Pending' AND q.expires_utc >= @now ORDER BY q.request_id;
+            -- PAP lanes 1-2: a checked-out paper stay with no confirmed invoice (number not typed yet, or Pending) holds the close; never overridable.
+            SELECT p.folio_id, p.status, p.invoice_no, r.public_no, r.guest_name
+              FROM ivc.paper_invoice p JOIN bill.folio f ON f.folio_id = p.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
+             WHERE p.property_id = @p AND (p.status = 'Needed' OR (p.status = 'Pending' AND p.paper_date <= @d)) ORDER BY p.paper_id;
             """, async c =>
         {
             await using var rd = await c.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -185,7 +189,13 @@ public sealed class SqlClosingStore(SqlConnectionFactory connections) : IClosing
             await rd.NextResultAsync(ct).ConfigureAwait(false);
             while (await rd.ReadAsync(ct).ConfigureAwait(false))
                 creditNotes.Add(new PendingCreditNote(rd.GetInt64(0), rd.GetString(1), rd.IsDBNull(2) ? null : new Paise(rd.GetInt64(2))));
-            return new PreflightData(date, arrivals, departures, holds, nights, approvals, shifts, Reopened: reopened, Expenses: expenses, CreditNotes: creditNotes);
+            var paper = new List<PreflightItem>();
+            await rd.NextResultAsync(ct).ConfigureAwait(false);
+            while (await rd.ReadAsync(ct).ConfigureAwait(false))
+                paper.Add(new PreflightItem(rd.GetString(1) == "Needed"
+                    ? $"Paper invoice number not entered yet · {rd.GetString(4)} · {rd.GetString(3)}"
+                    : $"Paper invoice {rd.GetString(2)} waits for confirmation · {rd.GetString(4)} · {rd.GetString(3)}", "folio:" + rd.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            return new PreflightData(date, arrivals, departures, holds, nights, approvals, shifts, Reopened: reopened, Expenses: expenses, CreditNotes: creditNotes, PaperIssues: paper);
         }, ct, P(propertyId), D(date), ("@now", SqlDbType.DateTime2, nowUtc));
 
     public Task<bool> IsClosedAsync(ICommandTransaction? tx, int propertyId, DateOnly date, CancellationToken ct) =>

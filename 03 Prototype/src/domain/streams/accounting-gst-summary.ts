@@ -43,8 +43,11 @@ export function accGstSummary(s:State,month:string):ACCGstSummary{
   }
   const differences:string[]=[];
   const bookNet=tot(book)-out.advances11A+out.advances11B;
-  const gstr1=bookNet===g1Tax;
-  if(!gstr1)differences.push(`Books output GST ${rs(bookNet)} (net of advances 11A ${rs(out.advances11A)} / 11B ${rs(out.advances11B)}) vs GSTR-1 working summary ${rs(g1Tax)}: differ by ${rs(bookNet-g1Tax)} — a sale booked without an invoice in the period (e.g. an Udhaar credit or a folio not yet invoiced) or an invoice dated in another month.`);
+  // fix round 3 S1 (default until the CA answers C8): GSTR-1 reads the GST written on the paper invoices (DEC-327), the books keep HCC's; the difference is its own named line and the check ties without it
+  let paperVar=0;for(const b of s.bookings){const p=b.paperInvoice;if(p?.status==='Confirmed'&&p.date>=from&&p.date<=to)paperVar+=p.lines.reduce((a,l)=>a+l.cgst+l.sgst,0)-(p.hcc.cgst+p.hcc.sgst);}
+  const gstr1=bookNet+paperVar===g1Tax;
+  if(paperVar)differences.push(`Paper invoices: the GST as written on the paper differs from HCC's by ${rs(paperVar)} (paper minus books). The books keep HCC's figures until the CA decides (C8).`);
+  if(!gstr1)differences.push(`Books output GST ${rs(bookNet)} (net of advances 11A ${rs(out.advances11A)} / 11B ${rs(out.advances11B)}) vs GSTR-1 working summary ${rs(g1Tax)}: differ by ${rs(bookNet+paperVar-g1Tax)} — a sale booked without an invoice in the period (e.g. an Udhaar credit or a folio not yet invoiced) or an invoice dated in another month.`);
   let gstr3b=true;
   const heads:(keyof ACCGstHeads)[]=['igst','cgst','sgst'];
   for(const h of heads)if(book[h]!==g.output[h]){gstr3b=false;differences.push(`Output ${h.toUpperCase()} from the vouchers ${rs(book[h])} vs the GST month ${rs(g.output[h])}.`);}

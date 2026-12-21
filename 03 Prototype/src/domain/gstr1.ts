@@ -9,6 +9,7 @@ import type {State,Booking,Line} from './types';
 import {gstLineTax,gstSplit,gstCategoryOfLabel} from './gst';
 import {posSlice,posBillSplit,POS_RST_SAC} from './streams/pos';
 import {blcLineInvoice,blcState} from './streams/bill-correction'; // LF-BILL (contract §5)
+import {ppCategoryOfDesc} from './streams/paper-invoice'; // PAP lane 5
 
 /** The prototype produces B2B / B2CS / CDNR; the server's summary (production build) can also carry B2CL / CDNUR with IGST. */
 export type Gstr1Section='B2B'|'B2CL'|'B2CS'|'CDNR'|'CDNUR';
@@ -21,12 +22,14 @@ export const GSTR1_NOTE='Working summary from issued documents — illustrative,
 /** SAC per supply category (the server's SacCodes): room 996311, restaurant 996331, laundry 999712, banquet 996334, other 999799. */
 export const GSTR1_SAC:Record<string,string>={room:'996311',food:POS_RST_SAC,laundry:'999712',banquet:'996334',other:'999799'};
 /** Table-13 label of each series code. */
-export const GSTR1_SERIES_LABEL:Record<string,string>={LGC:'Legacy Lodge bills (plain numbers, before cut-over)',INV:'Tax invoices · rooms and stays',RST:'Tax invoices · restaurant (RST)',BOS:'Bills of supply',CRN:'Credit notes'};
+export const GSTR1_SERIES_LABEL:Record<string,string>={LGC:'Legacy Lodge bills (plain numbers, before cut-over)',INV:'Tax invoices · rooms and stays',RST:'Tax invoices · restaurant (RST)',BOS:'Bills of supply',MAN:'Tax invoices · manual bill book (M series, PAP DEC-326)',CRN:'Credit notes'};
 
 // F7-R5: label / qty and the document header (Gstr1Meta) are read by the tax reports only; gstr1Summary ignores them.
 type DocLine={sac:string;bps:number;taxable:number;cgst:number;sgst:number;label?:string;qty?:number};
 export type Gstr1Meta={date:string;party:string;gstin:string;room:string;booking?:string;source:'folio'|'restaurant'|'counter'};
-export type Gstr1Document={no:string;series:'INV'|'RST';supply:'B2C'|'B2B';lines:DocLine[];cancelled?:boolean;meta:Gstr1Meta};
+/** PAP lane 5: a confirmed paper invoice (manual series) carries the paper's own figures (DEC-327): its lines are the typed lines, `paper` the round-off and the entry facts the register shows. */
+export type Gstr1Paper={date:string;time:string;roundOff:number;total:number;enteredBy:string;confirmedBy:string};
+export type Gstr1Document={no:string;series:'INV'|'RST'|'MAN';supply:'B2C'|'B2B';lines:DocLine[];cancelled?:boolean;meta:Gstr1Meta;paper?:Gstr1Paper};
 export type Gstr1Note={no:string;supply:'B2C'|'B2B';lines:DocLine[];meta:Gstr1Meta;against:string};
 type Doc=Gstr1Document;type Note=Gstr1Note;
 
@@ -46,7 +49,9 @@ export type Gstr1LegacyBill={no:string;date:string;cancelled:boolean};
 export type Gstr1LegacyBills=(from:string,to:string)=>Gstr1LegacyBill[];
 export function gstr1Summary(s:State,from:string,to:string,legacyBills?:Gstr1LegacyBills):Gstr1Summary{
   const {docs,notes}=gstr1Documents(s,from,to);
-  return gstr1Build(from,to,docs,notes,legacyBills);
+  // PAP lane 5: paper numbers marked cancelled in the period (by the day they were marked) are the cancelled count of the manual series row
+  const manualCancelled=(s.paperX?.cancelled??[]).filter(c=>{const d=String(c.at??'').slice(0,10);return d>=from&&d<=to;}).map(c=>c.no);
+  return gstr1Build(from,to,docs,notes,legacyBills,manualCancelled);
 }
 /** F7-R5: the issued documents and credit notes of the period (the collection step of gstr1Summary, unchanged, plus the header facts the tax reports list). */
 export function gstr1Documents(s:State,from:string,to:string):{docs:Gstr1Document[];notes:Gstr1Note[]}{
@@ -54,7 +59,18 @@ export function gstr1Documents(s:State,from:string,to:string):{docs:Gstr1Documen
   const docs:Doc[]=[],notes:Note[]=[];
   const roomOf=(b:Booking)=>{const g=(b.segments??[]);return g.length?[...new Set(g.map(x=>x.room))].join(', '):b.room;};
   // F8-SF-DOMAIN · one document per issued folio invoice (SF-CONTRACT §5.4): sfInvoiceDocs gives the stay itself on a single-folio stay
-  for(const b0 of s.bookings)for(const {view:b} of sfInvoiceDocs(b0)){
+  for(const b0 of s.bookings){
+    // PAP lane 5: a stay billed on paper is ONE document of the manual series with the paper's own figures (DEC-327); the system builder below skips it
+    const pp=b0.paperInvoice;
+    if(pp){
+      if(pp.status==='Confirmed'&&within(pp.date)){
+        const lines:DocLine[]=pp.lines.map(l=>{const cat=ppCategoryOfDesc(l.desc,l.sac);return {sac:cat==='room'?GSTR1_SAC.room!:GSTR1_SAC[cat]!,bps:l.bps,taxable:l.taxable,cgst:l.cgst,sgst:l.sgst,label:l.desc,qty:l.qty};});
+        docs.push({no:pp.no,series:'MAN',supply:pp.recipient.type==='B2B'?'B2B':'B2C',lines,meta:{date:pp.date,party:pp.recipient.name,gstin:pp.recipient.gstin??'',room:roomOf(b0),booking:b0.id,source:'folio'},
+          paper:{date:pp.date,time:pp.time,roundOff:pp.roundOff,total:pp.total,enteredBy:pp.enteredBy,confirmedBy:pp.confirmedBy??''}});
+      }
+      continue;
+    }
+    for(const {view:b} of sfInvoiceDocs(b0)){
   // F8-SF-DOMAIN end
     const supply=b.company?.gstin?'B2B':'B2C';
     // LF-BILL (§4/§5): a corrected stay has one document per revision — lines added by a correction belong to its new invoice (dated the
@@ -68,6 +84,7 @@ export function gstr1Documents(s:State,from:string,to:string):{docs:Gstr1Documen
       if(within(date))docs.push({no,series:'INV',supply,lines:ls.map(l=>docLine(l,b)),meta:{date,party:b.company?.name||b.guest,gstin:b.company?.gstin??'',room:roomOf(b),booking:b.id,source:'folio'}});
     }
     for(const c of b.creditNotes??[])if(within(c.date))notes.push({no:c.no,supply,lines:b.lines.filter(l=>l.approvalId===c.approvalId).map(l=>creditLine(l,b)),against:b.invoiceNo!,meta:{date:c.date,party:b.company?.name||b.guest,gstin:b.company?.gstin??'',room:roomOf(b),booking:b.id,source:'folio'}});
+    }
   }
   for(const o of posSlice(s).orders){
     const st=o.settlement;if(!st?.invoiceNo)continue;
@@ -89,7 +106,7 @@ export function gstr1Documents(s:State,from:string,to:string):{docs:Gstr1Documen
   return {docs,notes};
 }
 /** The rate / SAC / documents tables from collected documents (second half of gstr1Summary, unchanged). */
-function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:Gstr1LegacyBills):Gstr1Summary{
+function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:Gstr1LegacyBills,manualCancelled:string[]=[]):Gstr1Summary{
   const rates=new Map<string,Gstr1Rate&{docs:Set<string>}>(),sac=new Map<string,Gstr1Sac>();
   const add=(section:Gstr1Section,l:DocLine,sign:number,no:string)=>{
     const k=section+'|'+l.bps,r=rates.get(k)??{section,bps:l.bps,taxable:0,cgst:0,sgst:0,igst:0,documents:0,docs:new Set<string>()};
@@ -108,12 +125,14 @@ function gstr1Build(from:string,to:string,docs:Doc[],notes:Note[],legacyBills?:G
   const legacy=(xs:Gstr1LegacyBill[]):Gstr1Doc[]=>{const ok=xs.filter(x=>x.date>=from&&x.date<=to);if(!ok.length)return [];
     const nos=ok.map(x=>x.no).sort((a,b)=>Number(a)-Number(b)||(a<b?-1:a>b?1:0));
     return [{docType:'LGC',first:nos[0]!,last:nos[nos.length-1]!,count:nos.length,cancelled:ok.filter(x=>x.cancelled).length}];};
-  const of=(k:'INV'|'RST')=>docs.filter(d=>d.series===k);
+  const of=(k:'INV'|'RST'|'MAN')=>docs.filter(d=>d.series===k);
+  // PAP lane 5: the manual bill book row (first / last typed number, count, cancelled numbers); it also appears when the period holds only cancelled paper numbers
+  const manual=():Gstr1Doc[]=>{const xs=of('MAN').map(d=>d.no),all=[...xs,...manualCancelled].sort();if(!all.length)return [];return [{docType:'MAN',first:all[0]!,last:all[all.length-1]!,count:xs.length+manualCancelled.length,cancelled:manualCancelled.length}];}; // S2: first / last cover entered and cancelled numbers // table 13: total numbers = entered + cancelled, net issued = entered
   const sacDocs:Record<string,Set<string>>={};for(const d of docs)for(const l of d.lines){if(nil(l))continue;(sacDocs[l.sac]??=new Set()).add(d.no);}
   const result:Gstr1Summary={from,to,
     rates:[...rates.values()].sort((a,b)=>order.indexOf(a.section)-order.indexOf(b.section)||a.bps-b.bps).map(({docs,...r})=>({...r,documents:docs.size})),
     sac:[...sac.values()].sort((a,b)=>a.sac<b.sac?-1:a.sac>b.sac?1:a.bps-b.bps),
-    documents:[...(legacyBills?legacy(legacyBills(from,to)):[]),...series('INV',of('INV').map(d=>d.no),0),...series('RST',of('RST').map(d=>d.no),of('RST').filter(d=>d.cancelled).length),...series('CRN',notes.map(n=>n.no),0)],
+    documents:[...(legacyBills?legacy(legacyBills(from,to)):[]),...series('INV',of('INV').map(d=>d.no),0),...series('RST',of('RST').map(d=>d.no),of('RST').filter(d=>d.cancelled).length),...manual(),...series('CRN',notes.map(n=>n.no),0)],
     note:GSTR1_NOTE};
   SAC_DOCS.set(result,Object.fromEntries(Object.entries(sacDocs).map(([k,v])=>[k,v.size])));
   return result;

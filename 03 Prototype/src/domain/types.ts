@@ -97,6 +97,7 @@ export type Receipt={id:string;amount:number;method:string;date:string;kind:'pay
   // ── Receipt · stream A fields (add below this line) ──
   /** SF3-B1: set only on the derived rows of a payment-type correction (never stored on a real receipt). */methodChangeOf?:string;
   /** SF3-B1 (server mode): the method the receipt was entered with when the server reports its payment type corrected (then `method` is the CURRENT method). */correctedFrom?:string;
+  /** PAP lane 3: a receipt written on paper (FO-09 `R-0021`): its own number and paper date. It never counts in the live drawer; its cash sits on a paper shift (FO-10). */paperNo?:string;paperDate?:string;/** PAP audit R1: when the paper receipt was entered (the simulated clock), to tell which outage owns it on a shared day. */paperAt?:string;
 
   // ── Receipt · stream B fields (add below this line) ──
 
@@ -192,6 +193,10 @@ export type Booking={id:string;guest:string;email:string;people:number;room:stri
   rateSource?:'tariff'|'agreed';
   /** A2: earlier invoice revisions of this stay; `invoiceNo` is always the current one. */
   invoiceRevisions?:{no:string;date:string;supersedes:string}[];
+  /** PAP lanes 1-2 (design note HCC_Paper_Bills_Reentry_Design_v1): the paper invoice (manual bill book HPE/2627/M####) typed from the paper copy; Pending until a Manager / the Owner confirms,
+   *  then `invoiceNo` = its number. `paperInvoiceNeeded` = the business date the stay checked out on paper while it has no paper invoice yet (a rejected entry puts it back here; it never gets a system number). */
+  paperInvoice?:import('./streams/paper-invoice').PaperInvoice;
+  paperInvoiceNeeded?:string;
   // F8
   /** F8 SF split folio (SCHEMA 16, SF-CONTRACT §2): the stay's folios A…D with payer and routing; absent = one implicit folio A (today's stay).
    *  On a split stay `invoiceNo` is the first folio invoice issued (back-compat); each folio keeps its own in SFFolio.invoiceNo. */
@@ -420,6 +425,8 @@ export type State={
   sysHealthX?:import('./streams/syshealth').SYSState;
   /** MA-5 front-desk lists: numbering-series allocation counters (absent until a non-seeded series issues a number). */
   frontdeskMasterX?:import('./streams/frontdesk-master').FDMState;
+  /** PAP lanes 1-2: recorded bill books, cancelled / spoilt paper numbers and the paper log (optional slice; no SCHEMA bump). */
+  paperX?:import('./streams/paper-invoice').PaperState;
   /** DEC-120 SCC expense features: monthly budgets, recurring templates, petty-cash float top-ups, the Udhaar credit register, month locks. */
   expensesX?:import('./streams/expenses-scc').EXPState;
 

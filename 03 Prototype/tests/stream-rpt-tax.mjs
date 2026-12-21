@@ -14,7 +14,7 @@ export function register({test,assert}){
   const sum=(xs,k)=>xs.reduce((a,x)=>a+x.cells[k],0);
 
   test(T+'the six reports are registered with the catalogue columns, money flags and gates',()=>{
-    const want={[SAC]:[9,true,'PERM-ACC-013'],[DOC]:[7,false],[GBB]:[13,true,'PERM-ACC-013'],[REG]:[14,true,'PERM-ACC-013'],[COR]:[13,true,'PERM-RPT-002'],[GSM]:[4,true,'PERM-ACC-013']};
+    const want={[SAC]:[9,true,'PERM-ACC-013'],[DOC]:[7,false],[GBB]:[13,true,'PERM-ACC-013'],[REG]:[15,true,'PERM-ACC-013'],[COR]:[13,true,'PERM-RPT-002'],[GSM]:[4,true,'PERM-ACC-013']};
     for(const [id,[n,money,gate]] of Object.entries(want)){const d=M.reportDef(id);assert.ok(d,id);assert.equal(d.columns.length,n,id+' columns');assert.equal(d.moneyFlag,money,id);assert.equal(d.moneyGate,gate,id);assert.equal(d.area,'tax');}
     assert.deepEqual(M.reportDef(GBB).columns.filter(c=>c.mask).map(c=>c.key+':'+c.mask),['party:guestName']);
     assert.deepEqual(M.reportDef(DOC).columns.filter(c=>c.money),[]);
@@ -108,7 +108,7 @@ export function register({test,assert}){
     for(const u of ['reception','cashier'])assert.equal(code(()=>run(s,u,COR)),'FORBIDDEN',u+' '+COR);
     for(const id of [SAC,DOC,GBB,REG,COR,GSM])for(const u of ['housekeeper','maint','techadmin','supervisor'])assert.equal(code(()=>run(s,u,id)),'FORBIDDEN',u+' '+id);
     for(const u of ['housekeeper','reception','cashier'])assert.ok(!M.reportCatalogue(s,u).some(d=>d.area==='tax'),u);
-    assert.ok(M.reportCatalogue(s,'accountant').filter(d=>d.area==='tax').length===7); // F8-RPT-P2-B: + rpt.tax.licence-expiry (PERM-CMP-001 or PERM-ACC-001: Owner, Manager, Accountant, RPQ-6)
+    assert.ok(M.reportCatalogue(s,'accountant').filter(d=>d.area==='tax').length===9); // F8-RPT-P2-B: + rpt.tax.licence-expiry (PERM-CMP-001 or PERM-ACC-001: Owner, Manager, Accountant, RPQ-6); PAP lane 5: + rpt.tax.paper-register, rpt.tax.paper-rounding (PERM-ACC-013)
     assert.equal(code(()=>M.runReport(s,'accountant',GBB,{month:'2026-10'},{all:true,purpose:'export'})),'none');
     assert.deepEqual(run(s,'accountant',DOC,{month:'2026-10'}).columns.map(c=>c.key),M.reportDef(DOC).columns.map(c=>c.key));
   });

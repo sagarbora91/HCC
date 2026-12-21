@@ -25,6 +25,12 @@ export const SUB_SCREENS:SubScreen[]=[
   {page:'keys',id:'log',label:'Key log'},
   {page:'keys',id:'locks',label:'Lock mapping'},
   {page:'keys',id:'encoder',label:'Encoder'},
+  // PAP lane 6: Paper re-entry
+  {page:'paper',id:'outage',label:'Outage',keywords:['downtime','cc-01','manual mode','restore','fo-23']},
+  {page:'paper',id:'invoices',label:'Invoices',keywords:['paper invoice','confirm','manual bill','hand written']},
+  {page:'paper',id:'money',label:'Receipts and shifts',keywords:['fo-09','fo-10','paper receipt','paper shift','cash sheet']},
+  {page:'paper',id:'numbers',label:'Numbers',keywords:['bill book','cancelled number','gap list','spoilt']},
+  {page:'paper',id:'log',label:'Log (CC-03)',keywords:['re-entry log','cc-03','print']},
   // FIT-CASH
   // FIT-OPS
   {page:'maintenance',id:'orders',label:'Work orders'},

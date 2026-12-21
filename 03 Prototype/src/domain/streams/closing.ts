@@ -1,6 +1,7 @@
 // Stream F · Cashier, closing & reports — pure domain helpers and selectors (re-exported by services/mock/index.ts for UI and tests).
 // Every figure is derived from source records (REQ-RPT-003): lines by service date, receipts by receipt date,
 // expenses by business date, occupancy from stay intervals. Money is integer paise.
+import {ppCloseBlockers} from './paper-invoice'; // PAP lanes 1-2
 import {csvQuoted} from '../csv';
 import {pcReceiptsOf} from './payment-correction'; // SF3-B1
 import {bookingRef} from '../bookingRef';
@@ -193,6 +194,9 @@ export function closingPreflight(s:State):PreflightIssue[]{
       items:(bk=>bk.ok?[]:[{label:bk.detail,page:'syshealth'}])(naBackupToday(s))},
     {id:'shift',title:'Cash shift reconciled',hint:st==='Submitted'?'The count awaits difference approval.':'Count the drawer and submit the shift.',page:'cashier',
       items:st==='Closed'?[]:[{label:st==='Submitted'?'Count submitted · difference awaiting approval':'Cash shift open · '+money(drawer(s))+' expected',page:'cashier'}]},
+    // PAP lanes 1-2: a checked-out paper stay whose invoice is not confirmed (Pending, or the number not typed yet) holds the close; no override. Appears only when such a stay exists. Server twin: CloseRules.Paper.
+    ...(ppCloseBlockers(s).length?[{id:'paper',title:'Paper invoices confirmed',hint:'A Manager or the Owner confirms (or rejects) the paper invoice; a stay that checked out on paper needs its invoice number typed (Paper invoices).',page:'folios',
+      items:ppCloseBlockers(s).map(x=>({label:x.label,booking:x.b.id}))}]:[]),
     // SF3-SMALLFIX: while the Owner's switch meas.daily.blockClose is ON, open measurement exceptions block the close (not overridable). Off = no items. Server twin: CloseRules.Meas.
     ...(closingHooks.measReasons?.(s)?.length?[{id:'meas',title:'Measurement exceptions open',hint:'Resolve the exceptions listed (Measurement reports), or ask the Owner to switch "Day close waits for open measurement exceptions" off in Master configuration.',
       items:closingHooks.measReasons!(s).map(label=>({label}))}]:[]),

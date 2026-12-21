@@ -102,6 +102,7 @@ export const READS={
   'GET /reminders':one(wide('PERM-RMD-001')),
   // LF-BILL A2: the bill-correction register = InvoicePermissions.View (PERM-INV-001), as the invoice reads.
   'GET /invoices/corrections':one(wide('PERM-INV-001',true)),
+  'GET /invoices/paper':one(wide('PERM-INV-001',true)),'GET /invoices/paper/outages':one(wide('PERM-INV-001',true)), // PAP lanes 3-4
   // LF-finish: counter bills = PERM-CTR-001 (Owner, Manager, Reception, Cashier); credit guests = PERM-FOL-010 (money roles); applied rate changes = PERM-STY-010 (Owner, Manager, Reception).
   'GET /counter-bills':one(wide('PERM-CTR-001')),
   'GET /guests/credit':one(wide('PERM-FOL-010')),

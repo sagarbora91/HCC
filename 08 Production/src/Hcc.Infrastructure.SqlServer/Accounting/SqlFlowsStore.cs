@@ -40,7 +40,8 @@ public sealed class SqlFlowsStore(SqlConnectionFactory connections) : ICashFlowR
             // A guest's booking: cash payments and deposits on its folio (cash = taken into a shift).
             CashParty.Folio => """
                 SELECT ISNULL(SUM(CASE WHEN r.business_date = @d THEN r.amount_paise ELSE 0 END), 0), ISNULL(SUM(r.amount_paise), 0)
-                FROM pay.receipt_books r WHERE r.folio_id = @id AND r.kind IN ('payment','deposit') AND r.shift_id IS NOT NULL;
+                FROM pay.receipt_books r WHERE r.folio_id = @id AND r.kind IN ('payment','deposit')
+                  AND (r.shift_id IS NOT NULL OR EXISTS (SELECT 1 FROM ivc.paper_receipt pr WHERE pr.receipt_id = r.receipt_id AND pr.is_cash = 1)); -- PAP FIX1 S4: paper cash counts too
                 """,
             // An Udhaar credit. ACC-3 C5 (rulebook B9): the DAY total is per customer — every credit of the same person (same mobile; without a
             // mobile, the same name) — as the prototype's party 1120/UD-<mobile | name>; the scope total stays the credit's own (one transaction).

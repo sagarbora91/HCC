@@ -71,6 +71,7 @@ function routes(role){
     'GET /admin/audit':()=>({page:1,pageSize:100,total:0,items:[]}),
     'GET /reminders':()=>({bucket:'today',businessDate:'2026-10-24',items:[]}), // LF-ui
     'GET /invoices/corrections':()=>[], // LF-finish
+    'GET /invoices/paper':()=>[],'GET /invoices/paper/outages':()=>[], // PAP lanes 3-4
     'GET /counter-bills':()=>[],'GET /guests/credit':()=>[],'GET /stays/rate-changes':()=>[],
     // AF-INT (sync-ops integration): empty answers for the keys, tariff card and report-hub loaders
     'GET /keys/log':()=>({rows:[],totals:{},total:0}),'GET /keys/encoder':()=>({online:false,lastSeenUtc:null}),'GET /keys/panel/:id':()=>reply(404,{code:'NOT_FOUND',message:'No booking.'}),'GET /keys/locks':()=>({locks:[]}),
