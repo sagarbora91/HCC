@@ -91,7 +91,8 @@ export function register({test,M,assert}){
     let {s,id}=golden();const o=ppOpenOutage(s);
     assert.equal(o.status,'Restored');assert.deepEqual(ppOutageBlockers(s,o),{hard:[],totals:[]},'everything entered, nothing pending, FO-23 agrees');
     const log=ppOutageLog(s,o);
-    assert.deepEqual(log.rows.map(r=>[r.type,r.no,r.amount,r.status]),[['invoice',NO(12),751000,'Confirmed'],['receipt','R-0021',300000,'Entered'],['receipt','R-0034',451000,'Entered']]);
+    assert.equal(log.rows.filter(r=>r.type==='shift').length,1,'D29-T3: the paper shift sheet is a row of the log');
+    assert.deepEqual(log.rows.filter(r=>r.type!=='shift').map(r=>[r.type,r.no,r.amount,r.status]),[['invoice',NO(12),751000,'Confirmed'],['receipt','R-0021',300000,'Entered'],['receipt','R-0034',451000,'Entered']]);
     assert.deepEqual([log.manualTotal,log.hccTotal,log.gaps],[751000,751000,[]]);
     assert.equal(reason(()=>execute(s,'reception',{type:'PAPER_OUTAGE_CLOSE',id:o.id})),'PAPER_APPROVER');
     const m=execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:o.id});const c=m.paperX.outages[0];
@@ -123,7 +124,7 @@ export function register({test,M,assert}){
   });
   test(T+'FO-23 totals that differ from HCC: a Manager cannot close; the Owner closes with the difference explained (recorded)',()=>{
     let {s}=golden();s=execute(s,'reception',FO23(s,{invoiceTotal:750000,collections:751100}));const o=ppOpenOutage(s);
-    const b=ppOutageBlockers(s,o);assert.equal(b.hard.length,0);assert.equal(b.totals.length,2);assert.match(b.totals.join('|'),/paper invoices 1 \/ 750000 paise, HCC 1 \/ 751000 paise/);
+    const b=ppOutageBlockers(s,o);assert.equal(b.hard.length,0);assert.equal(b.totals.length,2);assert.match(b.totals.join('|'),/paper invoices 1 for .*7,500.*HCC 1 for .*7,510/);
     assert.equal(reason(()=>execute(s,'manager',{type:'PAPER_OUTAGE_CLOSE',id:o.id})),'PAPER_OUTAGE_OPEN_ITEMS');
     assert.equal(reason(()=>execute(s,'owner',{type:'PAPER_OUTAGE_CLOSE',id:o.id})),'PAPER_REASON');
     const c=execute(s,'owner',{type:'PAPER_OUTAGE_CLOSE',id:o.id,reason:'the paper summary was added up wrongly'}).paperX.outages[0];

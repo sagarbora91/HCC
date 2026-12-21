@@ -72,11 +72,16 @@ function checkDate(s:State,raw:unknown,reopenedOk:boolean):string{
 function readLines(raw:unknown):PaperLine[]{
   const a=Array.isArray(raw)?raw:[];
   if(a.length<1||a.length>PAPER_MAX_LINES)ppFail('VALIDATION','PAPER_LINES');
-  return a.map(l=>{
+  // D29-2: every refusal names the line and the field the desk typed it in (the labels of the form)
+  const bad=(i:number,field:string,why:string):never=>ppFail('VALIDATION','PAPER_LINES',`Line ${i+1}, ${field}: ${why}`);
+  return a.map((l,i)=>{
     const o=(l??{}) as Record<string,unknown>,desc=txt(o.desc).slice(0,120),sac=txt(o.sac).slice(0,8);
     const qty=o.qty===undefined?1:o.qty,bps=o.bps;
-    if(!desc||!isInt(qty)||qty<1||!isInt(bps)||bps<0||bps>2800)ppFail('VALIDATION','PAPER_LINES');
-    for(const k of ['gross','taxable','cgst','sgst'])if(!isInt(o[k])||(o[k] as number)<0||(o[k] as number)>100000000)ppFail('VALIDATION','PAPER_LINES');
+    if(!desc)bad(i,'Description','type what the line is for.');
+    if(!isInt(qty)||qty<1)bad(i,'Qty','type a whole number, 1 or more.');
+    if(!isInt(bps)||bps<0||bps>2800)bad(i,'GST %','type the rate as a percent between 0 and 28 (for example 5).');
+    const FIELD:Record<string,string>={gross:'Amount incl. GST',taxable:'Taxable',cgst:'CGST',sgst:'SGST'};
+    for(const k of ['gross','taxable','cgst','sgst'])if(!isInt(o[k])||(o[k] as number)<0||(o[k] as number)>100000000)bad(i,FIELD[k]!,'type an amount in rupees, 0 or more, up to 10,00,000.');
     return {desc,sac,qty:qty as number,bps:bps as number,gross:o.gross as number,taxable:o.taxable as number,cgst:o.cgst as number,sgst:o.sgst as number};
   });
 }
@@ -101,7 +106,8 @@ export function ppBuild(k:Kit,x:Booking,raw:unknown,mode:'checkout'|'standalone'
   const no=ppCheckNumber(s,o.no,date,x);
   const recipient=readRecipient(x,o.recipient),lines=readLines(o.lines);
   const roundOff=o.roundOff===undefined?0:o.roundOff,total=o.total;
-  if(!isInt(roundOff)||!isInt(total)||total<0)ppFail('VALIDATION','PAPER_ARITH');
+  if(!isInt(roundOff))ppFail('VALIDATION','PAPER_ARITH','Round-off on the paper: type it in rupees (a minus sign for a round-down), for example 0.40.');
+  if(!isInt(total)||total<0)ppFail('VALIDATION','PAPER_ARITH','Total on the paper: type the total of the bill in rupees.');
   const sum=(f:(l:PaperLine)=>number)=>lines.reduce((n,l)=>n+f(l),0);
   const gross=sum(l=>l.gross),taxable=sum(l=>l.taxable),cgst=sum(l=>l.cgst),sgst=sum(l=>l.sgst);
   if(gross!==total||taxable+cgst+sgst+roundOff!==total)ppFail('VALIDATION','PAPER_ARITH',`${PAPER_TEXT.PAPER_ARITH} Lines ${money(gross)}, parts ${money(taxable+cgst+sgst)} + round-off ${money(roundOff)}, written total ${money(total)}.`);

@@ -43,7 +43,7 @@ const InnerTabsContext=createContext(false);
 
 /** Page root for every desktop page. Header row: h1 (22 px) + one-line sub (ellipsis, full text in title attr) + actions (right). */
 export function FitPage(p:{
-  title:string;sub?:string;
+  title:string;sub?:string;className?:string; // className: an extra class on the page root (a page's own sheet hooks on it)
   actions?:React.ReactNode;          // primary buttons — always visible
   toolbar?:React.ReactNode;          // ONE row under the header: search, filters, date range, StatStrip; wraps to at most 2 rows below 900 px
   tabs?:React.ReactNode;             // a <FitTabs/> bar, rendered between toolbar and body
@@ -51,7 +51,7 @@ export function FitPage(p:{
   children:React.ReactNode;
 }):React.JSX.Element{
   const nav=useFitNav();const layout=p.layout??'fill';
-  return <section className={'fit-page fit-'+layout} data-fit-page={nav.page||undefined} aria-labelledby="fit-page-h1">
+  return <section className={'fit-page fit-'+layout+(p.className?' '+p.className:'')} data-fit-page={nav.page||undefined} aria-labelledby="fit-page-h1">
     <header className="page-title fit-page-head"><div className="fit-page-heading"><h1 id="fit-page-h1">{p.title}</h1>{p.sub&&<p className="fit-page-sub" title={p.sub}>{p.sub}</p>}</div>
       {p.actions&&<HeaderActions>{p.actions}</HeaderActions>}</header>
     {p.toolbar&&<div className="fit-page-toolbar">{p.toolbar}</div>}

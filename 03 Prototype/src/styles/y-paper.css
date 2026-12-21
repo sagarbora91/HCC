@@ -21,13 +21,86 @@
 .paper-sub{display:inline-flex;gap:6px;align-items:center}
 .paper-log .table-wrap{overflow-x:auto;max-width:100%}
 /* S8: on the phone the log is a stack of cards (label over value), never a sideways scroll; inputs are 48 px like every phone target */
-@media(max-width:899.98px){
+@media(max-width:899.98px),print{
   .paper-log-table table,.paper-log-table tbody,.paper-log-table tr,.paper-log-table td{display:block;width:100%;min-width:0;box-sizing:border-box}
   .paper-log-table thead{position:absolute;left:-9999px}
   .paper-log-table tr{padding:10px 0;border-bottom:1px solid var(--line)}
   .paper-log-table td{border:0;padding:2px 0;white-space:normal;overflow-wrap:anywhere;text-align:left}
   .paper-log-table td:first-child{font-weight:600}
+  .paper-log-table td[data-label]:before{content:attr(data-label) ': ';color:var(--muted);font-weight:400}/* D29-8: every card value carries its field name */
 }
 .m-shell .paper-f input,.m-shell .paper-f select{min-height:48px}
 .m-shell .paper-page .btn,.m-shell .paper-row .btn,.m-shell .paper-form .btn,.m-shell .paper-row .text-btn{min-height:48px}
 @media print{.paper-form,.paper-close{display:none}}
+
+/* FIX4 (APK v29 report): sub-screens, one-screen entry forms, 48 px controls, the phone page that never scrolls as a whole (DEC-213) */
+.paper-seg{display:flex;flex-wrap:wrap;gap:6px;flex:none;margin:0 0 8px}
+.paper-seg button{flex:1 1 auto;min-height:48px;min-width:48px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
+.paper-seg button.on{background:var(--primary-tint);border-color:var(--primary);font-weight:600}
+.paper-entry{flex:1 1 0;min-height:0;min-width:0;display:flex;flex-direction:column;gap:8px}
+.paper-entry-h{font-size:1.05rem;margin:0;flex:none;overflow-wrap:anywhere}
+.paper-steps{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.paper-steps .btn,.paper-steps .text-btn{min-height:48px;min-width:48px}
+.paper-outs{display:flex;flex-direction:column;gap:8px;min-height:0}
+.paper-outs .paper-lines{max-height:none;flex:1;min-height:120px}
+.co-paper{display:flex;gap:10px;align-items:flex-start;min-height:48px;cursor:pointer;margin:0 0 10px}
+.co-paper input{width:24px;height:24px;flex:none;margin-top:2px}
+.paper-form .btn,.paper-row .btn,.paper-row .text-btn,.paper-entry .text-btn{min-height:48px;min-width:48px}
+.m-shell .paper-page .fit-tabs-bar [role=tab],.m-shell .paper-page .fit-tabs-more-btn,.m-shell .paper-page .fit-tabs-pop>[role=menuitem],.m-shell .paper-page .text-btn{min-height:48px;min-width:48px}
+@media(max-width:899.98px){
+  .m-shell .paper-page{display:flex;flex-direction:column;height:calc(100vh - var(--appbar) - var(--tabbar) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 96px - (var(--hcc-text,1) - 1) * 120px);height:calc(100dvh - var(--appbar) - var(--tabbar) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 96px - (var(--hcc-text,1) - 1) * 120px);min-height:300px}
+  .m-shell .paper-page .fit-page-heading{display:none}/* the app bar and the crumbs already say where we are: the height goes to the task */
+  .m-shell .paper-page .fit-page-head{min-height:0;margin:0;padding:0}
+  .m-shell .paper-page .fit-panel-body{padding:0 10px}
+  .m-shell .paper-page .fit-page-body{overflow:hidden}
+  .m-shell .paper-page .fit-panel{flex:1 1 0;min-height:0;display:flex;flex-direction:column;margin:0}
+  .m-shell .paper-page .fit-panel-body{flex:1 1 auto;min-height:0;overflow:auto}
+  .m-shell .paper-page .fit-form{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .m-shell .paper-page .fit-form-body{padding:12px}
+  .m-shell .paper-page .fit-form-nav button{min-height:48px}
+  .paper-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .paper-form>button,.paper-form>.paper-warn,.paper-form>p{grid-column:1/-1}
+}
+.paper-line-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px 10px}
+.paper-line-grid .paper-f{grid-column:span 6}.paper-line-grid .paper-f.s2{grid-column:span 2}.paper-line-grid .paper-f.s3{grid-column:span 3}.paper-line-grid .paper-f.s6{grid-column:span 6}
+.paper-steps .paper-ic{padding:0 14px;min-width:48px;display:inline-flex;align-items:center;justify-content:center}
+.paper-steps strong{flex:1 1 auto;text-align:center}
+.paper-foot{margin:0;font-size:.85rem}
+.fit-form-body:has(>.paper-outs){display:flex;flex-direction:column}
+.fit-form-body>.paper-outs{flex:1 1 0;min-height:0}
+@media(max-width:899.98px){
+  .m-shell .paper-page .fit-form-body{padding:8px 10px}
+  .m-shell .paper-page .paper-form{padding:0 0 6px;gap:8px 10px}
+  .m-shell .paper-page .paper-outs .paper-lines{flex:1 1 0;min-height:96px;max-height:none}
+}
+.paper-row .text-btn:disabled,.paper-entry .text-btn:disabled{text-decoration:none;opacity:.6}/* O29-1: a disabled link must not look struck through */
+/* the phone page takes exactly the height between the bars whatever the crumbs and the text size need: the shell is one screen, the page fills what is left (the calc() above is the fallback of a WebView without :has) */
+@media(max-width:899.98px){
+  @supports selector(:has(*)){
+    .m-shell:has(.paper-page){height:100vh;height:100dvh;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden}
+    .m-shell:has(.paper-page)>.m-content{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+    .m-shell:has(.paper-page) .m-crumbs{flex:none}
+    .m-shell .paper-page{flex:1 1 0;height:auto;min-height:0}
+  }
+}
+@media(max-width:899.98px){
+  /* more height for the task on the phone: the series is in the Outage text, the sub-screen buttons already name the panel under them */
+  .m-shell .paper-page>.fit-page-head{display:none}
+  .m-shell .paper-page .paper-seg~.fit-panel>.fit-panel-head{display:none}
+  .m-shell .paper-page .paper-entry-h-shift{display:none}
+}
+/* D29-T5: printing the log prints the log only (no app bar, crumbs, side navigation, tabs, forms), with the field names on every row */
+@media print{
+  .topbar,.fit-topbar,.sidebar,.side-nav,.app-shell>nav,.app-shell>aside,.m-appbar,.m-tabbar,.m-crumbs,.crumbs,.fit-page-head,.fit-tabs-bar,.paper-seg,.paper-form,.paper-close,.m-toast,.toast,.skip-link,.fit-panel-actions{display:none!important}
+  .paper-page .fit-panel{display:block;border:0;box-shadow:none}
+}
+.paper-hint{grid-column:1/-1;margin:0}
+@media(max-width:899.98px){.m-shell .paper-page .fit-form-actions .paper-foot{display:none}.m-shell .paper-page .fit-form-nav ul{flex-wrap:wrap}}
+/* D29-T2 (paper page): no tab, sub-screen button or form button narrower than 48 px on any width ("Log" was 24 px) */
+.paper-page .fit-tabs-bar [role=tab],.paper-page .fit-tabs-more-btn,.paper-page .paper-seg button,.paper-page .fit-form-nav button{min-width:48px}
+@media(max-width:899.98px){
+  .m-shell .paper-page .paper-steps{margin:0 0 2px}
+  .m-shell .paper-page .paper-line-grid{gap:4px 8px}
+  .m-shell .paper-page .paper-f{gap:2px}
+  .m-shell .paper-page .paper-outs .paper-lines{min-height:56px}
+}

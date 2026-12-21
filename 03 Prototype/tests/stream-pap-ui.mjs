@@ -32,13 +32,13 @@ export function render(s:any,uid:string,mobile=false){
   });
   test(T+'a Manager sees the tabs and declares manual mode; a role with no front-desk rights sees no page',()=>{
     const s=withMan(M.seed()),t=text(render(s,'manager'));
-    for(const w of ['Paper re-entry','Outage','Invoices','Receipts and shifts','Numbers','Log (CC-03)','Declare manual mode','First invoice no'])assert.ok(t.includes(w),w);
+    for(const w of ['Paper re-entry','Outage','Invoices','Receipts','Numbers','Log','Declare manual mode','First invoice no'])assert.ok(t.includes(w),w);
     assert.ok(text(render(s,'housekeeper')).includes('No access'));
   });
   test(T+'with an outage open the page shows its record, the day-summary form and the 24-hour words; the phone renders the same page',()=>{
     let s=M.execute(withMan(M.seed()),'manager',{type:'PAPER_OUTAGE_OPEN',startDate:M.seed().date,startTime:'22:10',cause:'Server stopped, screen frozen',firstInvoiceNo:'HPE/2627/M0012'});
     const d=text(render(s,'manager')),p=text(render(s,'manager',true));
-    for(const t of [d,p]){assert.ok(t.includes('CC-01 Sr. 1'));assert.ok(t.includes('Server stopped, screen frozen'));assert.ok(t.includes('Day summary (FO-23)'));assert.ok(t.includes('Record restoration'));}
+    for(const t of [d,p]){assert.ok(t.includes('CC-01 Sr. 1'));assert.ok(t.includes('Server stopped, screen frozen'));assert.ok(t.includes('Day totals'));assert.ok(t.includes('Record restoration'));}
     s=M.execute(s,'manager',{type:'PAPER_OUTAGE_RESTORE',id:M.ppOpenOutage(s).id,restoredDate:s.date,restoredTime:'09:00'});
     assert.ok(text(render(s,'manager')).includes('Close the outage'));
   });

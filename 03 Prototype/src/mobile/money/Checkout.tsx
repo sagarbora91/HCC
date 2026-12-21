@@ -11,6 +11,7 @@ import {mmCheckoutChecklist,mmCheckoutCommand} from './logic';
 import {IssueInvoiceAction} from '../../features/folio/modals';
 import {CompanyCreditPanel} from '../../features/groups/credit';
 import {ApplyDepositPanel,useOtaCredit} from '../../features/folio/deposit'; // ACC-2
+import {usePaperCheckout} from '../../features/folio/PaperCheckout'; // PAP fix 4 · D29-1
 // F8-SF-UI
 import {folioLineDesc} from '../../domain/reports/documents/folio'; // D27-2
 import {sfIsSplit,sfView} from '../../services/mock';
@@ -22,6 +23,7 @@ export function MmCheckout({id}:{id?:string}){
   const {s,run,booking,open,busy,permission}=useHcc();
   const b=s.bookings.find(x=>x.id===id);
   const ota=useOtaCredit(b,true);
+  const paperBox=usePaperCheckout(b,!!b&&sfIsSplit(b),true); // D29-1
   if(!b)return <Empty title="This record is unavailable"/>;
   const split=sfIsSplit(b); // F8-SF-UI: a split stay settles every folio on one sheet
   const sh=split?sfSettleSheet(s,b):undefined;
@@ -42,8 +44,9 @@ export function MmCheckout({id}:{id?:string}){
     </div>
     {split?<><SfCheckoutSheet b={b} mobile/><SfApplyDeposits b={b} mobile/></>:<><ApplyDepositPanel b={b} mobile/>
     {ota.node}
+    {paperBox.node}
     <CompanyCreditPanel b={b} mobile/></>}{/* F8-SF-UI */}
-    {c.clear?<div className="info-note"><Info size={17}/>All clear. Checkout marks the room dirty, creates one housekeeping task and allocates a sample invoice number once.</div>
+    {c.clear?<div className="info-note"><Info size={17}/>All clear. Checkout marks the room dirty, creates one housekeeping task and {paperBox.on?'issues no invoice number: the paper bill\u2019s number is typed next on Paper re-entry.':'allocates a sample invoice number once.'}</div>
       :<p className="mm-why" role="status">Confirm is available when every item shows Done.{!canCheckout?' Your role cannot check guests out — reception or a manager does.':''}</p>}
     {!canCheckout&&c.clear&&<p className="mm-why">Your role cannot check guests out — reception or a manager does.</p>}
     <div className="mm-sheet-links">
@@ -51,7 +54,7 @@ export function MmCheckout({id}:{id?:string}){
       <button type="button" className="btn" onClick={()=>open(sfOpen(b,'invoice','A'))}><Printer size={18}/>Invoice preview</button>
     </div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Folio</button>
-      <button className="btn primary mm-big" disabled={busy||!c.clear||!canCheckout} onClick={()=>run({...mmCheckoutCommand(b.id),...(ota.on&&!split?{otaCredit:true,key:'checkout:'+b.id+':ota'}:{})},'Checkout completed. Housekeeping task created.',{after:()=>open(sfOpen(b,'invoice','A'))})}>Confirm checkout <ArrowRight size={18}/></button></div></>;
+      <button className="btn primary mm-big" disabled={busy||!c.clear||!canCheckout} onClick={()=>run({...mmCheckoutCommand(b.id),...(ota.on&&!split?{otaCredit:true,key:'checkout:'+b.id+':ota'}:{}),...(paperBox.on?{paperNeeded:true,key:'checkout:'+b.id+':paper'}:{})},paperBox.on?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>open(sfOpen(b,'invoice','A'))})}>{paperBox.on?'Check out on paper':'Confirm checkout'} <ArrowRight size={18}/></button></div></>;
 }
 
 export function MmInvoice({id}:{id?:string}){

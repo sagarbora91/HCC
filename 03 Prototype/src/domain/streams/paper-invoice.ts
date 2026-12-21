@@ -8,6 +8,7 @@ import type {Booking,State} from '../types';
 import {gstLineSplit,gstCategoryOfLabel} from '../gst';
 import {fdmFyCode,fdmFyLabel,fdmSeriesFor} from './frontdesk-master';
 import {mnyIsDrawer} from './money-master';
+import {money} from '../money';
 
 /** Paper figures differ from HCC's by at most this per slab and component (and the round-off line by this per slab) without the Owner (D1, CA's call; the Owner setting `paper.reconcile.bandPaise` lands with the screens lane). */
 export const PAPER_BAND_PAISE=5;
@@ -207,10 +208,11 @@ export function ppGapList(s:State,o:PaperOutage):string[]{
 }
 /** CC-03: the lines of the re-entry log of an outage (type, number, date, who, amount) and its totals block. */
 export function ppOutageLog(s:State,o:PaperOutage){
-  const rows:{type:'invoice'|'receipt'|'cancelled';no:string;date:string;who:string;amount:number;status:string}[]=[];
+  const rows:{type:'invoice'|'receipt'|'cancelled'|'shift';no:string;date:string;who:string;amount:number;status:string}[]=[];
   for(const b of s.bookings){const p=b.paperInvoice;if(p&&ppOwns(s,o,p.date,p.enteredAt))rows.push({type:'invoice',no:p.no,date:p.date,who:`${b.guest} · room ${b.room}`,amount:p.total,status:p.status});
     for(const r of b.receipts)if(r.paperNo&&ppOwns(s,o,r.paperDate??r.date,r.paperAt))rows.push({type:'receipt',no:r.paperNo,date:r.paperDate??r.date,who:`${b.guest} · room ${b.room}`,amount:r.amount,status:'Entered'});}
   for(const c of s.paperX?.cancelled??[])if(ppCancelledOwn(s,o,c))rows.push({type:'cancelled',no:c.no,date:String(c.at??'').slice(0,10),who:c.reason,amount:0,status:'Cancelled'}); // S7: only the cancelled numbers marked inside this outage, as the server
+  for(const sh of s.paperX?.shifts??[])if(ppOwns(s,o,sh.date,sh.enteredAt))rows.push({type:'shift',no:sh.id,date:sh.date,who:`${sh.cashier} · ${sh.shift} ${sh.from}-${sh.to}`,amount:sh.counted,status:sh.difference?'Entered, difference '+money(sh.difference):'Entered'}); // D29-T3: the paper shift sheets (FO-10) are part of CC-03
   rows.sort((a,b)=>(a.date+a.no<b.date+b.no?-1:1));
   const confirmed=rows.filter(r=>r.type==='invoice'&&r.status==='Confirmed');
   return {rows,manualTotal:o.days.reduce((n,d)=>n+d.invoiceTotal,0),hccTotal:confirmed.reduce((n,r)=>n+r.amount,0),gaps:ppGapList(s,o)};
@@ -228,8 +230,8 @@ export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:st
     if(!d){out.push(`The paper day summary (FO-23) of ${date} is not entered`);continue;}
     const inv=s.bookings.filter(b=>b.paperInvoice?.status==='Confirmed'&&b.paperInvoice.date===date&&ppOwns(s,o,date,b.paperInvoice.enteredAt)).map(b=>b.paperInvoice!);
     const cnt=inv.length,tot=inv.reduce((n,p)=>n+p.total,0),col=ppReceipts(s).filter(({r})=>(r.paperDate??r.date)===date&&ppOwns(s,o,date,r.paperAt)&&(r.kind==='payment'||r.kind==='deposit')).reduce((n,{r})=>n+r.amount,0); // twin of the server: payments and deposits (no paper refund exists)
-    if(d.invoiceCount!==cnt||d.invoiceTotal!==tot)totals.push(`${date}: paper invoices ${d.invoiceCount} / ${d.invoiceTotal} paise, HCC ${cnt} / ${tot} paise`);
-    if(d.collections!==col)totals.push(`${date}: paper collections ${d.collections} paise, HCC ${col} paise`);
+    if(d.invoiceCount!==cnt||d.invoiceTotal!==tot)totals.push(`${date}: paper invoices ${d.invoiceCount} for ${money(d.invoiceTotal)}, HCC ${cnt} for ${money(tot)}`);
+    if(d.collections!==col)totals.push(`${date}: paper collections ${money(d.collections)}, HCC ${money(col)}`);
   }
   return {hard:out,totals};
 }
