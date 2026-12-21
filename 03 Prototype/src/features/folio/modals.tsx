@@ -2,6 +2,7 @@
 // company credit (SCR-10), sample invoice, refund request, correction request and credit note.
 import {ppStayState,ppFolioLine,ppCopyMark,ppCopyDate} from '../../domain/streams/paper-invoice'; // PAP lane 3: server-mode paper state; lane 5: folio line + copy mark
 import {CompStayNote} from './CompStay'; // SF3-C1
+import {usePaperCheckout} from './PaperCheckout'; // PAP fix 4 · D29-1
 import {PrintTitle,PrintNotes} from '../exports/PrintNotes';
 import {DocPrintButton} from '../reports/documents/DocButton'; // F7-R7
 import {printDocument} from '../../app/native';
@@ -210,8 +211,10 @@ export function ChargeModal({id,discount}:{id:string;discount:boolean}){
 export function CheckoutModal({id}:{id:string}){
   const {b,s,run,booking,open,busy,permission}=useBooking(id);
   const ota=useOtaCredit(b);
+  const paperBox=usePaperCheckout(b,!!b&&sfIsSplit(b)); // D29-1: only while an outage (CC-01) is open; a split stay takes no paper number (PAPER_SPLIT_V1)
   if(!b)return <Missing/>;
   const split=sfIsSplit(b); // F8-SF-UI: a split stay settles every folio on one sheet
+  const paper=paperBox.on;
   const t=totals(b),n=folioNights(b),blockers=split?sfSettleSheet(s,b).blockers:folioCheckoutBlockers(s,b,t);
   const pending=folioApprovalsFor(s,b.id).filter(a=>folioApprovalStatus(s,a)==='Pending');
   return <><div className="modal-heading"><h2>Ready to say goodbye?</h2><p>Review {b.guest}’s folio before releasing Room {b.room}.</p></div>
@@ -219,14 +222,15 @@ export function CheckoutModal({id}:{id:string}){
     <div className="co-grid"><div className="co-main">{/* F8D-FOLIO: two columns so the task fits without a body scroll */}
     {split?<><SfCheckoutSheet b={b}/><SfApplyDeposits b={b}/></>:<><ApplyDepositPanel b={b}/>
     {ota.node}
+    {paperBox.node}{/* D29-1 */}
     <CompanyCreditPanel b={b}/>{blockers.length>0&&<div className="info-note folio-blockers" role="status"><AlertTriangle size={17}/><div><strong>Checkout is blocked until:</strong><ul>{blockers.map(x=><li key={x}>{x}</li>)}</ul></div></div>}{/* F8E-FIT: the blockers sit in the left column of a plain stay (the right one holds the feedback sheet) */}</>}{/* F8-SF-UI */}
     </div><div className="co-side">
-    {blockers.length>0?null:<div className="info-note"><Info size={17}/>Checkout preserves all stay charges, marks the room dirty, creates exactly one housekeeping task and {process.env.HCC_BUILD==='production'?'then issues the tax invoice':'allocates a sample invoice number once'}. Repeating checkout returns the same result.</div>}
+    {blockers.length>0?null:paper?<div className="info-note"><Info size={17}/>Checkout preserves all stay charges, marks the room dirty and creates exactly one housekeeping task. No invoice number is issued: the stay then waits under Paper re-entry › Invoices for the number written on the paper bill.</div>:<div className="info-note"><Info size={17}/>Checkout preserves all stay charges, marks the room dirty, creates exactly one housekeeping task and {process.env.HCC_BUILD==='production'?'then issues the tax invoice':'allocates a sample invoice number once'}. Repeating checkout returns the same result.</div>}
     <FeedbackSheet booking={b.id}/>{/* F4-T3 */}
     </div></div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Review folio</button>
       {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button className="btn subtle" disabled={busy} onClick={()=>open(sfOpen(b,'payment',sfDepositFolio(b)))}>{split?'Return deposit':'Settle / return deposit'}</button>}
-      <button className="btn primary" disabled={busy} onClick={()=>run({type:'CHECKOUT',id:b.id,...(ota.on&&!split?{otaCredit:true}:{}),key:'checkout:'+b.id+(ota.on&&!split?':ota':'')},'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>Confirm checkout <ArrowRight size={16}/></button></div></>;
+      <button className="btn primary" disabled={busy} onClick={()=>run({type:'CHECKOUT',id:b.id,...(ota.on&&!split?{otaCredit:true}:{}),...(paper?{paperNeeded:true}:{}),key:'checkout:'+b.id+(ota.on&&!split?':ota':'')+(paper?':paper':'')},paper?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>{paper?'Check out on paper':'Confirm checkout'} <ArrowRight size={16}/></button></div></>;
 }
 export function InvoiceModal({id}:{id:string}){
   const {b:b0,s,booking,modal}=useBooking(id);

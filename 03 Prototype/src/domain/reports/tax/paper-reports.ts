@@ -69,7 +69,7 @@ export const paperReentry=registerReport({
       const label=`CC-01 Sr. ${o.serial} · ${o.status}`;
       const log=ppOutageLog(s,o);
       rows.push(rowOf('row',{outage:label,type:'Outage',no:o.firstInvoiceNo??null,date:o.startDate,who:o.cause,amount:null,status:o.status}));
-      for(const r of log.rows)rows.push(rowOf('row',{outage:label,type:r.type==='invoice'?'Invoice':r.type==='receipt'?'Receipt':'Cancelled number',no:r.no,date:r.date||null,who:r.who,amount:r.type==='cancelled'?null:r.amount,status:r.status}));
+      for(const r of log.rows.filter(x=>x.type!=='shift'))rows.push(rowOf('row',{outage:label,type:r.type==='invoice'?'Invoice':r.type==='receipt'?'Receipt':'Cancelled number',no:r.no,date:r.date||null,who:r.who,amount:r.type==='cancelled'?null:r.amount,status:r.status}));
       for(const g of ppGapList(s,o))rows.push(rowOf('row',{outage:label,type:'Gap',no:g,date:null,who:'neither entered nor marked cancelled',amount:null,status:'Open item'}));
     }
     return {params:p,columns:PAPER_REENTRY_COLS,rows};
