@@ -5,7 +5,7 @@
 // out and the books have moved as for any check-out, only the invoice document waits for a Manager / the Owner (review point 1). Money = integer paise.
 // Server twin: 08 Production Hcc.Domain/Invoices/PaperInvoiceRules.cs (same codes, same words, same arithmetic; pinned by the golden parity case).
 import type {Booking,State} from '../types';
-import {gstLineSplit} from '../gst';
+import {gstLineSplit,gstCategoryOfLabel} from '../gst';
 import {fdmFyCode,fdmFyLabel,fdmSeriesFor} from './frontdesk-master';
 import {mnyIsDrawer} from './money-master';
 
@@ -138,8 +138,18 @@ export function ppVariance(paper:readonly PaperSlab[],hcc:readonly PaperSlab[]):
 }
 export const ppOverBand=(v:readonly PaperSlab[],band=PAPER_BAND_PAISE)=>v.some(x=>Math.abs(x.taxable)>band||Math.abs(x.cgst)>band||Math.abs(x.sgst)>band);
 
+/** PAP lane 5 (design 3.2-D9): the GST category of a typed paper line by its words (HCC's own rule for service lines, room when it names the stay), so GSTR-1 table 12 and the register read HCC's SAC; server twin PaperInvoiceRules.CategoryOf. */
+export const ppCategoryOfDesc=(desc:string):'room'|'food'|'laundry'|'banquet'|'other'=>{const c=gstCategoryOfLabel(desc);return c==='other'&&/room|accommodation|night|tariff|stay|lodging|suite/i.test(desc)?'room':c;};
 /** "HPE/2627/M0012 · 15 Nov 2026" style words for the folio line and the invoice copy mark. */
 export const ppCopyMark=(p:Pick<PaperInvoice,'no'|'date'>)=>`COPY of manual invoice ${p.no} issued on paper on ${p.date} — original held by the guest`;
+/** "15 Nov 2026" for the copy mark. */
+export const ppCopyDate=(iso:string)=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);return m?`${Number(m[3])} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(m[2])-1]} ${m[1]}`:iso;};
+/** Design 2.8: the line the folio shows for a paper-billed stay (no system number is shown for it). */
+export const ppFolioLine=(b:Pick<Booking,'paperInvoice'>,name:(uid?:string)=>string):string|undefined=>{
+  const p=b.paperInvoice;if(!p)return undefined;
+  return p.status==='Confirmed'?`Tax invoice ${p.no} · paper bill dated ${ppCopyDate(p.date)}${p.time?' '+p.time:''} · entered ${ppCopyDate(p.enteredAt.slice(0,10))} by ${name(p.enteredBy)}, confirmed by ${name(p.confirmedBy)}`
+    :`Paper bill ${p.no} dated ${ppCopyDate(p.date)}${p.time?' '+p.time:''} waits for confirmation (entered by ${name(p.enteredBy)})`;
+};
 export const ppFy=(date:string)=>fdmFyLabel(date);
 
 /** Stays that hold the close of their day: a Pending paper invoice dated on or before the business date, or a paper stay with no invoice yet (server twin: the 'paper' preflight check). */
@@ -215,4 +225,12 @@ export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:st
 }
 /** The 24-hour re-entry deadline after restoration (shown red when it has passed; it never blocks an entry). */
 export const ppDeadline=(o:PaperOutage)=>o.restoredDate?{date:o.restoredDate,time:o.restoredTime??'00:00'}:undefined;
-export const ppOverdue=(s:State,o:PaperOutage)=>{const d=ppDeadline(o);if(!d||o.status==='Closed')return false;const due=new Date(`${d.date}T${d.time}:00Z`).getTime()+24*3600*1000,now=new Date(s.clock.length>=16?s.clock.slice(0,16)+':00Z':s.date+'T00:00:00Z').getTime();return now>due;};
+/** PAP lane 5 (design D5; default until the CA confirms the return date): re-entry is due 24 hours after the restoration or at the end of the next GSTR-1 due day (the 11th: this month's when the restoration is on or before the 11th, else next month's), whichever is earlier. Server twin PaperReentryRules.DueAt. */
+export function ppDueAt(o:PaperOutage):string|undefined{
+  if(!o.restoredDate)return undefined;
+  const plus=new Date(new Date(`${o.restoredDate}T${o.restoredTime||'00:00'}:00Z`).getTime()+24*3600*1000).toISOString().slice(0,16);
+  const [y,m,d]=o.restoredDate.split('-').map(Number),ny=d!<=11?y!:m===12?y!+1:y!,nm=d!<=11?m!:m===12?1:m!+1;
+  const ret=`${ny}-${String(nm).padStart(2,'0')}-11T23:59`;
+  return plus<ret?plus:ret;
+}
+export const ppOverdue=(s:State,o:PaperOutage)=>{const due=ppDueAt(o);if(!due||o.status==='Closed')return false;const now=s.clock.length>=16?s.clock.slice(0,16):s.date+'T00:00';return now>due;};

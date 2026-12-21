@@ -32,6 +32,7 @@ import {registration as m_admin} from '../mobile/admin/register';
 import {registration as catalogue} from '../features/folio/catalogue'; // MA-2 charge/discount dialogs, meal plan, Plans & extras
 import {registration as prefs} from '../features/prefs/register'; // CP-1 Appearance & display ('prefs')
 import {registration as keysMod} from '../features/keys/register'; // KEYS room keys ('keys', 'key-panel')
+import {registration as paperMod} from '../features/paper/register'; // PAP lane 6 paper re-entry ('paper')
 // LF lanes: ONE import line inside your own block; add the registration name inside your block in `registrations` below.
 // LF-ALERTS
 import {registration as lfAlerts} from '../features/alerts/register';
@@ -89,7 +90,7 @@ export type FeatureRegistration={
 };
 export const registrations:FeatureRegistration[]=[reservations,guests,customers,folio,housekeeping,admin,closing,
   yieldMod,groups,channels,maintenance,inventory,handover,services,messaging,pos,staff,accounting,assistant,compliance,
-  cashbook,masters,m_frontdesk,m_money,m_ops,m_admin,roommasters,catalogue,prefs,keysMod,
+  cashbook,masters,m_frontdesk,m_money,m_ops,m_admin,roommasters,catalogue,prefs,keysMod,paperMod,
   // LF-ALERTS
   lfAlerts,
   // LF-ALERTS end

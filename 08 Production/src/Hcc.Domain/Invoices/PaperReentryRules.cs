@@ -19,6 +19,19 @@ public static partial class PaperReentryRules
     /// <summary>Cash taken from one person in a day, in one transaction or for one event: Rs 2,00,000 or more is warned and recorded on a paper entry, never refused (Income-tax Act s.269ST; default until the owner / CA answer O4 / C6).</summary>
     public const long CashDayLimitPaise = 20_000_000;
 
+    /// <summary>
+    /// PAP lane 5 (design D5; default until the CA confirms the return date): re-entry is due 24 hours after the restoration, or at the end of the next GSTR-1 due day (the 11th of the month: this month's when the restoration
+    /// falls on or before the 11th, else the next month's), whichever is earlier. It is shown red when past and never blocks an entry. Twin of the prototype's ppDueAt (local hotel time).
+    /// </summary>
+    public static DateTime DueAt(DateOnly restored, string? time)
+    {
+        var at = time is { Length: 5 } && TimeOnly.TryParseExact(time, "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) ? t : TimeOnly.MinValue;
+        var plus = restored.ToDateTime(at).AddHours(24);
+        var (y, m) = restored.Day <= 11 ? (restored.Year, restored.Month) : restored.Month == 12 ? (restored.Year + 1, 1) : (restored.Year, restored.Month + 1);
+        var ret = new DateTime(y, m, 11, 23, 59, 0, DateTimeKind.Unspecified);
+        return plus < ret ? plus : ret;
+    }
+
     public const string NotOutageText = "No outage is open for this date. Open the outage (Software Downtime Log, CC-01) first, or check the date on the paper bill.";
     public const string ReceiptNoText = "The paper receipt number must look like the printed one: R- and four to six digits (for example R-0021).";
     public const string ReceiptDupText = "This paper receipt number is already used.";

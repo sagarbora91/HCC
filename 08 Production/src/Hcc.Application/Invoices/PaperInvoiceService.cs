@@ -213,8 +213,14 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
         var paperFigures = new InvoiceFigures(new Paise(typed.Sum(l => l.Taxable)), new Paise(typed.Sum(l => l.Cgst)), new Paise(typed.Sum(l => l.Sgst)), Paise.Zero, new Paise(total));
         var now = Now;
         await store.EnsureSeriesAsync(tx, ctx.PropertyId, number.Fy, number.Prefix, now, c).ConfigureAwait(false);
+        // PAP lane 5 (DEC-327): the stored invoice carries the PAPER lines as typed (the register, GSTR-1, the re-print read them); the folio, the cash book and the ledgers keep HCC's own figures. SAC = HCC's by the line's words.
+        var paperLines = typed.Select((l, i) =>
+        {
+            var category = Rules.CategoryOf(l.Desc);
+            return new InvoiceLine(i + 1, null, "paper", date, l.Desc, category, SacCodes.For(category), new Paise(l.Taxable), l.Bps, new Paise(l.Cgst + l.Sgst), new Paise(l.Cgst), new Paise(l.Sgst), Paise.Zero);
+        }).ToList();
         var record = new InvoiceRecord(0, ctx.PropertyId, InvoiceDocType.ManualInvoice, number.No, number.Fy, number.Seq, date, FolioInvoiceSource.FolioKind, row.FolioId, doc.Reference, doc.PeriodFrom, doc.PeriodTo,
-            recipient, supplier.Name, supplierGstin, supplierState, supplier.Address, lines, paperFigures, InvoiceRules.Words(new Paise(total)), ctx.PrincipalId, now, 1, new Paise(row.RoundOffPaise ?? 0));
+            recipient, supplier.Name, supplierGstin, supplierState, supplier.Address, paperLines, paperFigures, InvoiceRules.Words(new Paise(total)), ctx.PrincipalId, now, 1, new Paise(row.RoundOffPaise ?? 0));
         var invoiceId = await invoices.InsertInvoiceAsync(tx, record, c).ConfigureAwait(false);
         await store.ConfirmAsync(tx, row.PaperId, ctx.PrincipalId, now, invoiceId, c).ConfigureAwait(false);
         await tx.AuditAsync("PAPER_INVOICE_CONFIRMED", "invoice:" + N(invoiceId), $"Tax invoice {number.No} (paper, dated {date:yyyy-MM-dd}) · folio {N(row.FolioId)} · total {Rules.Money(total)} · entered by {N(row.EnteredBy ?? 0)}", c).ConfigureAwait(false);
@@ -278,6 +284,9 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
             var prefix = await core.PaperPrefixAsync(tx, ctx.PropertyId, on, c).ConfigureAwait(false);
             var no = Rules.Normalise(req.No);
             if (no.Length > Rules.NoMax || Rules.Parse(prefix, no) is not { } p) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.NoFormat, $"{Rules.NoFormatText} The prefix is {prefix}.");
+            // PAP lane 5 (N4 of audit 2 of lanes 1-2; default until the CA answers C5): cancelling a number changes the cancelled count of a month's GSTR-1 table 13, so a locked month refuses it until the Owner unlocks it
+            await EnsureNotLockedAsync(tx, ctx.PropertyId, on, c).ConfigureAwait(false);
+            await EnsureNotLockedAsync(tx, ctx.PropertyId, DateOnly.FromDateTime(Now.AddHours(5.5)), c).ConfigureAwait(false);
             await store.LockNumberAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false); // audit FIX1 5
             if (await store.NumberInUseAsync(tx, ctx.PropertyId, no, 0, c).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NoDuplicate, Rules.NoDuplicateText);
             if (await store.IsCancelledAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NoCancelled, "This number is already marked cancelled.");
@@ -300,6 +309,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
         {
             var no = Rules.Normalise(req.No);
             await store.LockNumberAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false);
+            if (await store.CancelledOnAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false) is { } cancelledOn) await EnsureNotLockedAsync(tx, ctx.PropertyId, cancelledOn, c).ConfigureAwait(false); // N4: the month it was cancelled in
             if (!await store.DeleteCancelledAsync(tx, ctx.PropertyId, no, c).ConfigureAwait(false)) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NoNotCancelled, Rules.NoNotCancelledText);
             await tx.AuditAsync("PAPER_NUMBER_RESTORED", "paper-number:" + no, reason, c).ConfigureAwait(false);
             return new PaperAckResult("Restored");

@@ -31,6 +31,7 @@ public sealed class SimpleInvoiceRenderer : IInvoiceDocumentRenderer
         var sb = new StringBuilder();
         var nl = "\n";
         sb.Append(d.Title.ToUpperInvariant()).Append(nl);
+        if (d.CopyMark is not null) sb.Append(d.CopyMark).Append(nl);
         sb.Append("No. ").Append(d.Number).Append(" · Date ").Append(d.Date.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture)).Append(nl);
         sb.Append("Supplier: ").Append(Party(d.Supplier)).Append(nl);
         sb.Append("Recipient: ").Append(Party(d.Recipient)).Append(nl);
@@ -48,6 +49,7 @@ public sealed class SimpleInvoiceRenderer : IInvoiceDocumentRenderer
         sb.Append("Taxable value: ").Append(Rupees(d.Figures.Taxable)).Append(nl);
         if (d.InterState) sb.Append("IGST: ").Append(Rupees(d.Figures.Igst)).Append(nl);
         else sb.Append("CGST: ").Append(Rupees(d.Figures.Cgst)).Append(" · SGST: ").Append(Rupees(d.Figures.Sgst)).Append(nl);
+        if (d.RoundOff.Value != 0) sb.Append("Round-off: ").Append(Rupees(d.RoundOff)).Append(nl);
         sb.Append("Total: ").Append(Rupees(d.Figures.Total)).Append(nl);
         sb.Append(d.AmountWords).Append(nl);
         sb.Append(d.Footer).Append(nl);
@@ -61,6 +63,7 @@ public sealed class SimpleInvoiceRenderer : IInvoiceDocumentRenderer
         sb.Append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>").Append(E(d.Title + " " + d.Number)).Append("</title>");
         sb.Append("<style>body{font-family:sans-serif;color:#2B1D16}table{border-collapse:collapse;width:100%}td,th{border:1px solid #6B5547;padding:4px;text-align:right}td:first-child,th:first-child{text-align:left}</style></head><body>");
         sb.Append("<h1>").Append(E(d.Title)).Append("</h1>");
+        if (d.CopyMark is not null) sb.Append("<p class=\"copy-mark\"><strong>").Append(E(d.CopyMark)).Append("</strong></p>");
         sb.Append("<p>No. <strong>").Append(E(d.Number)).Append("</strong> · Date ").Append(E(d.Date.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture))).Append("</p>");
         sb.Append("<p>Supplier: ").Append(E(Party(d.Supplier))).Append("</p><p>Recipient: ").Append(E(Party(d.Recipient))).Append("</p>");
         sb.Append("<p>Place of supply: ").Append(E(d.PlaceOfSupply)).Append(d.InterState ? " (inter-state, IGST)" : " (intra-state, CGST + SGST)").Append("</p>");
@@ -83,6 +86,7 @@ public sealed class SimpleInvoiceRenderer : IInvoiceDocumentRenderer
         sb.Append("</tbody></table>");
         sb.Append("<p>Taxable value ").Append(E(Rupees(d.Figures.Taxable)));
         sb.Append(d.InterState ? " · IGST " + E(Rupees(d.Figures.Igst)) : " · CGST " + E(Rupees(d.Figures.Cgst)) + " · SGST " + E(Rupees(d.Figures.Sgst)));
+        if (d.RoundOff.Value != 0) sb.Append(" · Round-off ").Append(E(Rupees(d.RoundOff)));
         sb.Append(" · <strong>Total ").Append(E(Rupees(d.Figures.Total))).Append("</strong></p>");
         sb.Append("<p>").Append(E(d.AmountWords)).Append("</p><p>").Append(E(d.Footer)).Append("</p></body></html>");
         return sb.ToString();

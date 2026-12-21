@@ -1,6 +1,6 @@
 // F7-R5 · rpt.tax.invoice-register — Invoice register (catalogue A45, C1.BillSummary, C4.SalesBill, C4.LodgingBillReceipt). Tax invoices and credit notes of a range with the
 // tariff / other / discount split, GST, net bill and the payment split (guest folio receipts on the current invoice, restaurant and counter settlement). Round-off is
-// always 0 (HCC bills carry exact paise). Credit notes are negative rows. Sorted by series (INV, RST, BOS, CRN) then number. Server twin of tax/invoice-register.ts.
+// 0 for every HCC bill (exact paise); a paper invoice of the manual series (MAN, PAP lane 5) shows the round-off line of the paper and the paper figures (DEC-327). Credit notes are negative rows. Sorted by series (INV, RST, BOS, CRN, MAN) then number. Server twin of tax/invoice-register.ts.
 using Hcc.Application.Billing;
 using Hcc.Application.Invoices;
 using Hcc.Application.Reporting.Rpt;
@@ -17,11 +17,11 @@ public sealed class InvoiceRegisterReport(IInvoiceStore store, SqlPlatform platf
     public static readonly IReadOnlyList<ReportColumn> Columns =
     [
         T("invoiceNo", "Invoice no"), D("date", "Date"), T("party", "Guest or company", ReportMask.GuestName), T("room", "Room"), M("tariff", "Tariff"), M("other", "Food, laundry, other"),
-        M("discount", "Discount"), M("gst", "GST"), M("roundOff", "Round-off"), M("net", "Net bill"), M("cash", "Cash"), M("cardUpi", "Card, UPI, cheque"), M("credit", "Credit"), T("status", "Status"),
+        M("discount", "Discount"), M("gst", "GST"), M("roundOff", "Round-off"), M("net", "Net bill"), M("cash", "Cash"), M("cardUpi", "Card, UPI, cheque"), M("credit", "Credit"), T("status", "Status"), T("paper", "Paper bill (date · time · entered by)"),
     ];
 
     public ReportDefinition Definition { get; } = new(Id, "Invoice register", "tax", "P1", "built", true, "PERM-ACC-013", ["PERM-ACC-013"], [], "PERM-RPT-003", ReportDateClass.Business,
-        [new("from", "From", "date", ReportDateClass.Business), new("to", "To", "date", ReportDateClass.Business), new("series", "Series", "enum", null, ["all", "INV", "RST", "BOS", "CRN"], "all"),
+        [new("from", "From", "date", ReportDateClass.Business), new("to", "To", "date", ReportDateClass.Business), new("series", "Series", "enum", null, ["all", "INV", "RST", "BOS", "CRN", "MAN"], "all"),
          new("billType", "Bill type", "enum", null, ["all", "room", "counter", "credit note"], "all")],
         Columns,
         "Invoices and credit notes by document date (a stay invoice is dated its departure or its correction), range up to 92 days. Tariff = room-SAC charges; discount = negative lines; credit notes are negative rows. Payment split: guest folio receipts on the current invoice, restaurant and counter settlement.",
@@ -37,7 +37,7 @@ public sealed class InvoiceRegisterReport(IInvoiceStore store, SqlPlatform platf
         var series = parameters.Values.GetValueOrDefault("series") ?? "all";
         var type = parameters.Values.GetValueOrDefault("billType") ?? "all";
         bool Want(TaxEntry e) => (series == "all" || e.Series == series)
-            && (type == "all" || (type == "credit note" ? e.IsNote : type == "room" ? !e.IsNote && e.Series == "INV" && e.Room != "" : !e.IsNote && (e.Series == "RST" || (e.Series == "INV" && e.Room == ""))));
+            && (type == "all" || (type == "credit note" ? e.IsNote : type == "room" ? !e.IsNote && (e.Series == "INV" || e.Series == "MAN") && e.Room != "" : !e.IsNote && (e.Series == "RST" || (e.Series == "INV" && e.Room == ""))));
         var list = (await EntriesAsync(store, platform.Connections, caller.PropertyId, from, to, ct).ConfigureAwait(false))
             .Where(Want).OrderBy(e => SeriesOrder(e.Series)).ThenBy(e => e.No, StringComparer.Ordinal).ToList();
         var acc = new long[9];
@@ -53,10 +53,10 @@ public sealed class InvoiceRegisterReport(IInvoiceStore store, SqlPlatform platf
                 else if (sg * v < 0) discount += v;
             }
 
-            long[] c = [tariff, other, discount, e.Gst, 0, e.Total, e.Cash, e.CardUpi, e.Credit];
+            long[] c = [tariff, other, discount, e.Gst, e.RoundOff, e.Total, e.Cash, e.CardUpi, e.Credit];
             for (var k = 0; k < c.Length; k++) acc[k] += c[k];
             rows.Add(Row(ReportRowKind.Row, ("invoiceNo", e.No), ("date", e.Date), ("party", e.Party), ("room", e.Room), ("tariff", tariff), ("other", other), ("discount", discount), ("gst", e.Gst),
-                ("roundOff", 0L), ("net", e.Total), ("cash", e.Cash), ("cardUpi", e.CardUpi), ("credit", e.Credit), ("status", e.Status)));
+                ("roundOff", e.RoundOff), ("net", e.Total), ("cash", e.Cash), ("cardUpi", e.CardUpi), ("credit", e.Credit), ("status", e.Status), ("paper", e.Paper ?? string.Empty)));
         }
 
         rows.Add(Row(ReportRowKind.Total, ("invoiceNo", "Total"), ("tariff", acc[0]), ("other", acc[1]), ("discount", acc[2]), ("gst", acc[3]), ("roundOff", acc[4]), ("net", acc[5]),

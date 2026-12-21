@@ -123,16 +123,23 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>The shared-day rule of an outage (audit R1): which documents of the day it shares with its neighbours are its own.</summary>
+    public async Task<OutageScope> ScopeAsync(int propertyId, OutageRow o, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(o);
+        var all = await store.AllAsync(propertyId, ct).ConfigureAwait(false);
+        var prev = all.Where(x => x.Serial < o.Serial && x.RestoredDate is not null).OrderByDescending(x => x.Serial).FirstOrDefault();
+        var next = all.Where(x => x.Serial > o.Serial).OrderBy(x => x.Serial).FirstOrDefault();
+        return new OutageScope(prev?.RestoredDate == o.StartDate ? o.StartDate : null, o.DeclaredUtc, next is not null && next.StartDate == o.RestoredDate ? o.RestoredDate : null, next?.DeclaredUtc ?? DateTime.MaxValue);
+    }
+
     /// <summary>What keeps an outage from closing: <c>Hard</c> (open paper invoices, number gaps, cash receipts on no shift, missing FO-23 days) and <c>Totals</c> (FO-23 figures that differ from HCC; the Owner can close over these with a reason).</summary>
     public async Task<(List<string> Hard, List<string> Totals, IReadOnlyList<string> Gaps)> BlockersAsync(int propertyId, OutageRow o, DateOnly businessDate, CancellationToken ct)
     {
         var hard = new List<string>();
         var totals = new List<string>();
         hard.AddRange(await store.OpenInvoiceItemsAsync(propertyId, ct).ConfigureAwait(false));
-        var all = await store.AllAsync(propertyId, ct).ConfigureAwait(false);
-        var prev = all.Where(x => x.Serial < o.Serial && x.RestoredDate is not null).OrderByDescending(x => x.Serial).FirstOrDefault();
-        var next = all.Where(x => x.Serial > o.Serial).OrderBy(x => x.Serial).FirstOrDefault();
-        var scope = new OutageScope(prev?.RestoredDate == o.StartDate ? o.StartDate : null, o.DeclaredUtc, next is not null && next.StartDate == o.RestoredDate ? o.RestoredDate : null, next?.DeclaredUtc ?? DateTime.MaxValue);
+        var scope = await ScopeAsync(propertyId, o, ct).ConfigureAwait(false);
         var upTo = o.RestoredDate ?? businessDate;
         var used = await store.UsedNumbersAsync(propertyId, o.StartDate, upTo, scope, ct).ConfigureAwait(false);
         var prefix = (o.FirstInvoiceNo ?? used.FirstOrDefault())?.Split('/')[0] ?? string.Empty;
@@ -317,6 +324,7 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         foreach (var o in await store.AllAsync(propertyId, ct).ConfigureAwait(false))
         {
             var dayRows = await store.DaysAsync(o.OutageId, ct).ConfigureAwait(false);
+            DateTime? due = o.RestoredDate is { } rd ? Re.DueAt(rd, o.RestoredTime) : null; // PAP lane 5: the 24-hour / return-date deadline, red when past, never blocking
             IReadOnlyList<string> gaps = [];
             var blockers = new List<string>();
             if (o.Status != "Closed")
@@ -328,7 +336,8 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             }
 
             views.Add(new PaperOutageView(o.OutageId, o.Serial, o.StartDate, o.StartTime, o.Cause, o.FirstInvoiceNo, o.FirstReceiptNo, o.FirstGrcNo, o.DeclaredBy, o.Status, o.RestoredDate, o.RestoredTime, o.RestoreNote,
-                o.CloseReason, o.ClosedBy, o.CountersignedBy, dayRows.Select(d => new PaperOutageDayView(d.Date, d.InvoiceCount, d.InvoiceTotalPaise, d.CollectionsPaise)).ToList(), gaps, blockers));
+                o.CloseReason, o.ClosedBy, o.CountersignedBy, dayRows.Select(d => new PaperOutageDayView(d.Date, d.InvoiceCount, d.InvoiceTotalPaise, d.CollectionsPaise)).ToList(), gaps, blockers,
+                due?.ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture), due is { } dd && o.Status != "Closed" && Now.AddHours(5.5) > dd));
         }
 
         return views;

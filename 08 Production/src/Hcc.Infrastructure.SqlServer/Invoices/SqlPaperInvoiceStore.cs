@@ -93,6 +93,15 @@ public sealed class SqlPaperInvoiceStore : IPaperInvoiceStore
         return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
+    public async Task<DateOnly?> CancelledOnAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("SELECT CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE) FROM ivc.paper_cancelled WHERE property_id = @p AND invoice_no = @n;");
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@n", SqlDbType.VarChar, invoiceNo, 40);
+        var v = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return v is DateTime d ? DateOnly.FromDateTime(d) : null;
+    }
+
     public async Task<bool> DeleteNeededAsync(ICommandTransaction tx, long paperId, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("DELETE ivc.paper_invoice WHERE paper_id = @id AND status = 'Needed';");

@@ -1,0 +1,20 @@
+{
+ "id": "rpt.tax.paper-register",
+ "cases": [
+  {
+   "uid": "owner",
+   "scenario": "BASE",
+   "params": {},
+   "tables": [
+    {
+     "key": "main",
+     "title": null,
+     "columns": ["no","date","time","party","gstin","taxable","cgst","sgst","roundOff","total","hccTotal","status","enteredBy","confirmedBy"],
+     "rows": [
+      ["total","Total",null,null,null,null,0,0,0,0,0,0,null,null,null]
+     ]
+    }
+   ]
+  }
+ ]
+}

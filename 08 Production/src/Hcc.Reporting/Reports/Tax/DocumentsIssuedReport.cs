@@ -22,6 +22,7 @@ public sealed class DocumentsIssuedReport(InvoiceQueries invoices) : IReportSele
         "INV" => "Invoices for outward supply",
         "RST" => "Invoices for outward supply (restaurant)",
         "BOS" => "Bills of supply",
+        "MAN" => "Invoices for outward supply (manual bill book)",
         "CRN" => "Credit notes",
         _ => series,
     };

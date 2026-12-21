@@ -46,6 +46,26 @@ public static class Gstr1Summary
 
     /// <summary>LF B7: the summary with the legacy Lodge series as an 'LGC' row first in Table 13 (only when the period holds legacy bills;
     /// they never enter the rate tables or Table 12 — their GST was reported by the CA from the old software).</summary>
+    /// <summary>
+    /// PAP lane 5: the summary with the manual bill book row of Table 13 (MAN): total numbers = entered paper invoices + paper numbers marked cancelled in the period, cancelled = those marked numbers, net issued = entered.
+    /// The row also appears when the period holds only cancelled paper numbers. Twin of the prototype's gstr1Build.
+    /// </summary>
+    public static Gstr1Result Build(IReadOnlyList<Gstr1Invoice> invoices, IReadOnlyList<Gstr1CreditNote> notes, IReadOnlyList<Gstr1LegacyBill> legacy, int manualCancelled)
+    {
+        var r = Build(invoices, notes, legacy);
+        if (manualCancelled <= 0) return r;
+        var docs = r.Documents.ToList();
+        var at = docs.FindIndex(d => d.DocType == "MAN");
+        if (at >= 0) docs[at] = docs[at] with { Count = docs[at].Count + manualCancelled, Cancelled = manualCancelled };
+        else
+        {
+            var pos = docs.FindIndex(d => d.DocType == "CRN");
+            docs.Insert(pos < 0 ? docs.Count : pos, new Gstr1DocRow("MAN", string.Empty, string.Empty, manualCancelled, manualCancelled));
+        }
+
+        return r with { Documents = docs };
+    }
+
     public static Gstr1Result Build(IReadOnlyList<Gstr1Invoice> invoices, IReadOnlyList<Gstr1CreditNote> notes, IReadOnlyList<Gstr1LegacyBill> legacy)
     {
         ArgumentNullException.ThrowIfNull(legacy);
@@ -125,7 +145,7 @@ public static class Gstr1Summary
             .Select(kv => new Gstr1Row(kv.Key.Item1, kv.Key.Item2, kv.Value.T, kv.Value.C, kv.Value.S, kv.Value.I, kv.Value.Docs.Count)).ToList();
         var sacRows = sac.OrderBy(kv => kv.Key.Item1, StringComparer.Ordinal).ThenBy(kv => kv.Key.Item2)
             .Select(kv => new Gstr1SacRow(kv.Key.Item1, kv.Key.Item2, kv.Value.T, kv.Value.C, kv.Value.S, kv.Value.I)).ToList();
-        string[] series = ["INV", "RST", "BOS"];
+        string[] series = ["INV", "RST", "BOS", "MAN"];
         var docs = invoices.GroupBy(i => InvoiceNumbering.Code(i.DocType)).OrderBy(g => Array.IndexOf(series, g.Key))
             .Select(g => Docs(g.Key, g.Select(x => x.Number), g.Count(x => x.Cancelled)))
             .Concat(notes.Count > 0 ? [Docs("CRN", notes.Select(n => n.Number), 0)] : []).ToList();

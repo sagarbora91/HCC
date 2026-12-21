@@ -165,6 +165,7 @@ public static class FeatureCatalog
             F("frontdesk.guests", "Guest register", true, ["guests"], ["GUEST_SAVE", "GUEST_ID_VIEW", "GUEST_PHOTO"], "Guest profiles, IDs and photos"),
             F("frontdesk.alerts", "Reminders & wake-ups", false, ["desk-alerts"], ["RMD_", "GSV_WAKE_"], "Desk reminders and wake-up calls (LF-ALERTS)"),
             F("frontdesk.keys", "Room keys", false, ["keys"], ["KEY_"], "Key cards through the Key Agent (KEYS)"),
+            F("frontdesk.paper", "Paper re-entry", false, ["paper"], ["PAPER_"], "Bills, receipts and shifts written by hand while HCC was down, entered when it is back (PAP)"),
         ]),
         new("cash", "Cash & billing", null, Coarse["cash"],
         [

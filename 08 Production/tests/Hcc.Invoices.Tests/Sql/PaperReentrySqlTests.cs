@@ -436,7 +436,9 @@ public sealed class PaperReentrySqlTests
         await using var w = await InvoiceWorld.CreateAsync(withGstin: false, ct: Ct);
         var a = await w.DepartedStayAsync("105", ac006: false, ct: Ct);
         await Inv(w).MarkNeededAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpNeeded), new FolioPaperRequest(a.FolioId), Ct);
-        await Assert.ThrowsAsync<HccException>(() => Inv(w).ReleaseStayAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpRelease), new ReleasePaperStayRequest(a.FolioId, "not a paper bill, ordinary invoice"), Ct));
+        var refused = await Assert.ThrowsAsync<HccException>(() => Inv(w).ReleaseStayAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpRelease), new ReleasePaperStayRequest(a.FolioId, "not a paper bill, ordinary invoice"), Ct));
+        Assert.Equal(HccErrorCode.INVALID_TRANSITION, refused.Code);                                   // audit R5: the missing-GSTIN refusal of the issue step, not a permission or reason refusal
+        Assert.Contains("GSTIN", refused.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.paper_invoice WHERE folio_id = {a.FolioId};", Ct));
         Assert.Equal(0L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_id = {a.FolioId};", Ct));
         var checks = (await w.H.Closing.GetPreflightAsync(w.H.As(w.H.Owner), D24, Ct)).Checks;

@@ -16,6 +16,9 @@ public sealed record OutageScope(DateOnly? SharedStart, DateTime OwnFrom, DateOn
     public static OutageScope None { get; } = new(null, DateTime.MinValue, null, DateTime.MaxValue);
 }
 
+/// <summary>One document of an outage's re-entry log (CC-03): an invoice, a receipt or a cancelled number.</summary>
+public sealed record PaperLogRow(string Type, string No, DateOnly? Date, string Who, long? AmountPaise, string Status);
+
 public sealed record OutageDayRow(DateOnly Date, int InvoiceCount, long InvoiceTotalPaise, long CollectionsPaise);
 
 /// <summary>A paper receipt and the figures the checks need (<c>ivc.paper_receipt</c> + <c>pay.receipt</c>).</summary>
@@ -57,6 +60,9 @@ public interface IPaperReentryStore
     Task<IReadOnlyList<PaperReceiptRow>> ReceiptsAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct);
 
     Task<(int Count, long Total)> ConfirmedInvoicesOnAsync(int propertyId, DateOnly date, OutageScope scope, CancellationToken ct);
+
+    /// <summary>The documents an outage owns in a window (invoices and receipts by paper date, cancelled numbers by the day they were marked), with the shared-day rule of <see cref="OutageScope"/> (PAP lane 5: the CC-03 log).</summary>
+    Task<IReadOnlyList<PaperLogRow>> LogAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct);
 
     // ── reads for the production screens ──
     Task<IReadOnlyList<PaperStayView>> StaysAsync(int propertyId, CancellationToken ct);

@@ -494,6 +494,15 @@ public sealed class SqlInvoiceStore(SqlConnectionFactory connections) : IInvoice
         }, ct);
 
     // LF B7 (LF-CONTRACT §5; migrations 4684 index, 4685 cancel flag): the legacy Lodge series in the period.
+    public Task<int> ManualCancelledCountAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct) =>
+        WithAsync<int>(null, "SELECT COUNT(*) FROM ivc.paper_cancelled WHERE property_id = @p AND CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE) BETWEEN @f AND @t;", async cmd =>
+        {
+            P(cmd, "@p", SqlDbType.Int, propertyId);
+            P(cmd, "@f", SqlDbType.Date, Date(from));
+            P(cmd, "@t", SqlDbType.Date, Date(to));
+            return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
+        }, ct);
+
     public Task<IReadOnlyList<Hcc.Domain.Invoices.Gstr1LegacyBill>> LegacyBillsInRangeAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct) =>
         WithAsync<IReadOnlyList<Hcc.Domain.Invoices.Gstr1LegacyBill>>(null, """
             SELECT legacy_bill_no, bill_date, cancelled FROM lgc.bill WHERE property_id = @p AND bill_date BETWEEN @f AND @t ORDER BY legacy_bill_no;

@@ -1,0 +1,18 @@
+{
+ "id": "rpt.admin.paper-reentry",
+ "cases": [
+  {
+   "uid": "owner",
+   "scenario": "BASE",
+   "params": {},
+   "tables": [
+    {
+     "key": "main",
+     "title": null,
+     "columns": ["outage","type","no","date","who","amount","status"],
+     "rows": []
+    }
+   ]
+  }
+ ]
+}

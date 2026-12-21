@@ -145,6 +145,9 @@ public interface IInvoiceStore
     /// <summary>LF B7 (LF-CONTRACT §5): legacy Lodge bills (lgc.bill) dated in the period — GSTR-1 Table 13 'LGC' row only.</summary>
     Task<IReadOnlyList<Hcc.Domain.Invoices.Gstr1LegacyBill>> LegacyBillsInRangeAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
 
+    /// <summary>PAP lane 5: paper numbers marked cancelled in the period (the (IST) day they were marked), for the cancelled count of the manual series row of Table 13.</summary>
+    Task<int> ManualCancelledCountAsync(int propertyId, DateOnly from, DateOnly to, CancellationToken ct);
+
     Task<IReadOnlyList<CreditNoteRequestRow>> RequestsAsync(int propertyId, string? status, CancellationToken ct);
 }
 
@@ -162,7 +165,7 @@ public sealed record DocumentLine(string Description, string Sac, Paise Taxable,
 /// <summary>What a printed tax invoice / bill of supply / credit note shows (r.46 / r.49 / r.53 particulars as read; CA to confirm the layout).</summary>
 public sealed record InvoiceDocumentModel(string Title, string Number, DateOnly Date, DocumentParty Supplier, DocumentParty Recipient, string PlaceOfSupply,
     bool InterState, string? Reference, string? AgainstInvoice, string? Reason, IReadOnlyList<DocumentLine> Lines, InvoiceFigures Figures, string AmountWords,
-    string Footer, string? Supersession = null);
+    string Footer, string? Supersession = null, string? CopyMark = null, Paise RoundOff = default);
 
 /// <summary>LF-int (LF A2 print note): "Supersedes INV/…" on a revision, "Superseded by INV/… (credit note CRN/…)" on an earlier invoice; null when neither.</summary>
 public interface IInvoiceSupersessionReader

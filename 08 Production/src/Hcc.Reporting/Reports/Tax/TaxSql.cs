@@ -13,7 +13,7 @@ namespace Hcc.Reporting.Reports.Tax;
 internal sealed record TaxLine(string Description, string Sac, int Bps, long Taxable, long Cgst, long Sgst);
 
 internal sealed record TaxEntry(string No, bool IsNote, string Series, DateOnly Date, string Party, string Gstin, string Room, IReadOnlyList<TaxLine> Lines, string Status,
-    long Cash, long CardUpi, long Credit)
+    long Cash, long CardUpi, long Credit, long RoundOff = 0, string? Paper = null)
 {
     /// <summary>A credit note's lines are the note's positive value; entries show them negative.</summary>
     public int Sign => IsNote ? -1 : 1;
@@ -26,7 +26,7 @@ internal sealed record TaxEntry(string No, bool IsNote, string Series, DateOnly 
 
     public long Gst => Cgst + Sgst;
 
-    public long Total => Taxable + Gst;
+    public long Total => Taxable + Gst + RoundOff;
 }
 
 internal static class TaxSql
@@ -35,7 +35,7 @@ internal static class TaxSql
 
     public static readonly int[] RateBps = [0, 500, 1200, 1800, 2800];
 
-    public static int SeriesOrder(string series) => series switch { "LGC" => 0, "INV" => 1, "RST" => 2, "BOS" => 3, _ => 4 };
+    public static int SeriesOrder(string series) => series switch { "LGC" => 0, "INV" => 1, "RST" => 2, "BOS" => 3, "MAN" => 5, _ => 4 };
 
     public static ReportColumn T(string key, string label, ReportMask mask = ReportMask.None) => new(key, label, ReportColumnType.Text, false, mask);
 
@@ -110,12 +110,31 @@ internal static class TaxSql
         return map;
     }
 
+    /// <summary>PAP lane 5: who entered a paper invoice and the date and time written on the paper (by invoice id), for the register's Paper column.</summary>
+    private static async Task<Dictionary<long, string>> PaperInfoAsync(SqlConnectionFactory connections, int propertyId, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var map = new Dictionary<long, string>();
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var cmd = new SqlCommand("""
+            SELECT p.invoice_id, CONCAT(CONVERT(CHAR(10), p.paper_date, 23), ' ', ISNULL(p.paper_time, ''), ' · ', ISNULL(u.display_name, N'')) FROM ivc.paper_invoice p
+              JOIN ivc.invoice i ON i.invoice_id = p.invoice_id LEFT JOIN plat.app_user u ON u.user_id = p.entered_by
+             WHERE p.property_id = @p AND p.status = 'Confirmed' AND i.invoice_date BETWEEN @from AND @to;
+            """, conn);
+        cmd.Parameters.Add("@p", SqlDbType.Int).Value = propertyId;
+        cmd.Parameters.Add("@from", SqlDbType.Date).Value = from.ToDateTime(TimeOnly.MinValue);
+        cmd.Parameters.Add("@to", SqlDbType.Date).Value = to.ToDateTime(TimeOnly.MinValue);
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) map[rd.GetInt64(0)] = rd.GetString(1).Replace("  ", " ", StringComparison.Ordinal);
+        return map;
+    }
+
     /// <summary>Every invoice and credit note dated from…to (invoices then notes).</summary>
     public static async Task<IReadOnlyList<TaxEntry>> EntriesAsync(IInvoiceStore store, SqlConnectionFactory connections, int propertyId, DateOnly from, DateOnly to, CancellationToken ct)
     {
         var invoices = await store.InvoicesInRangeAsync(propertyId, from, to, ct).ConfigureAwait(false);
         var notes = await store.CreditNotesInRangeAsync(propertyId, from, to, ct).ConfigureAwait(false);
         var extras = await ExtrasAsync(connections, propertyId, from, to, ct).ConfigureAwait(false);
+        var papers = await PaperInfoAsync(connections, propertyId, from, to, ct).ConfigureAwait(false);
         var credited = notes.GroupBy(n => n.InvoiceId).ToDictionary(g => g.Key, g => g.Sum(n => n.Figures.Total.Value));
         var list = new List<TaxEntry>();
         foreach (var i in invoices)
@@ -126,7 +145,7 @@ internal static class TaxSql
             var cancelled = x.Cancelled || (i.SourceKind == PosInvoiceSource.PosKind && credited.TryGetValue(i.InvoiceId, out var c) && c == i.Figures.Total.Value);
             var lines = i.Lines.Select(l => new TaxLine(l.Description, l.Sac, l.Bps, l.Taxable.Value, l.Cgst.Value, l.Sgst.Value)).ToList();
             list.Add(new TaxEntry(i.InvoiceNo, false, series, i.InvoiceDate, i.Recipient.Name ?? "", i.Recipient.Gstin ?? "", x.Room, lines,
-                cancelled ? "Cancelled" : x.Corrected ? "Corrected" : "Issued", x.Cash, x.CardUpi, x.Credit));
+                cancelled ? "Cancelled" : x.Corrected ? "Corrected" : "Issued", x.Cash, x.CardUpi, x.Credit, i.RoundOff.Value, papers.GetValueOrDefault(i.InvoiceId)));
         }
 
         var originals = new Dictionary<long, InvoiceRecord>();

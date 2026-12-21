@@ -199,6 +199,8 @@ const CANCEL:Handler=k=>{
   if(!p)ppFail('VALIDATION','PAPER_NO_FORMAT');
   if(numberInUse(s,no))ppFail('INVALID_TRANSITION','PAPER_NO_DUPLICATE');
   const ps=ppSlice(s);
+  // PAP lane 5 (N4 of audit 2 of lanes 1-2; default until the CA answers C5): marking a number cancelled changes the cancelled count of the month's GSTR-1 table 13, so a locked month refuses it until the Owner unlocks it
+  for(const d of new Set([date,s.clock.slice(0,10)]))if(accLockOf(s,d)||accMonthLocked(s,d)||accYearLockedOn(s,d))ppFail('INVALID_TRANSITION','PAPER_MONTH_LOCKED');
   if(ps.cancelled.some(c=>c.no===no))ppFail('INVALID_TRANSITION','PAPER_NO_CANCELLED','This number is already marked cancelled.');
   ps.cancelled.push({no,reason,by:uid,at:s.clock});ps.log.push({no,action:'cancelled-number',by:uid,at:s.clock,reason});
   return `paper number ${no} marked cancelled (${reason})`;
@@ -209,6 +211,8 @@ const UNCANCEL:Handler=k=>{
   if(!ppConfirms(s,uid))ppFail('FORBIDDEN','PAPER_APPROVER','A Manager or the Owner takes a cancelled paper number back.');
   const reason=reasonOf(cmd.reason),no=ppNorm(cmd.no),ps=ppSlice(s);
   if(!ps.cancelled.some(c=>c.no===no))ppFail('INVALID_TRANSITION','PAPER_NO_NOT_CANCELLED');
+  const was=ps.cancelled.find(c=>c.no===no)!,wasOn=String(was.at??'').slice(0,10);
+  if(wasOn&&(accLockOf(s,wasOn)||accMonthLocked(s,wasOn)||accYearLockedOn(s,wasOn)))ppFail('INVALID_TRANSITION','PAPER_MONTH_LOCKED'); // N4: the month it was cancelled in is locked
   ps.cancelled=ps.cancelled.filter(c=>c.no!==no);ps.log.push({no,action:'number-restored',by:uid,at:s.clock,reason});
   return `paper number ${no} is no longer cancelled (${reason})`;
 };

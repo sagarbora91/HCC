@@ -41,6 +41,9 @@ public interface IPaperInvoiceStore
     /// <summary>Takes a cancelled number back; false when it was not cancelled.</summary>
     Task<bool> DeleteCancelledAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct);
 
+    /// <summary>The (IST) day a number was marked cancelled, or null when it is not cancelled (PAP lane 5 N4: the month lock of the cancellation).</summary>
+    Task<DateOnly?> CancelledOnAsync(ICommandTransaction tx, int propertyId, string invoiceNo, CancellationToken ct);
+
     /// <summary>Deletes a Needed row (the stay goes back to an ordinary system invoice); false when the row is not Needed.</summary>
     Task<bool> DeleteNeededAsync(ICommandTransaction tx, long paperId, CancellationToken ct);
 

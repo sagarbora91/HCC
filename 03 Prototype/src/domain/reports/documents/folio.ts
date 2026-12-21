@@ -10,6 +10,7 @@ import {bookingRef} from '../../bookingRef';
 import {folioReceiptLabel} from '../../streams/folio';
 import {hrAmountWords} from '../../streams/staff';
 import {sfIsSplit,sfView,sfFolio,SF_PRIMARY,sfMoveDocSuffix} from '../../streams/folio-split'; // F8-SF-UI
+import {ppCopyMark,ppCopyDate} from '../../streams/paper-invoice'; // PAP lane 5
 import {type DocModel,T,R,canAny,docRequire} from './model';
 
 const FOLIO_PERMS=['billing','payments'] as const;
@@ -25,10 +26,27 @@ export function folioLineDesc(s:State,whole:Booking,l:Line,split:boolean):string
   const red=l.adjusts?whole.lines.find(x=>x.id===l.adjusts):undefined;
   return (red?`${l.label} (reduces ${red.label})`:l.label)+(split?sfMoveDocSuffix(s,whole,l):'');
 }
+/** PAP lane 5 (design 2.8): the re-print of a paper invoice. It prints the PAPER figures as issued (typed lines, round-off line, total) and the typed number, and is marked a COPY of the manual invoice: the
+ *  mark is part of the document, never "Original", and cannot be switched off. */
+export function paperInvoiceCopyDocument(s:State,b:Booking):DocModel{
+  const p=b.paperInvoice!;
+  const lines=p.lines.map(l=>R({desc:l.desc,date:p.date,net:l.taxable,rate:l.bps/100,cgst:l.cgst,sgst:l.sgst,total:l.taxable+l.cgst+l.sgst}));
+  const net=p.lines.reduce((a,l)=>a+l.taxable,0),cgst=p.lines.reduce((a,l)=>a+l.cgst,0),sgst=p.lines.reduce((a,l)=>a+l.sgst,0);
+  if(p.roundOff)lines.push(R({desc:'Round-off',date:p.date,net:0,rate:null,cgst:0,sgst:0,total:p.roundOff}));
+  lines.push(R({desc:'Total',date:null,net,rate:null,cgst,sgst,total:p.total},'total'));
+  const sum=[R({item:'Net charges',amount:net}),R({item:'CGST',amount:cgst}),R({item:'SGST',amount:sgst}),...(p.roundOff?[R({item:'Round-off',amount:p.roundOff})]:[]),R({item:'Total including GST',amount:p.total},'total')];
+  return {id:'doc.invoice',title:'Tax invoice - COPY of manual invoice',number:p.no,property:s.settings.hotel,money:true,
+    pairs:[['Guest',b.guest],['Room',b.room],['Booking',bookingRef(b)],['Arrival',b.arrival],['Departure',b.departure],['Bill to',p.recipient.name],['Buyer GSTIN',p.recipient.gstin??''],['Tax invoice no',p.no],['Paper bill date',p.date+(p.time?' '+p.time:'')],['Entered by',p.enteredBy],['Confirmed by',p.confirmedBy??'']],
+    tables:[{key:'lines',title:'Charges as written on the paper invoice',columns:[T('desc','Description'),T('date','Date','date'),T('net','Net','money'),T('rate','GST rate','pct'),T('cgst','CGST','money'),T('sgst','SGST','money'),T('total','Total','money')],rows:lines},
+      {key:'summary',title:'Summary',columns:[T('item','Item'),T('amount','Amount','money')],rows:sum}],
+    notes:[ppCopyMark({no:p.no,date:ppCopyDate(p.date)}),'The original was issued on paper from the manual bill book and is held by the guest; this printout carries the figures of that paper invoice.'],
+    sign:['Authorised signatory'],basis:'Paper invoice date.',qrText:qr(s,p.no,p.date,p.total)};
+}
 /** Folio summary (no invoice number yet) or the tax invoice of a checked-out stay. */
 export function folioDocument(s:State,uid:string,bookingId:string,kind:'folio'|'invoice'='folio'):DocModel{
   docRequire(s,uid,canAny(s,uid,[...FOLIO_PERMS]),kind==='invoice'?'tax invoice':'folio');
   const whole=find(s,bookingId),fol=sfIsSplit(whole)?(splitId(bookingId)[1]??SF_PRIMARY):undefined; // F8-SF-UI
+  if(kind==='invoice'&&whole.paperInvoice?.status==='Confirmed')return paperInvoiceCopyDocument(s,whole); // PAP lane 5
   const b=fol?sfView(whole,fol):whole,t=totals(b),sp=gstSplitLines(b.lines),inv=!!b.invoiceNo&&kind==='invoice';
   const lines=b.lines.map(l=>{const g=gstLineSplit(l); // SF2B-MEALS20 (SFQ-20): a line-by-line discount / credit prints the charge it reduces (in folioLineDesc)
     return R({desc:folioLineDesc(s,whole,l,!!fol),date:l.date,net:l.amount,rate:l.taxBps/100,cgst:g.cgst,sgst:g.sgst,total:l.amount+g.tax});});

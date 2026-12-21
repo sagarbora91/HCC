@@ -184,6 +184,26 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
         P(cmd, "@next", SqlDbType.DateTime2, scope.NextFrom > new DateTime(9999, 1, 1) ? new DateTime(9999, 1, 1) : scope.NextFrom);
     }
 
+    public Task<IReadOnlyList<PaperLogRow>> LogAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct) =>
+        ReadAsync<IReadOnlyList<PaperLogRow>>(
+            "SELECT 'Invoice', invoice_no, paper_date, CAST(buyer_name AS NVARCHAR(200)), total_paise, status FROM ivc.paper_invoice WHERE property_id = @p AND status IN ('Pending', 'Confirmed') AND paper_date BETWEEN @f AND @t"
+            + ScopeSql("paper_date", "COALESCE(entered_utc, '1753-01-01')")
+            + " UNION ALL SELECT 'Receipt', pr.paper_no, pr.paper_date, CAST(r.method AS NVARCHAR(200)), r.amount_paise, 'Entered' FROM ivc.paper_receipt pr JOIN pay.receipt r ON r.receipt_id = pr.receipt_id WHERE pr.property_id = @p AND pr.paper_date BETWEEN @f AND @t"
+            + ScopeSql("pr.paper_date", "pr.entered_utc")
+            + " UNION ALL SELECT 'Cancelled number', invoice_no, CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE), CAST(reason AS NVARCHAR(200)), NULL, 'Cancelled' FROM ivc.paper_cancelled WHERE property_id = @p AND cancelled_utc < @next AND CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE) BETWEEN @f AND @t"
+            + " ORDER BY 3, 2;", async cmd =>
+        {
+            P(cmd, "@p", SqlDbType.Int, propertyId);
+            P(cmd, "@f", SqlDbType.Date, Date(from));
+            P(cmd, "@t", SqlDbType.Date, Date(to));
+            PScope(cmd, scope);
+            var list = new List<PaperLogRow>();
+            await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await rd.ReadAsync(ct).ConfigureAwait(false))
+                list.Add(new PaperLogRow(rd.GetString(0), rd.GetString(1).Trim(), D(rd, 2), rd.GetString(3), rd.IsDBNull(4) ? null : rd.GetInt64(4), rd.GetString(5)));
+            return list;
+        }, ct);
+
     public Task<IReadOnlyList<string>> UsedNumbersAsync(int propertyId, DateOnly from, DateOnly to, OutageScope scope, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<string>>("SELECT invoice_no FROM ivc.paper_invoice WHERE property_id = @p AND invoice_no IS NOT NULL AND paper_date BETWEEN @f AND @t" + ScopeSql("paper_date", "COALESCE(entered_utc, '1753-01-01')")
             + " UNION SELECT invoice_no FROM ivc.paper_cancelled WHERE property_id = @p AND cancelled_utc < @next;", async cmd =>

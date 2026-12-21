@@ -120,6 +120,9 @@ public static class HccComposition
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.DocumentsIssuedReport>(services); // F7-R5
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.GstByBillReport>(services); // F7-R5
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.InvoiceRegisterReport>(services); // F7-R5
+        Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.PaperRegisterReport>(services); // PAP lane 5
+        Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.PaperRoundingReport>(services); // PAP lane 5
+        Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.PaperReentryReport>(services); // PAP lane 5
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.BillCorrectionsReport>(services); // F7-R5
         Hcc.Reporting.ReportingModule.AddReport<Hcc.Reporting.Reports.Tax.GstSummaryReport>(services); // F7-R5
         services.AddSingleton<Hcc.Reporting.Documents.DocumentService>(); // F7-R7 document layouts

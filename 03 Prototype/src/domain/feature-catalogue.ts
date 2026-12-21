@@ -46,6 +46,7 @@ export const FEATURE_MODULES:FeatureModule[]=[
     {id:'guests',label:'Guest register',core:true,pages:['guests'],prefixes:['GUEST_SAVE','GUEST_ID_VIEW','GUEST_PHOTO'],permPrefixes:['PERM-GST-'],note:'Guest profiles, IDs and photos'},
     {id:'alerts',label:'Reminders & wake-ups',pages:['desk-alerts'],prefixes:['RMD_','GSV_WAKE_'],permPrefixes:['PERM-RMD-'],note:'Desk reminders and wake-up calls (LF-ALERTS)'},
     {id:'keys',label:'Room keys',pages:['keys'],prefixes:['KEY_'],permPrefixes:['PERM-KEY-'],note:'Key cards through the Key Agent (KEYS)'},
+    {id:'paper',label:'Paper re-entry',pages:['paper'],prefixes:['PAPER_'],permPrefixes:[],note:'Bills, receipts and shifts written by hand while HCC was down, entered when it is back (PAP)'},
   ]},
   {id:'cash',label:'Cash & billing',coarse:['billing', 'payments', 'checkout'],features:[
     {id:'folios',label:'Guests & folios',core:true,pages:['folios'],prefixes:['CHARGE','DISCOUNT','REFUND_','COMPANY_CREDIT_','CORRECTION_','CREDIT_NOTE','BILL_CORRECTION_','APPROVAL','CAT_','GUEST_RATE_','GUEST_CREDIT_'],
