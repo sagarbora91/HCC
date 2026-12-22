@@ -1,3 +1,4 @@
+using System.Globalization;
 using Hcc.Application.Billing;
 using Hcc.Application.Invoices;
 using Hcc.Application.Reporting.Rpt;
@@ -107,6 +108,26 @@ public sealed class PaperReportsSqlTests
         var rows = (await RunAsync(w, "rpt.admin.paper-reentry")).Rows.Select(r => (string)r.Cells["type"]!).ToList();
         Assert.Equal(["Outage", "Invoice"], rows);
         Assert.Equal(HccErrorCode.VALIDATION, (await Assert.ThrowsAsync<HccException>(() => w.H.Get<IReportCatalogue>().Find("rpt.tax.paper-register")!.SelectAsync(new Caller(w.H.PropertyId, w.H.Owner), new BoundParams(new Dictionary<string, string>(), D24, D24.AddDays(400)), Ct))).Code);
+    }
+
+    [Fact]
+    public async Task SRV1_B_the_reentry_log_and_CC03_list_the_entered_paper_shift_sheet_without_touching_the_totals()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        await w.SetBusinessDateAsync("2026-10-24", Ct);
+        var re = w.H.Get<PaperReentryService>();
+        await re.OpenAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpOpen), new OpenPaperOutageRequest(D24, "22:10", "Server stopped, screen frozen", No12, null, null), Ct);
+        await ConfirmedAsync(w);
+        // an FO-10 sheet with a Rs 10 shortage: opening 5,000.00, nothing handed over, counted 4,990.00
+        var shift = (await re.EnterShiftAsync(w.H.Ctx(w.H.Cashier, PaperReentryService.OpShift),
+            new EnterPaperShiftRequest(D24, "Morning", "06:00", "14:00", "Desk cashier (fictional)", 500_000, 0, 499_000, [], null, "a Rs 10 note was missing at the count"), Ct)).Value;
+        var rows = (await RunAsync(w, "rpt.admin.paper-reentry")).Rows;
+        Assert.Equal(["Outage", "Invoice", "Shift"], rows.Select(r => (string)r.Cells["type"]!).ToList());
+        var sh = rows[2].Cells;
+        Assert.Equal(("PSH-" + shift.ShiftId, "Desk cashier (fictional) · Morning 06:00-14:00", 499_000L, "Entered, difference -10.00"), ((string)sh["no"]!, (string)sh["who"]!, Convert.ToInt64(sh["amount"], CultureInfo.InvariantCulture), (string)sh["status"]!));
+        Assert.Equal(D24, (DateOnly)sh["date"]!);
+        // the totals rule of the prototype: a shift is a row of the log, never part of the invoice figures
+        Assert.Equal(420_000L, rows.Where(r => (string)r.Cells["type"]! == "Invoice").Sum(r => Convert.ToInt64(r.Cells["amount"], CultureInfo.InvariantCulture)));
     }
 
     [Fact]

@@ -164,6 +164,10 @@ public sealed class PaperReentrySqlTests
         await ShiftAsync(w);
         // the FO-23 figures differ from HCC: only the Owner closes, with a reason
         await Re(w).RecordDayAsync(w.H.Ctx(w.H.Reception, PaperReentryService.OpDay), new RecordPaperOutageDayRequest(o.OutageId, D24, 1, 419_000, 420_000), Ct);
+        // SRV1 gap A: the close blocker states rupees, never raw paise (twin of the prototype's "paper invoices 1 for ₹4,190, HCC 1 for ₹4,200")
+        var blockText = string.Join(" | ", (await Re(w).OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single().Blockers);
+        Assert.Contains("2026-10-24: paper invoices 1 for 4,190.00, HCC 1 for 4,200.00", blockText, StringComparison.Ordinal);
+        Assert.DoesNotContain("paise", blockText, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("PAPER_OUTAGE_OPEN_ITEMS", await ReasonAsync(() => Re(w).CloseAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct)));
         Assert.Equal("PAPER_REASON", await ReasonAsync(() => Re(w).CloseAsync(w.H.Ctx(w.H.Owner, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct)));
         await Re(w).CloseAsync(w.H.Ctx(w.H.Owner, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, "the paper summary was added up wrongly"), Ct);

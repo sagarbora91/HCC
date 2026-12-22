@@ -110,7 +110,7 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(req);
         await policy.RequireAsync(ctx.PropertyId, ctx.PrincipalId, InvoicePermissions.Issue, ct: ct).ConfigureAwait(false);
-        if (req.InvoiceCount < 0 || req.InvoiceTotalPaise < 0 || req.CollectionsPaise < 0) throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStatus, "Type the FO-23 figures of the day as whole numbers (paise for money).");
+        if (req.InvoiceCount < 0 || req.InvoiceTotalPaise < 0 || req.CollectionsPaise < 0) throw Re.Refuse(HccErrorCode.VALIDATION, Re.OutageStatus, "Type the FO-23 figures of the day as whole numbers (a count, and amounts of 0 or more).");
         return await runner.RunAsync(ctx with { Operation = OpDay }, req, async (tx, c) =>
         {
             var bd = await BusinessDateAsync(tx, ctx.PropertyId, c).ConfigureAwait(false);
@@ -162,8 +162,8 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
                 if (d is null) { hard.Add($"The paper day summary (FO-23) of {date:yyyy-MM-dd} is not entered"); continue; }
                 var (count, total) = await store.ConfirmedInvoicesOnAsync(propertyId, date, scope, ct).ConfigureAwait(false);
                 var col = receipts.Where(r => r.PaperDate == date).Sum(r => r.AmountPaise);
-                if (d.InvoiceCount != count || d.InvoiceTotalPaise != total) totals.Add($"{date:yyyy-MM-dd}: paper invoices {d.InvoiceCount} / {d.InvoiceTotalPaise} paise, HCC {count} / {total} paise");
-                if (d.CollectionsPaise != col) totals.Add($"{date:yyyy-MM-dd}: paper collections {d.CollectionsPaise} paise, HCC {col} paise");
+                if (d.InvoiceCount != count || d.InvoiceTotalPaise != total) totals.Add($"{date:yyyy-MM-dd}: paper invoices {d.InvoiceCount} for {Rules.Money(d.InvoiceTotalPaise)}, HCC {count} for {Rules.Money(total)}");
+                if (d.CollectionsPaise != col) totals.Add($"{date:yyyy-MM-dd}: paper collections {Rules.Money(d.CollectionsPaise)}, HCC {Rules.Money(col)}");
             }
         }
 
@@ -332,7 +332,7 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             if (o.RestoredDate is not null)
             {
                 var own = await store.LogAsync(propertyId, o.StartDate, o.RestoredDate.Value, await ScopeAsync(propertyId, o, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-                earliest = own.Where(r => r.Type != "Cancelled number" && r.Date is not null).Select(r => r.Date).Min() ?? o.StartDate;
+                earliest = own.Where(r => r.Type is not ("Cancelled number" or "Shift") && r.Date is not null).Select(r => r.Date).Min() ?? o.StartDate;
             }
 
             DateTime? due = o.RestoredDate is { } rd ? Re.DueAt(rd, o.RestoredTime, earliest) : null; // PAP lane 5: the 24-hour / return-date deadline, red when past, never blocking
