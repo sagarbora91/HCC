@@ -121,7 +121,8 @@
     {"version": 4830, "file": "4830_meas_forecast_tables.sql", "reason": "F12 MEAS meas-forecast block 4830-4834 (MEAS-CONTRACT 5)"},
     {"version": 4860, "file": "4860_meas_pulse_no_timestamp.sql", "reason": "F12 MEAS f12-int block 4860-4869 (MEAS-CONTRACT 5): review H4"},
     {"version": 4350, "file": "4350_sf_folio_payer.sql", "reason": "F8 sf-domain: reserved range (wave plan 1.4)"},
-    {"version": 4351, "file": "4351_sf_folio_route.sql", "reason": "F8 sf-domain: reserved range (wave plan 1.4)"}
+    {"version": 4351, "file": "4351_sf_folio_route.sql", "reason": "F8 sf-domain: reserved range (wave plan 1.4)"},
+    {"version": 4990, "file": "4990_charge_company_charged.sql", "reason": "4990 is the next free number below the paper range 5010-5016, named by the orchestrator for fix round 8 (nothing applied anywhere yet; table is new and independent)"}
   ],
   "migrations": [
     {"version": 1, "file": "0001_platform.sql", "sha256": "2CB8FB349156F501295E1148366BDFE406EC097C136093F09C6F0817542F46CC"},
@@ -386,6 +387,7 @@
     {"version": 5013, "file": "5013_paper_rbac_seed.sql", "sha256": "EE0FB98B91B4C08B44ABD24065809B4BD83F55175D2C9297F4D0BD6BB33AB7CF"},
     {"version": 5014, "file": "5014_paper_outage.sql", "sha256": "7142014D9D18127D48DDF9F3069681FE882138808D179838A313D6E099303784"},
     {"version": 5015, "file": "5015_paper_money.sql", "sha256": "AE5A97D7F7F15C45F7EC861AF9FB5E4D6A3A89A56B5494AE35D2A107EAB9EFAF"},
-    {"version": 5016, "file": "5016_paper_receipt_cash.sql", "sha256": "8CE24ADAC2276FE5F64DF94ECD2647F710295064759464A45B9EDF88B471FD41"}
+    {"version": 5016, "file": "5016_paper_receipt_cash.sql", "sha256": "8CE24ADAC2276FE5F64DF94ECD2647F710295064759464A45B9EDF88B471FD41"},
+    {"version": 4990, "file": "4990_charge_company_charged.sql", "sha256": "2613AE5ED1045C14B0F389BE0DF40ADD1F42BA32E5BE253E89D2E728415E9361"}
   ]
 }

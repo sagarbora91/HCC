@@ -70,6 +70,15 @@ public interface ISplitFolioStore
     /// <summary>SRV1 gap C (DEC-321): a moved complimentary night keeps its memo: copies the bill.charge_memo row (value and record) of the original to the new line (append-only: an insert, the original's row stays). No row on the original = nothing to copy.</summary>
     Task CopyChargeMemoAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct) => Task.CompletedTask;
 
+    /// <summary>DEC-331 (fix round 8, migration 4990): marks a charge as a night charged to the company (a free night charged under DEC-328, and the guest's rest line of a capped pair). Idempotent.</summary>
+    Task MarkCompanyChargedAsync(ICommandTransaction tx, long chargeId, CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>The marked charges among these ids (never re-priced by a rate change).</summary>
+    Task<IReadOnlySet<long>> CompanyChargedAmongAsync(ICommandTransaction tx, IReadOnlyList<long> chargeIds, CancellationToken ct) => Task.FromResult<IReadOnlySet<long>>(new HashSet<long>());
+
+    /// <summary>A moved line keeps the mark: copies it from the original to the new line (no mark on the original = nothing to copy).</summary>
+    Task CopyCompanyChargedAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct) => Task.CompletedTask;
+
     /// <summary>SRV1 gap C: the memo value (bill.charge_memo) of these charges: a complimentary night is worth its memo when it is moved (the approval row needs an amount above zero, CK_approval_amount).</summary>
     Task<long> MemoTotalAsync(ICommandTransaction tx, IReadOnlyList<long> chargeIds, CancellationToken ct) => Task.FromResult(0L);
 
@@ -351,6 +360,8 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             var newId = await billing.InsertChargeAsync(tx, copy, ct).ConfigureAwait(false);
             newIdOf[l.ChargeId] = newId;
             await split.CopyChargeCatalogueAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // the extra item / meal plan / quantity of the original
+            await split.CopyCompanyChargedAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // DEC-331: a later move keeps the mark
+            if (charged) await split.MarkCompanyChargedAsync(tx, newId, ct).ConfigureAwait(false);   // DEC-331: this night is a charged night, whatever happens to the record
             if (!charged) await split.CopyChargeMemoAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // SRV1 C: the memo value of a complimentary night (the reversal carries none: the readers skip reversed lines)
             if (charged && gstSnapshots is not null && slab is not null)
             {
@@ -360,6 +371,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             if (guestRest is not null)
             {
                 var restId = await billing.InsertChargeAsync(tx, guestRest with { NightRestOfChargeId = newId }, ct).ConfigureAwait(false);
+                await split.MarkCompanyChargedAsync(tx, restId, ct).ConfigureAwait(false);
                 if (gstSnapshots is not null && slab is not null)
                 {
                     var rs = GstMath.Split(guestRest.Tax);

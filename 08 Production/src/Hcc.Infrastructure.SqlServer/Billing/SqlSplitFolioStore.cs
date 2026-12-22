@@ -278,6 +278,31 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task MarkCompanyChargedAsync(ICommandTransaction tx, long chargeId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("INSERT bill.charge_company_charged(charge_id) SELECT @c WHERE NOT EXISTS (SELECT 1 FROM bill.charge_company_charged WHERE charge_id = @c);");
+        P(cmd, "@c", SqlDbType.BigInt, chargeId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlySet<long>> CompanyChargedAmongAsync(ICommandTransaction tx, IReadOnlyList<long> chargeIds, CancellationToken ct)
+    {
+        var set = new HashSet<long>();
+        if (chargeIds.Count == 0) return set;
+        await using var cmd = Sql(tx).Command("SELECT charge_id FROM bill.charge_company_charged WHERE charge_id IN (" + string.Join(",", chargeIds.Select(x => x.ToString(CultureInfo.InvariantCulture))) + ");");
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) set.Add(rd.GetInt64(0));
+        return set;
+    }
+
+    public async Task CopyCompanyChargedAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("INSERT bill.charge_company_charged(charge_id) SELECT @n WHERE EXISTS (SELECT 1 FROM bill.charge_company_charged WHERE charge_id = @o) AND NOT EXISTS (SELECT 1 FROM bill.charge_company_charged WHERE charge_id = @n);");
+        P(cmd, "@o", SqlDbType.BigInt, fromChargeId);
+        P(cmd, "@n", SqlDbType.BigInt, toChargeId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
     public async Task<long> MemoTotalAsync(ICommandTransaction tx, IReadOnlyList<long> chargeIds, CancellationToken ct)
     {
         if (chargeIds.Count == 0) return 0;

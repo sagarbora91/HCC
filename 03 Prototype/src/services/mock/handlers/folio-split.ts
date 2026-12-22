@@ -225,7 +225,7 @@ export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,a
       // DEC-333 (owner 22 Dec 2026): on a company folio with a per-night cap the night follows the cap like any other night: the company is charged up to the cap, the rest goes to folio A, both at the full night's slab (SF2B-CAP, DEC-303).
       const label=l.label.split(CS_NIGHT_SUFFIX).join(''),cap=sfCapOn(x,plan.to),restId=id('line');
       const night=sfNightLines(s,{capId:nid,restId,label,date:l.date,rate,bps,folio:plan.to,cap});
-      night.forEach((n,i)=>x.lines.push({...paid,...n,...(i===0?{movedFrom:l.id}:{}),...(origApproval?{approvalId:origApproval}:{}),folio:n.folio??plan.to}));
+      night.forEach((n,i)=>x.lines.push({...paid,...n,companyCharged:true,...(i===0?{movedFrom:l.id}:{}),...(origApproval?{approvalId:origApproval}:{}),folio:n.folio??plan.to}));
       const split=night.length>1?` (the company ${money(night[0].amount)}, the guest ${money(night[1].amount)} on folio ${SF_PRIMARY})`:'';
       done.push(`${l.label} charged to the company at ${money(rate)} + GST ${money(lineTax({amount:rate,taxBps:bps}))}${split} (was free, memo ${money(rate)})`);
       continue;

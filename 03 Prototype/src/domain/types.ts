@@ -56,7 +56,7 @@ export type Room={id:string;floor:number;type:string;rate:number;hk:'Ready'|'Dir
   /** V14-5: business date the room was added through the rooms master (absent = an original room). Group holds take rooms that
    *  were there before (oldest first), so a room added today stays bookable while older free rooms can carry a block. */ addedOn?:string;
 };
-export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'service'|'food'|'discount'|'adjustment';taxBps:number;roundOff?:true; // DEC-332 (22 Dec 2026): the round-off line posted when a paper bill is entered (no GST); never revenue of a kind, never part of HCC's paper figures
+export type Line={id:string;label:string;amount:number;date:string;kind:'room'|'service'|'food'|'discount'|'adjustment';taxBps:number;roundOff?:true;companyCharged?:true; // DEC-331 (fix round 8): a free night charged to the company under DEC-328 (and the guest's rest line of a capped pair): a rate change never re-prices it, whatever happens to the complimentary record; a later move of the line keeps the mark; // DEC-332 (22 Dec 2026): the round-off line posted when a paper bill is entered (no GST); never revenue of a kind, never part of HCC's paper figures
     // ACC-2: 'food' = F&B charged to the folio → 4200 (contract §8)
   // ── Line · stream C fields (add below this line) ──
   /** Original line ID this line reverses (correction, WF-FOLIO-002). Posted lines are never edited. */

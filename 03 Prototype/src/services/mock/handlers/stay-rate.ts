@@ -32,7 +32,7 @@ export function strApply(k:Kit,x:Booking,c:STRInput,approval?:Approval):STRRateC
       const rest=x.lines.find(r=>r.nightRestOf===l.id&&!r.reversalOf&&!x.lines.some(v=>v.reversalOf===r.id));
       if(rest)x.lines.push({id:id('reversal'),label:`Reversal · ${rest.label} · rate change`,amount:-rest.amount,date:s.date,kind:'adjustment',taxBps:rest.taxBps,reversalOf:rest.id,...(approval?{approvalId:approval.id}:{})});
       const fol=x.folios?.length?sfLineFolio(x,l):undefined;
-      // DEC-331 (owner 22 Dec 2026): a night charged to the company under DEC-328 is a charged line: it is re-posted as a charged night at the new rate, never free again.
+      // DEC-331 (owner 22 Dec 2026): a night charged to the company under DEC-328 is a charged line: it is never re-posted by a rate change (kept out of the plan by its own mark) and never free again.
       // DEC-329 (owner 22 Dec 2026, "keep the nights free"): a FREE night covered by an in-force complimentary record is re-posted FREE: Rs 0.00, no GST, the memo = the NEW rate, on the folio that held it.
       if(wasFree&&csNightOn(x,l.date)){
         x.lines.push({id:nl,label:csNightLabel(l.date),amount:0,date:l.date,kind:'room',taxBps:0,memo:c.rate,folio:fol??SF_PRIMARY});

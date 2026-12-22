@@ -4,6 +4,7 @@
 import type {Approval,Booking,Line,Receipt,State} from '../types';
 import {addMinutes} from '../money';
 import {sfIsSplit,SF_PRIMARY} from './folio-split'; // F8D-LOW (L2)
+import {ppCheckoutOpenOk,ppCheckoutOpenText} from './paper-invoice'; // DEC-334
 
 /** Payment tenders accepted by PAYMENT (SCR-09). Company credit is applied only via an approved request at checkout. */
 /** LEGACY (MA-3): seed of the front-desk payment methods; read mnyNames(s,'frontdesk') (money masters). */
@@ -79,14 +80,16 @@ export function folioCompanyCreditState(s:State,b:Booking,balance:number):{state
   return {state:'none'};
 }
 /** Reasons a checkout would be refused right now, in the order CHECKOUT checks them (preview only; the command decides). */
-export function folioCheckoutBlockers(s:State,b:Booking,t:{balance:number;deposit:number}){
+export function folioCheckoutBlockers(s:State,b:Booking,t:{balance:number;deposit:number;total?:number},paper=false){
   const out:string[]=[];
   if(b.status!=='In house')return ['This stay is not in house.'];
   const n=folioNights(b);
   const missing:string[]=[];for(let d=b.arrival;d<b.departure;d=new Date(Date.parse(d+'T12:00:00Z')+86400000).toISOString().slice(0,10))if(!b.lines.some(l=>l.kind==='room'&&l.date===d))missing.push(d);
   if(missing.length)out.push(`Room nights not yet posted: ${missing.join(', ')} (${n.posted} of ${n.agreed} posted by the night audit).`);
+  if(paper&&t.balance!==0&&t.total!==undefined){if(!ppCheckoutOpenOk(t.total,t.balance))out.push(ppCheckoutOpenText(t.total,t.balance));} // DEC-334: a paper check-out takes the exact figure or the whole-rupee figure, the words say what to collect or refund
+  else{
   if(t.balance>0&&folioCompanyCreditState(s,b,t.balance).state!=='approved')out.push('Balance due — settle it, or use an approved company credit for exactly the balance.');
-  if(t.balance<0)out.push('Credit balance — refund the excess receipt first.');
+  if(t.balance<0)out.push('Credit balance — refund the excess receipt first.');}
   if(t.deposit>0)out.push('Refundable deposit still held — return it first.');
   if(s.approvals.some(a=>a.booking===b.id&&a.status==='Pending'&&!folioApprovalExpired(s,a)))out.push('A request on this folio is pending approval.');
   return out;

@@ -186,8 +186,13 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
     private async Task<string> PostRoundOffAsync(ICommandTransaction tx, CommandContext ctx, long folioId, string no, long paperTotal, long hccTotal, DateOnly date, CancellationToken c)
     {
         var r = paperTotal - hccTotal;
-        if (r == 0) return string.Empty;
         var figures = FolioStatement.Compute(await billing.LinesAsync(tx, folioId, c).ConfigureAwait(false), await billing.ReceiptsAsync(tx, folioId, c).ConfigureAwait(false));
+        if (r == 0)
+        {
+            // DEC-334: the paper total equals HCC's figure: nothing to round, so nothing may be open
+            if (figures.Balance.Value != 0) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.RoundSettle, $"{Rules.RoundSettleText} Paper {Rules.Money(paperTotal)}, folio {Rules.Money(hccTotal)}, received {Rules.Money(hccTotal - figures.Balance.Value)}.");
+            return string.Empty;
+        }
         if (figures.Balance.Value == 0) return $" · folio settled at HCC's figure: no round-off line (paper differs by {Rules.Money(r)})";
         if (figures.Balance.Value != -r) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.RoundSettle, $"{Rules.RoundSettleText} Paper {Rules.Money(paperTotal)}, folio {Rules.Money(hccTotal)}, received {Rules.Money(hccTotal - figures.Balance.Value)}.");
         var line = new NewCharge(folioId, ChargeKind.Correction, date, $"{Rules.RoundOffLabel} {no}", new Paise(r), 0, Paise.Zero, null, null, ctx.PrincipalId, Now, ExplicitFolio: true);
@@ -197,15 +202,15 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
     }
 
     /// <summary>DEC-332: a rejected entry withdraws its round-off line (a reversal of the same words).</summary>
-    private async Task ReverseRoundOffAsync(ICommandTransaction tx, CommandContext ctx, long folioId, string no, CancellationToken c)
+    private async Task ReverseRoundOffAsync(ICommandTransaction tx, CommandContext ctx, long folioId, string no, DateOnly businessDate, CancellationToken c)
     {
         var lines = await billing.LinesAsync(tx, folioId, c).ConfigureAwait(false);
         var reversed = lines.Where(l => l.ReversesChargeId is not null).Select(l => l.ReversesChargeId!.Value).ToHashSet();
         foreach (var l in lines.Where(l => l.ReversesChargeId is null && l.Label == $"{Rules.RoundOffLabel} {no}" && !reversed.Contains(l.ChargeId)))
         {
-            var rev = new NewCharge(folioId, ChargeKind.Correction, l.ServiceDate, $"Reversal · {l.Label}", -l.Amount, 0, Paise.Zero, l.ChargeId, null, ctx.PrincipalId, Now, ExplicitFolio: true);
+            var rev = new NewCharge(folioId, ChargeKind.Correction, businessDate, $"Reversal · {l.Label}", -l.Amount, 0, Paise.Zero, l.ChargeId, null, ctx.PrincipalId, Now, ExplicitFolio: true);
             var id = await billing.InsertChargeAsync(tx, rev, c).ConfigureAwait(false);
-            await tx.PublishAsync("ChargePosted", folioId, new { folioId, chargeId = id, kind = "correction", serviceDate = l.ServiceDate, amountPaise = rev.Amount.Value, taxPaise = 0L }, c).ConfigureAwait(false);
+            await tx.PublishAsync("ChargePosted", folioId, new { folioId, chargeId = id, kind = "correction", serviceDate = businessDate, amountPaise = rev.Amount.Value, taxPaise = 0L }, c).ConfigureAwait(false);
         }
     }
 
@@ -271,12 +276,12 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
         var reason = Rules.CleanReason(req.Reason);
         return await runner.RunAsync(ctx with { Operation = OpReject }, req, async (tx, c) =>
         {
-            await BusinessDateAsync(tx, ctx.PropertyId, c).ConfigureAwait(false);
+            var bd = await BusinessDateAsync(tx, ctx.PropertyId, c).ConfigureAwait(false); // R7-5: the reversal is dated the business date, as in the prototype
             var f = await billing.LockFolioAsync(tx, req.FolioId, c).ConfigureAwait(false);
             if (f is null || f.PropertyId != ctx.PropertyId) throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
             var row = await store.ForFolioAsync(tx, ctx.PropertyId, req.FolioId, c).ConfigureAwait(false);
             if (row is not { Status: Rules.Pending }) throw Rules.Refuse(HccErrorCode.INVALID_TRANSITION, Rules.NotFound, Rules.NotFoundText);
-            await ReverseRoundOffAsync(tx, ctx, req.FolioId, row.InvoiceNo!, c).ConfigureAwait(false); // DEC-332
+            await ReverseRoundOffAsync(tx, ctx, req.FolioId, row.InvoiceNo!, bd, c).ConfigureAwait(false); // DEC-332
             await store.ResetToNeededAsync(tx, row.PaperId, row.PaperDate!.Value, c).ConfigureAwait(false);
             await tx.AuditAsync("PAPER_INVOICE_REJECTED", "folio:" + N(req.FolioId), $"{row.InvoiceNo} rejected: {reason} · the number is free again; the stay still needs its paper invoice", c).ConfigureAwait(false);
             return new PaperAckResult("Rejected");

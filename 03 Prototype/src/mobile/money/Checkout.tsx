@@ -27,7 +27,7 @@ export function MmCheckout({id}:{id?:string}){
   if(!b)return <Empty title="This record is unavailable"/>;
   const split=sfIsSplit(b); // F8-SF-UI: a split stay settles every folio on one sheet
   const sh=split?sfSettleSheet(s,b):undefined;
-  const t=totals(b),c=split?{items:[{id:'nights',label:'All folios settled',ok:sh!.rows.every(r=>r.status==='settled'||r.status==='company-credit'||r.status==='guest-credit'),detail:`${sh!.rows.length} folios · outstanding ${money(sh!.balance)}`},{id:'deposit',label:'Deposit returned',ok:sh!.deposit===0,detail:sh!.deposit===0?'No deposit held':'Deposit still held — return it first'},{id:'blockers',label:'Nothing else blocking',ok:sh!.clear,detail:sh!.blockers[0]??'Clear'}],clear:sh!.clear,blockers:sh!.blockers}:mmCheckoutChecklist(s,b);
+  const t=totals(b),c=split?{items:[{id:'nights',label:'All folios settled',ok:sh!.rows.every(r=>r.status==='settled'||r.status==='company-credit'||r.status==='guest-credit'),detail:`${sh!.rows.length} folios · outstanding ${money(sh!.balance)}`},{id:'deposit',label:'Deposit returned',ok:sh!.deposit===0,detail:sh!.deposit===0?'No deposit held':'Deposit still held — return it first'},{id:'blockers',label:'Nothing else blocking',ok:sh!.clear,detail:sh!.blockers[0]??'Clear'}],clear:sh!.clear,blockers:sh!.blockers}:mmCheckoutChecklist(s,b,paperBox.on);
   const canCheckout=permission('checkout');
   return <><div className="modal-heading"><div className="eyebrow">{bookingRef(b)} · ROOM {b.room}</div><h2>Checkout</h2><p>Review {b.guest}’s folio before releasing Room {b.room}.</p></div>
     <section className="mm-card mm-checklist" aria-label="Checkout checklist">

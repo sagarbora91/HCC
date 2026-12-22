@@ -215,7 +215,7 @@ export function CheckoutModal({id}:{id:string}){
   if(!b)return <Missing/>;
   const split=sfIsSplit(b); // F8-SF-UI: a split stay settles every folio on one sheet
   const paper=paperBox.on;
-  const t=totals(b),n=folioNights(b),blockers=split?sfSettleSheet(s,b).blockers:folioCheckoutBlockers(s,b,t);
+  const t=totals(b),n=folioNights(b),blockers=split?sfSettleSheet(s,b).blockers:folioCheckoutBlockers(s,b,t,paper);
   const pending=folioApprovalsFor(s,b.id).filter(a=>folioApprovalStatus(s,a)==='Pending');
   return <><div className="modal-heading"><h2>Ready to say goodbye?</h2><p>Review {b.guest}’s folio before releasing Room {b.room}.</p></div>
     <div className="summary-list co-summary"><div><span>Room nights posted / agreed</span><strong>{n.posted} of {n.agreed}</strong></div><div><span>Total charges including GST</span><strong>{money(t.total)}</strong></div><div><span>Net payments</span><strong>{money(t.paid)}</strong></div><div><span>Outstanding balance</span><strong>{money(t.balance)}</strong></div><div><span>Deposit to return</span><strong>{money(t.deposit)}</strong></div><div><span>Pending approvals</span><strong>{pending.length?pending.map(a=>a.id).join(', '):'None'}</strong></div></div>
@@ -230,7 +230,7 @@ export function CheckoutModal({id}:{id:string}){
     </div></div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Review folio</button>
       {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button className="btn subtle" disabled={busy} onClick={()=>open(sfOpen(b,'payment',sfDepositFolio(b)))}>{split?'Return deposit':'Settle / return deposit'}</button>}
-      <button className="btn primary" disabled={busy} onClick={()=>run(checkoutCommand(b.id,{ota:ota.on,paper,split}),paper?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>{paper?'Check out on paper':'Confirm checkout'} <ArrowRight size={16}/></button></div></>;
+      <button className="btn primary" disabled={busy||(paper&&blockers.length>0)} onClick={()=>run(checkoutCommand(b.id,{ota:ota.on,paper,split}),paper?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>{paper?'Check out on paper':'Confirm checkout'} <ArrowRight size={16}/></button></div></>;
 }
 export function InvoiceModal({id}:{id:string}){
   const {b:b0,s,booking,modal}=useBooking(id);

@@ -124,6 +124,14 @@ export function ppParse(prefix:string,no:string):{fy:string;seq:number}|undefine
 export const ppFyLabelOfCode=(code:string)=>`20${code.slice(0,2)}-${code.slice(2,4)}`;
 
 /** Slabs of a folio as HCC computes them: per live line, tax half away from zero, SGST = half toward zero, CGST the rest (gstLineSplit); per slab (bps) and in total. */
+/** DEC-334 (proposed, fix round 8): a paper check-out may leave an open balance `b` (charges minus payments, paise) on a folio of HCC total `h` only when b is 0, or when the money received (h - b) is a whole rupee amount
+ *  AND |b| <= 0.50: then b is exactly the round-off of a legal paper total. Anything else is refused at the desk. One pure rule: handler, dialogs and tests use it. */
+export const ppCheckoutOpenOk=(h:number,b:number):boolean=>b===0||((h-b)%100===0&&Math.abs(b)<=PAPER_ROUND_MAX);
+/** The desk's words for a refused open balance, in rupees: what to collect or refund. */
+export function ppCheckoutOpenText(h:number,b:number):string{
+  const fix=b>0?`collect ${money(b)} more (HCC's figure ${money(h)})`:`refund ${money(-b)} (HCC's figure ${money(h)})`;
+  return `For a paper check-out the guest pays HCC's figure ${money(h)} exactly, or the whole rupee within 0.50 of it. Received ${money(h-b)}: ${fix}, or settle to the nearest whole rupee.`;
+}
 /** DEC-332: the label of the round-off line posted when a paper bill is entered; its reversal (reject) carries the same words. */
 export const PAPER_ROUNDOFF_LABEL='Round-off · paper invoice';
 export function ppHccFigures(b:Booking):PaperInvoice['hcc']{

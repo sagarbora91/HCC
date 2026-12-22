@@ -132,8 +132,8 @@ export function ppBuild(k:Kit,x:Booking,raw:unknown,mode:'checkout'|'standalone'
  *  (balance 0) gets no line (the cash was HCC's figure; the paper carries the rounding alone). Any other balance is refused: the payment does not fit the paper bill. Returns the words for the result line. */
 export function ppPostRoundOff(k:Kit,x:Booking,p:PaperInvoice):string{
   const r=p.total-p.hcc.total;
-  if(r===0)return '';
   const bal=totals(x).balance;
+  if(r===0){if(bal!==0)ppFail('VALIDATION','PAPER_ROUND_SETTLE',`${PAPER_TEXT.PAPER_ROUND_SETTLE} Paper ${money(p.total)}, folio ${money(p.hcc.total)}, received ${money(p.hcc.total-bal)}.`);return '';} // DEC-334: the paper total equals HCC's figure: nothing to round, so nothing may be open
   if(bal===0)return ` · the folio was settled at HCC's figure ${money(p.hcc.total)}: no round-off line (the paper total ${money(p.total)} differs by ${money(r)})`;
   if(bal!==-r)ppFail('VALIDATION','PAPER_ROUND_SETTLE',`${PAPER_TEXT.PAPER_ROUND_SETTLE} Paper ${money(p.total)}, folio ${money(p.hcc.total)}, received ${money(p.hcc.total-bal)}.`);
   x.lines.push({id:k.id('line'),label:`${PAPER_ROUNDOFF_LABEL} ${p.no}`,amount:r,date:k.s.date,kind:'adjustment',taxBps:0,roundOff:true,...(x.folios?.length?{folio:SF_PRIMARY}:{})});

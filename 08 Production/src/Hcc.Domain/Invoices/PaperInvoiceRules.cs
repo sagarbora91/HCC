@@ -62,6 +62,17 @@ public static partial class PaperInvoiceRules
     /// <summary>DEC-332 (owner 22 Dec 2026): the round-off line posted on the folio when a paper bill is entered; the words are the same as the prototype's PAPER_ROUNDOFF_LABEL. Its reversal (reject) carries them after "Reversal · ".</summary>
     public const string RoundOffLabel = "Round-off · paper invoice";
 
+    /// <summary>DEC-334 (proposed, fix round 8): a paper check-out may leave an open balance <paramref name="balancePaise"/> (charges minus payments) on a folio of HCC total <paramref name="hccTotalPaise"/> only when it is 0, or when the money
+    /// received (total minus balance) is a whole rupee amount AND the balance is at most 0.50 either way: then it is exactly the round-off of a legal paper total. Twin: prototype ppCheckoutOpenOk.</summary>
+    public static bool CheckoutOpenOk(long hccTotalPaise, long balancePaise) => balancePaise == 0 || ((hccTotalPaise - balancePaise) % 100 == 0 && Math.Abs(balancePaise) <= RoundMaxPaise);
+
+    /// <summary>The desk's words for a refused open balance, in rupees: what to collect or refund (twin of ppCheckoutOpenText).</summary>
+    public static string CheckoutOpenText(long hccTotalPaise, long balancePaise)
+    {
+        var fix = balancePaise > 0 ? $"collect {Money(balancePaise)} more (HCC's figure {Money(hccTotalPaise)})" : $"refund {Money(-balancePaise)} (HCC's figure {Money(hccTotalPaise)})";
+        return $"For a paper check-out the guest pays HCC's figure {Money(hccTotalPaise)} exactly, or the whole rupee within 0.50 of it. Received {Money(hccTotalPaise - balancePaise)}: {fix}, or settle to the nearest whole rupee.";
+    }
+
     public static bool IsRoundOffLabel(string? label) => label is not null && label.Contains(RoundOffLabel, StringComparison.Ordinal);
 
     public const string RoundSettleText = "The money received does not fit the paper bill: the folio must be paid exactly at the paper total (or exactly at HCC's figure). Correct the payment, or refund the difference, then enter the bill.";
