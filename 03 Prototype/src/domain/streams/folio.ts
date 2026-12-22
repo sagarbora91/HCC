@@ -79,14 +79,23 @@ export function folioCompanyCreditState(s:State,b:Booking,balance:number):{state
   if(approved)return {state:approved.amount===balance&&approved.version===b.version?'approved':'stale',approval:approved};
   return {state:'none'};
 }
+/** R8-1: what settles an open balance at check-out before the paper rule is looked at, exactly as the CHECKOUT command does (handlers/folio.ts: approved company credit for exactly this balance and folio version, OTA credit when
+ *  the dialog ticked it, an approved guest credit for exactly this balance and version). undefined = none of them. */
+export function folioCreditSettles(s:State,b:Booking,balance:number,ota=false):'company'|'ota'|'guest'|undefined{
+  if(balance<=0)return undefined;
+  if(folioCompanyCreditState(s,b,balance).state==='approved')return 'company';
+  if(ota)return 'ota';
+  if(s.approvals.some(a=>a.booking===b.id&&a.kind==='guest-credit'&&a.status==='Approved'&&!folioApprovalExpired(s,a)&&a.amount===balance&&a.version===b.version))return 'guest';
+  return undefined;
+}
 /** Reasons a checkout would be refused right now, in the order CHECKOUT checks them (preview only; the command decides). */
-export function folioCheckoutBlockers(s:State,b:Booking,t:{balance:number;deposit:number;total?:number},paper=false){
+export function folioCheckoutBlockers(s:State,b:Booking,t:{balance:number;deposit:number;total?:number},paper=false,ota=false){
   const out:string[]=[];
   if(b.status!=='In house')return ['This stay is not in house.'];
   const n=folioNights(b);
   const missing:string[]=[];for(let d=b.arrival;d<b.departure;d=new Date(Date.parse(d+'T12:00:00Z')+86400000).toISOString().slice(0,10))if(!b.lines.some(l=>l.kind==='room'&&l.date===d))missing.push(d);
   if(missing.length)out.push(`Room nights not yet posted: ${missing.join(', ')} (${n.posted} of ${n.agreed} posted by the night audit).`);
-  if(paper&&t.balance!==0&&t.total!==undefined){if(!ppCheckoutOpenOk(t.total,t.balance))out.push(ppCheckoutOpenText(t.total,t.balance));} // DEC-334: a paper check-out takes the exact figure or the whole-rupee figure, the words say what to collect or refund
+  if(paper&&t.balance!==0&&t.total!==undefined){if(!folioCreditSettles(s,b,t.balance,ota)&&!ppCheckoutOpenOk(t.total,t.balance))out.push(ppCheckoutOpenText(t.total,t.balance));} // DEC-334: a paper check-out takes the exact figure or the whole-rupee figure, the words say what to collect or refund
   else{
   if(t.balance>0&&folioCompanyCreditState(s,b,t.balance).state!=='approved')out.push('Balance due — settle it, or use an approved company credit for exactly the balance.');
   if(t.balance<0)out.push('Credit balance — refund the excess receipt first.');}

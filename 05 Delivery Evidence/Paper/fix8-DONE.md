@@ -44,3 +44,13 @@ Run through the lock, committed and pushed before the long runs; temp files on E
 - No browser or emulator run this round (dialog logic tested through `folioCheckoutBlockers` / `mmCheckoutChecklist`, the Confirm `disabled` expression read, not clicked).
 - Server words print plain rupees ("collect 0.50 more", the existing `Rules.Money` form); the prototype prints "₹0.50" (the app's money format).
 - Owner/CA points unchanged: DEC-334 proposed; ledger 4910 (R7-6).
+
+## R8-1 (prototype screens only; command and server unchanged)
+
+Fault (from `fix8-CHECK.md`): with the paper box ticked, `folioCheckoutBlockers` used only the DEC-334 rule and skipped what the CHECKOUT command settles first (approved company credit, OTA credit, guest credit), so the phone never cleared and the desktop Confirm stayed disabled.
+
+Fix: new pure helper `folioCreditSettles(s,b,balance,ota)` (`domain/streams/folio.ts`) = exactly the command's order for a balance above 0: approved company credit for this balance and folio version, else OTA credit when the dialog ticked it, else an approved guest credit for this balance and version. With the paper box ticked `folioCheckoutBlockers(…, paper, ota)` adds the DEC-334 words only when none of them settles the balance; `mmCheckoutChecklist(s,b,paper,ota)` takes the same and its balance detail now says "Approved company credit covers the balance" / "Paid by the channel: the balance moves to its receivable" / "Approved guest credit covers the balance". Both dialogs pass `ota.on`. Without the paper box nothing changes. Udhaar guest credit traced: the command runs it for any balance above 0 (`gcrCheckout`), so the helper treats an approved guest credit the same; its own refusals (a guest with no credit account) still come from the command.
+
+Tests (`sync-zz-pap-fix8.mjs`, +5, now 15): approved company credit (desktop and phone clear, command departs); pending, and approved-then-stale (a charge added) stay blocked; OTA ticked clear / not ticked blocked; 0.50 short in cash still blocked with the rupee words; one test runs the helper, the phone checklist and the real CHECKOUT command over 11 states (company approved / pending / none, whole folio exact / 0.50 short / 0.30 over, .40 paid below / unpaid, .80 paid .40 / next rupee) and requires them to agree.
+
+Run (temp on E:, label fix8): `tsc` clean; `sync-zz-pap-fix8` 15/15; the other files that call the helpers (`stream-mobile-money`, `sync-zz-pap-fix4`, `-fix6`, `-fix7`) 46/46. Not run: the full `npm test` (the gate runs it on the merged head), no browser. R8-2, R8-3, R8-4 untouched.

@@ -3,7 +3,7 @@
 // fields as the desktop dialogs (PaymentModal, CheckoutModal, ShiftCountForm, ExpenseModal). No React imports.
 import {ppCheckoutOpenOk,ppCheckoutOpenText} from '../../domain/streams/paper-invoice'; // DEC-334
 import type {State,Booking,Command} from '../../services/mock';
-import {totals,folioNights,folioCheckoutBlockers,folioCompanyCreditState,folioApprovalExpired,shiftDenominationTotal,SHIFT_DENOMINATIONS,addDays,mnyNames,mnyShortLabel,mnyMethod,mnyPick} from '../../services/mock';
+import {totals,folioNights,folioCheckoutBlockers,folioCreditSettles,folioCompanyCreditState,folioApprovalExpired,shiftDenominationTotal,SHIFT_DENOMINATIONS,addDays,mnyNames,mnyShortLabel,mnyMethod,mnyPick} from '../../services/mock';
 
 /** LEGACY (MA-3): the old fixed chips; the screens use mmTenders(s) (payment-methods master, front desk). */
 export const MM_TENDERS:{id:string;label:string}[]=[{id:'Cash',label:'Cash'},{id:'UPI',label:'UPI'},{id:'Card',label:'Card'},{id:'Bank transfer',label:'Bank'}];
@@ -61,19 +61,19 @@ export function mmBalanceHero(b:Booking){
 
 export type MmCheckItem={id:'nights'|'balance'|'deposit'|'requests';label:string;ok:boolean;detail:string};
 /** Checkout checklist (M11). Each item mirrors one CHECKOUT rule; the command remains the authority. */
-export function mmCheckoutChecklist(s:State,b:Booking,paper=false):{items:MmCheckItem[];clear:boolean;blockers:string[]}{
+export function mmCheckoutChecklist(s:State,b:Booking,paper=false,ota=false):{items:MmCheckItem[];clear:boolean;blockers:string[]}{
   const t=totals(b),n=folioNights(b);
   const missing:string[]=[];for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d))missing.push(d);
   const cc=folioCompanyCreditState(s,b,t.balance);
   const pending=s.approvals.filter(a=>a.booking===b.id&&a.status==='Pending'&&!folioApprovalExpired(s,a));
   const items:MmCheckItem[]=[
     {id:'nights',label:'Room nights posted',ok:!missing.length,detail:`${n.posted} of ${n.agreed} agreed${missing.length?` · missing ${missing.join(', ')}`:''}`},
-    {id:'balance',label:'Balance settled',ok:t.balance===0||(t.balance>0&&cc.state==='approved')||(paper&&ppCheckoutOpenOk(t.total,t.balance)),
-      detail:t.balance===0?'₹0 outstanding':paper?(ppCheckoutOpenOk(t.total,t.balance)?'Settled for a paper bill: the rounding is posted when the bill is entered':ppCheckoutOpenText(t.total,t.balance)):t.balance>0?(cc.state==='approved'?'Approved company credit covers the balance':'Balance due — record a payment'):'Credit balance — refund the excess receipt first'},
+    {id:'balance',label:'Balance settled',ok:t.balance===0||(t.balance>0&&cc.state==='approved')||(paper&&(ppCheckoutOpenOk(t.total,t.balance)||!!folioCreditSettles(s,b,t.balance,ota))),
+      detail:t.balance===0?'₹0 outstanding':paper&&t.balance>0&&cc.state==='approved'?'Approved company credit covers the balance':paper&&folioCreditSettles(s,b,t.balance,ota)==='ota'?'Paid by the channel: the balance moves to its receivable':paper&&folioCreditSettles(s,b,t.balance,ota)==='guest'?'Approved guest credit covers the balance':paper?(ppCheckoutOpenOk(t.total,t.balance)?'Settled for a paper bill: the rounding is posted when the bill is entered':ppCheckoutOpenText(t.total,t.balance)):t.balance>0?(cc.state==='approved'?'Approved company credit covers the balance':'Balance due — record a payment'):'Credit balance — refund the excess receipt first'},
     {id:'deposit',label:'Deposit returned',ok:t.deposit===0,detail:t.deposit===0?'No deposit held':'Deposit still held — return it first'},
     {id:'requests',label:'No pending requests',ok:!pending.length,detail:pending.length?`${pending.length} pending: ${pending.map(a=>a.id).join(', ')}`:'Nothing awaiting approval'},
   ];
-  const blockers=folioCheckoutBlockers(s,b,t,paper);
+  const blockers=folioCheckoutBlockers(s,b,t,paper,ota);
   return {items,clear:b.status==='In house'&&!blockers.length&&items.every(i=>i.ok),blockers};
 }
 /** CHECKOUT command (same key form as the desktop CheckoutModal, so a retry on either device is not duplicated). */
