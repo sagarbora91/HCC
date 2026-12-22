@@ -10,6 +10,10 @@
 :root .m-shell .m-demo-pill{min-width:48px;justify-content:center}                                      /* T-11: 33 x 48 */
 :root .m-shell .display-toggle button{min-height:48px}                                                  /* Appearance: Auto / Desktop / Mobile were 44 */
 
+/* T-9: Reports (phone) footer: Print / Export Excel / Export CSV wrap onto a second row at larger text instead of running past the screen edge; no button shrinks below its text. */
+:root .m-shell .ma-footer-actions{flex-wrap:wrap}
+:root .m-shell .ma-footer-actions .btn{flex:1 1 auto;min-width:max-content;min-height:48px}
+
 /* ── Touch screens with the desktop shell (tablets, 600 px and up) ─────────────────────────────────────────────────────────────────────────── */
 @media screen and (pointer:coarse) and (min-width:600px){
   :root .app-shell .search-btn,:root .app-shell .crumbs button,:root .app-shell .btn.small-btn,:root .app-shell .text-btn,
