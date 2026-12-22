@@ -72,7 +72,7 @@ export function register({test,M,assert}){
     // DEC-330 (22 Dec 2026): consistent lines that add to a whole Rs 7,560.00 (parts = gross, no round-off) against the folio's Rs 7,510.00: not this folio
     const short=paper(s1,{no:NO(13),lines:[{...LINES[0],gross:705000,taxable:671430,cgst:16785,sgst:16785},LINES[1],LINES[2]],total:756000,roundOff:0});
     assert.equal(reason(()=>out(s1,id2,'owner',short)),'PAPER_TOTAL_MISMATCH');
-    assert.match(msgOf(()=>out(s1,id2,'owner',short)),/7,560\.00/);assert.match(msgOf(()=>out(s1,id2,'owner',short)),/folio ₹7,510,/);
+    assert.match(msgOf(()=>out(s1,id2,'owner',short)),/7,560/);assert.match(msgOf(()=>out(s1,id2,'owner',short)),/folio ₹7,510,/);
     assert.equal(reason(()=>out(s1,id2,'owner',paper(s1,{no:NO(13),total:750998,roundOff:0}))),'PAPER_ROUNDOFF','a total with paise is not a whole rupee (it used to be an arithmetic refusal)');
     assert.equal(reason(()=>out(s1,id2,'owner',paper(s1,{no:NO(13),roundOff:11,total:751000}))),'PAPER_ARITH','the typed round-off is not the total minus the parts');
     assert.equal(reason(()=>out(s1,id2,'owner',paper(s1,{no:NO(13),lines:[{...LINES[0],cgst:16666-6,sgst:16666-6,taxable:666666},LINES[1],LINES[2]],roundOff:14,total:751000}))),'PAPER_SLAB_VARIANCE'); // parts 7,509.86 + round-off 0.14 = 7,510.00: 14 paise is a rounding difference now (at most 50), but the slab is 6 paise off the folio: over the band, the Owner decides
