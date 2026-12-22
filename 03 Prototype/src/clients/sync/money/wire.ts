@@ -2,6 +2,7 @@
 // prototype's state shapes. No I/O here (sync/money.ts does the reads and commands). Money stays integer paise; GST is NEVER recomputed:
 // every line keeps the server's posted taxBps snapshot, and folioFromServer refuses a folio whose posted tax or totals the prototype's own
 // selectors (lineTax / totals) would show differently.
+import {PAPER_ROUNDOFF_LABEL} from '../../../domain/streams/paper-invoice'; // DEC-332
 import type {Booking,Line,Receipt,Approval,CompRecord} from '../../../services/mock';
 import {totals,lineTax} from '../../../services/mock';
 import type {ShiftRecord} from '../../../domain/streams/closing';
@@ -65,6 +66,7 @@ export function lineFromServer(l:SrvFolioLine):Line{
   const kind=LINE_KIND[l.kind];if(!kind)throw new HccClientError('PROTOCOL',`Unknown folio line kind ${l.kind}.`);
   const out:Line={id:protoId(l.chargeId),label:l.label,amount:paise(l.amountPaise,'amountPaise'),date:isoDate(l.serviceDate,'serviceDate'),kind,taxBps:l.taxBps};
   if(l.reversesChargeId!=null)out.reversalOf=protoId(l.reversesChargeId);
+  if(kind==='adjustment'&&l.label.includes(PAPER_ROUNDOFF_LABEL))out.roundOff=true; // DEC-332: the paper round-off line (and its reversal) is no revenue and no part of HCC's paper figures
   if(l.movedToChargeId!=null)out.movedTo=protoId(l.movedToChargeId); // SF2B-MOVE
   if(l.movedFromChargeId!=null)out.movedFrom=protoId(l.movedFromChargeId);
   if(l.nightRestOfChargeId!=null)out.nightRestOf=protoId(l.nightRestOfChargeId); // SF2B-CAP: a rest line adds money, not a night

@@ -30,7 +30,7 @@ public sealed class BillingStayFolioPort(IBillingStore store, BillingService bil
         ArgumentNullException.ThrowIfNull(tx);
         ArgumentNullException.ThrowIfNull(check);
         var caller = new Caller(tx.Context.PropertyId, tx.Context.PrincipalId);
-        return billing.SettleForCheckoutAsync(tx, caller, check.FolioId, check.Arrival, check.Departure, check.CompanyCreditApprovalId, ct);
+        return billing.SettleForCheckoutAsync(tx, caller, check.FolioId, check.Arrival, check.Departure, check.CompanyCreditApprovalId, ct, check.PaperBill);
     }
 }
 

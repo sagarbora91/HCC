@@ -13,14 +13,15 @@ import {accLockOf} from '../../../domain/streams/accounting';
 import {accMonthLocked} from '../../../domain/streams/accounting-gst';
 import {accYearLockedOn} from '../../../domain/streams/accounting-year';
 import {closingReopened} from '../../../domain/streams/closing';
-import {sfIsSplit} from '../../../domain/streams/folio-split';
+import {sfIsSplit,SF_PRIMARY} from '../../../domain/streams/folio-split';
+import {totals} from '../../../domain/selectors';
 import {fdmFyCode,fdmAllocate} from '../../../domain/streams/frontdesk-master';
 import {gstinProblem} from '../../../domain/gstin';
 import {money} from '../../../domain/money';
 import {mnyMethodFor,mnyIsDrawer} from '../../../domain/streams/money-master';
 import {accCashGuard} from '../../../domain/streams/accounting-guards';
 import {SHIFT_MANAGER_DIFF_LIMIT} from '../../../domain/streams/closing';
-import {PAPER_TEXT,PAPER_RECEIPT_RE,ppNormReceipt,ppClockDate,ppOpenOutage,ppInOutage,ppOutageBlockers,ppReceipts,type PaperOutage,type PaperShift,PAPER_MAX_LINES,PAPER_GST_BPS,PAPER_ROUND_MAX,ppTotalAgrees,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
+import {PAPER_TEXT,PAPER_RECEIPT_RE,ppNormReceipt,ppClockDate,ppOpenOutage,ppInOutage,ppOutageBlockers,ppReceipts,type PaperOutage,type PaperShift,PAPER_MAX_LINES,PAPER_GST_BPS,PAPER_ROUND_MAX,ppTotalAgrees,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,PAPER_ROUNDOFF_LABEL,ppPaperSlabs,ppVariance,ppOverBand,
   type PaperCode,type PaperInvoice,type PaperLine,type PaperRecipient} from '../../../domain/streams/paper-invoice';
 
 export function ppFail(code:ErrorCode,reason:PaperCode,msg?:string,extra?:Record<string,unknown>):never{throw Object.assign(new HccError(code,msg??PAPER_TEXT[reason]),{details:{reason,...extra}});}
@@ -126,6 +127,29 @@ export function ppBuild(k:Kit,x:Booking,raw:unknown,mode:'checkout'|'standalone'
   void uid;
   return {no,date,time:/^\d{2}:\d{2}$/.test(txt(o.time))?txt(o.time):'',copy,recipient,lines,roundOff,total,status:'Pending',enteredBy:k.uid,enteredAt:s.clock,hcc,variance,overBand,...(varianceReason?{varianceReason}:{})};
 }
+/** DEC-332 (owner 22 Dec 2026): the round-off (paper total minus HCC's exact figure, at most 0.50 either way) is posted as a folio line of its own (kind adjustment, no GST, flagged roundOff) so the folio equals the paper total.
+ *  Only when the money received fits: the folio balance before the line is exactly -(round-off) (the guest paid the paper total: the line brings it to zero). A folio already settled at HCC's exact figure
+ *  (balance 0) gets no line (the cash was HCC's figure; the paper carries the rounding alone). Any other balance is refused: the payment does not fit the paper bill. Returns the words for the result line. */
+export function ppPostRoundOff(k:Kit,x:Booking,p:PaperInvoice):string{
+  const r=p.total-p.hcc.total;
+  if(r===0)return '';
+  const bal=totals(x).balance;
+  if(bal===0)return ` · the folio was settled at HCC's figure ${money(p.hcc.total)}: no round-off line (the paper total ${money(p.total)} differs by ${money(r)})`;
+  if(bal!==-r)ppFail('VALIDATION','PAPER_ROUND_SETTLE',`${PAPER_TEXT.PAPER_ROUND_SETTLE} Paper ${money(p.total)}, folio ${money(p.hcc.total)}, received ${money(p.hcc.total-bal)}.`);
+  x.lines.push({id:k.id('line'),label:`${PAPER_ROUNDOFF_LABEL} ${p.no}`,amount:r,date:k.s.date,kind:'adjustment',taxBps:0,roundOff:true,...(x.folios?.length?{folio:SF_PRIMARY}:{})});
+  return ` · round-off ${money(r)} posted on the folio (no GST)`;
+}
+/** DEC-332, CHECKOUT {paper}: before the folio is judged settled, a guest who paid the paper total (not HCC's exact figure) leaves the balance at -(round-off); the line brings it to zero. Anything else is left to the check-out's own settlement rules. */
+export function ppRoundOffAtCheckout(k:Kit,x:Booking):void{
+  if(!k.cmd.paper||sfIsSplit(x))return;
+  const p=ppBuild(k,x,k.cmd.paper,'checkout'),r=p.total-p.hcc.total;
+  if(r!==0&&totals(x).balance===-r)ppPostRoundOff(k,x,p);
+}
+/** DEC-332: a rejected entry withdraws its round-off line (a reversal of the same words), so the stay's money is as before the entry. */
+function ppReverseRoundOff(k:Kit,x:Booking,no:string):void{
+  for(const l of x.lines.filter(y=>y.roundOff&&!y.reversalOf&&y.label===`${PAPER_ROUNDOFF_LABEL} ${no}`&&!x.lines.some(r=>r.reversalOf===y.id)))
+    x.lines.push({id:k.id('reversal'),label:`Reversal · ${l.label}`,amount:-l.amount,date:k.s.date,kind:'adjustment',taxBps:0,roundOff:true,reversalOf:l.id,...(x.folios?.length?{folio:SF_PRIMARY}:{})});
+}
 /** The role that may confirm this entry now (null = fine): Manager or Owner, not the person who entered it; a slab variance beyond the band only the Owner. */
 function confirmRefusal(s:State,uid:string,p:PaperInvoice,sameStep:boolean):PaperCode|null{
   if(!ppConfirms(s,uid))return 'PAPER_APPROVER';
@@ -149,7 +173,7 @@ const bandNote=(p:PaperInvoice)=>{const v=p.variance.filter(x=>x.taxable||x.cgst
 /** CHECKOUT {paper:{…}}: enters the paper invoice instead of numbering a system one. CHECKOUT {paperNeeded:true}: the stay checks out and waits for its paper invoice. The caller has settled the folio and set the status. */
 export function ppEnterInCheckout(k:Kit,x:Booking):string{
   const {s,cmd}=k;
-  if(cmd.paper){const p=ppBuild(k,x,cmd.paper,'checkout');return ' · '+settle(k,x,p,true)+bandNote(p);}
+  if(cmd.paper){const p=ppBuild(k,x,cmd.paper,'checkout');return ' · '+settle(k,x,p,true)+bandNote(p)+(x.lines.some(l=>l.roundOff&&!l.reversalOf&&l.label===`${PAPER_ROUNDOFF_LABEL} ${p.no}`)?` · round-off ${money(p.total-p.hcc.total)} posted on the folio (no GST)`:'');}
   if(sfIsSplit(x))ppFail('INVALID_TRANSITION','PAPER_SPLIT_V1');
   needOutage(s,s.date); // audit S1: marking a stay "checked out on paper" needs an open outage once one is on record
   x.paperInvoiceNeeded=s.date;
@@ -160,7 +184,8 @@ const ENTER:Handler=k=>{
   const {cmd,req,b,open}=k;
   req('billing');const x=b();open();
   const p=ppBuild(k,x,cmd.paper??cmd,'standalone');
-  const r=settle(k,x,p,true);
+  const note=ppPostRoundOff(k,x,p); // DEC-332
+  const r=settle(k,x,p,true)+note;
   x.version++;
   return `${x.id} · ${r}${bandNote(p)}`;
 };
@@ -186,6 +211,7 @@ const REJECT:Handler=k=>{
   const p=x.paperInvoice;
   if(!p||p.status!=='Pending')ppFail('INVALID_TRANSITION','PAPER_NOT_FOUND');
   const reason=reasonOf(cmd.reason);
+  ppReverseRoundOff(k,x,p.no); // DEC-332
   delete x.paperInvoice;x.paperInvoiceNeeded=p.date;x.version++; // the number is free again; the stay needs a (corrected) paper invoice, never a system number
   ppSlice(s).log.push({no:p.no,action:'rejected',by:uid,at:s.clock,reason});
   return `${x.id} · paper invoice ${p.no} rejected (${reason}) · the number is free again; the stay still needs its invoice`;

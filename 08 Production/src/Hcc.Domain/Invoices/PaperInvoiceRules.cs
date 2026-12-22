@@ -42,7 +42,7 @@ public static partial class PaperInvoiceRules
 
     // Reason codes (details.reason): the same as the prototype's PAPER_CODES.
     public const string NoFormat = "PAPER_NO_FORMAT", NoDuplicate = "PAPER_NO_DUPLICATE", NoCancelled = "PAPER_NO_CANCELLED", NoRange = "PAPER_NO_RANGE", NoFy = "PAPER_NO_FY",
-        NotGenerated = "MAN_NOT_GENERATED", DateAhead = "PAPER_DATE_AHEAD", DateStay = "PAPER_DATE_STAY", MonthLocked = "PAPER_MONTH_LOCKED", TotalMismatch = "PAPER_TOTAL_MISMATCH",
+        NotGenerated = "MAN_NOT_GENERATED", DateAhead = "PAPER_DATE_AHEAD", DateStay = "PAPER_DATE_STAY", MonthLocked = "PAPER_MONTH_LOCKED", TotalMismatch = "PAPER_TOTAL_MISMATCH", RoundSettle = "PAPER_ROUND_SETTLE",
         SlabVariance = "PAPER_SLAB_VARIANCE", RoundOff = "PAPER_ROUNDOFF", Arith = "PAPER_ARITH", Gstin = "PAPER_GSTIN", SplitV1 = "PAPER_SPLIT_V1", PendingCode = "PAPER_PENDING",
         Approver = "PAPER_APPROVER", Reason = "PAPER_REASON", Status = "PAPER_STATUS", NotFound = "PAPER_NOT_FOUND", NeedsInvoice = "PAPER_NEEDS_INVOICE", Lines = "PAPER_LINES", Book = "PAPER_BOOK",
         CnV1 = "PAPER_CN_V1", NoNotCancelled = "PAPER_NO_NOT_CANCELLED";
@@ -59,6 +59,13 @@ public static partial class PaperInvoiceRules
     public const string DateAheadText = "The paper invoice is dated after the business date. Close the earlier days first, then enter it.";
     public const string DateStayText = "The paper invoice date is not the day the guest left. A bill is issued at check-out, so the date must be the departure day.";
     public const string MonthLockedText = "The invoice date is in a locked accounting day, GST month or financial year. The Owner unlocks it first, then enter the invoice.";
+    /// <summary>DEC-332 (owner 22 Dec 2026): the round-off line posted on the folio when a paper bill is entered; the words are the same as the prototype's PAPER_ROUNDOFF_LABEL. Its reversal (reject) carries them after "Reversal · ".</summary>
+    public const string RoundOffLabel = "Round-off · paper invoice";
+
+    public static bool IsRoundOffLabel(string? label) => label is not null && label.Contains(RoundOffLabel, StringComparison.Ordinal);
+
+    public const string RoundSettleText = "The money received does not fit the paper bill: the folio must be paid exactly at the paper total (or exactly at HCC's figure). Correct the payment, or refund the difference, then enter the bill.";
+
     public const string TotalMismatchText = "The paper total is not the folio total rounded to the nearest rupee. Correct the folio (a missing voucher, the rate) or the figures you typed; an issued paper bill is never edited.";
     public const string SlabVarianceText = "The paper figures differ from the folio by more than the rounding band in a rate slab. Write the reason; the Owner decides.";
     public const string RoundOffText = "The total on the paper must be the lines rounded to the nearest whole rupee: a whole-rupee amount and at most 0.50 away from the lines.";

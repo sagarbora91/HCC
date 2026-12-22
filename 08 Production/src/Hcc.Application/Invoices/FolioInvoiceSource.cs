@@ -34,7 +34,12 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
 
     public Task LockAsync(ICommandTransaction tx, int propertyId, long sourceId, CancellationToken ct) => LockFolioAsync(tx, propertyId, sourceId, ct);
 
-    public async Task<InvoiceSourceDocument> LoadForIssueAsync(ICommandTransaction tx, int propertyId, long sourceId, CancellationToken ct)
+    public Task<InvoiceSourceDocument> LoadForIssueAsync(ICommandTransaction tx, int propertyId, long sourceId, CancellationToken ct) => LoadAsync(tx, propertyId, sourceId, 0, ct);
+
+    /// <summary>DEC-332: the folio of a paper check-out as a document: the balance may differ from zero by up to the round-off limit (the paper bill's round-off line has not been posted yet).</summary>
+    public Task<InvoiceSourceDocument> LoadForPaperAsync(ICommandTransaction tx, int propertyId, long sourceId, CancellationToken ct) => LoadAsync(tx, propertyId, sourceId, Hcc.Domain.Invoices.PaperInvoiceRules.RoundMaxPaise, ct);
+
+    private async Task<InvoiceSourceDocument> LoadAsync(ICommandTransaction tx, int propertyId, long sourceId, long balanceTolerancePaise, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(tx);
         var f = await LockFolioAsync(tx, propertyId, sourceId, ct).ConfigureAwait(false);
@@ -45,12 +50,13 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
         if (lines.Count > 0 && !SplitFolioRules.FolioHasLiveLine(lines.Select(l => l.ChargeId), new HashSet<long>(await billing.MovedAwayChargeIdsAsync(tx, f.FolioId, ct).ConfigureAwait(false))))
             throw new HccException(HccErrorCode.INVALID_TRANSITION, "There is nothing to invoice on this folio.");
         var figures = FolioStatement.Compute(lines, await billing.ReceiptsAsync(tx, f.FolioId, ct).ConfigureAwait(false));
-        if (figures.Balance != Paise.Zero) throw new HccException(HccErrorCode.INVALID_TRANSITION, "Settle the folio exactly before issuing the tax invoice.");
+        if (Math.Abs(figures.Balance.Value) > balanceTolerancePaise) throw new HccException(HccErrorCode.INVALID_TRANSITION, "Settle the folio exactly before issuing the tax invoice.");
         var party = await store.FolioPartyAsync(tx, f.FolioId, ct).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
         var source = new List<SourceLine>(lines.Count);
         var moves = await billing.ChargeMovesAsync(tx, f.FolioId, ct).ConfigureAwait(false); // SF3-A1: "Moved to / from folio X" under a moved line
         foreach (var l in lines)
         {
+            if (Hcc.Domain.Invoices.PaperInvoiceRules.IsRoundOffLabel(l.Label)) continue; // DEC-332: the paper round-off line (and its reversal) is no invoice line: the paper figures carry it
             var snap = await gst.FindAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
             var category = snap?.Category ?? (l.Kind is ChargeKind.Room or ChargeKind.Discount ? GstCategory.Room : GstCategories.OfLabel(l.Label));
             var description = l.Kind == ChargeKind.Room && party.RoomNo is { } room ? $"{l.Label} · Room {room}" : l.Label;
