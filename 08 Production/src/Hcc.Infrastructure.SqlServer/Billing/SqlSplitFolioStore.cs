@@ -277,6 +277,13 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task<long> MemoTotalAsync(ICommandTransaction tx, IReadOnlyList<long> chargeIds, CancellationToken ct)
+    {
+        if (chargeIds.Count == 0) return 0;
+        await using var cmd = Sql(tx).Command("SELECT ISNULL(SUM(memo_paise), 0) FROM bill.charge_memo WHERE charge_id IN (" + string.Join(",", chargeIds.Select(x => x.ToString(CultureInfo.InvariantCulture))) + ");");
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+    }
+
     public async Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("SELECT to_folio_id, also_charge_ids FROM bill.charge_move_request WHERE approval_id = @a;");

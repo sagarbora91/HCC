@@ -69,6 +69,9 @@ public interface ISplitFolioStore
     /// <summary>SRV1 gap C (DEC-321): a moved complimentary night keeps its memo: copies the bill.charge_memo row (value and record) of the original to the new line (append-only: an insert, the original's row stays). No row on the original = nothing to copy.</summary>
     Task CopyChargeMemoAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct) => Task.CompletedTask;
 
+    /// <summary>SRV1 gap C: the memo value (bill.charge_memo) of these charges: a complimentary night is worth its memo when it is moved (the approval row needs an amount above zero, CK_approval_amount).</summary>
+    Task<long> MemoTotalAsync(ICommandTransaction tx, IReadOnlyList<long> chargeIds, CancellationToken ct) => Task.FromResult(0L);
+
     Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
     // /SF2B-MOVE
 
@@ -346,6 +349,8 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             var plan = await PlanAsync(tx, ctx.PropertyId, stay, ids, req.ToFolioSeq, req.Reason, c).ConfigureAwait(false);
             var first = plan.Lines[0].Line;
             var amount = new Paise(plan.Lines.Sum(x => Math.Abs(x.Line.Amount.Value)));
+            // SRV1 C: a free (complimentary) night is Rs 0 and the approval table refuses an amount of 0 (CK_approval_amount, a 503 before): the approval then carries the memo value, at least one paisa
+            if (amount.Value == 0) amount = new Paise(Math.Max(1, await split.MemoTotalAsync(tx, plan.Lines.Select(x => x.Line.ChargeId).ToList(), c).ConfigureAwait(false)));
             var now = Now;
             var header = await billing.LockFolioAsync(tx, plan.From.FolioId, c).ConfigureAwait(false) ?? throw new HccException(HccErrorCode.NOT_FOUND, "Folio not found.");
             var existing = await billing.ApprovalsForFolioAsync(tx, plan.From.FolioId, c).ConfigureAwait(false);
