@@ -352,7 +352,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
                 if (o is not null)
                 {
                     await gstSnapshots.RecordAsync(tx, new Hcc.Application.Tax.GstChargeSnapshot(reversalId, o.Category, o.Bps, o.Itc, -o.Tax, -o.Cgst, -o.Sgst, "Moved to folio " + plan.To.Letter + " · reversal of charge " + N(l.ChargeId)), ct).ConfigureAwait(false);
-                    await gstSnapshots.RecordAsync(tx, new Hcc.Application.Tax.GstChargeSnapshot(newId, o.Category, o.Bps, o.Itc, o.Tax, o.Cgst, o.Sgst, o.Rule), ct).ConfigureAwait(false);
+                    if (!charged) await gstSnapshots.RecordAsync(tx, new Hcc.Application.Tax.GstChargeSnapshot(newId, o.Category, o.Bps, o.Itc, o.Tax, o.Cgst, o.Sgst, o.Rule), ct).ConfigureAwait(false); // DEC-328: a charged night got its own snapshot above
                 }
             }
 
