@@ -235,7 +235,7 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
   });
   test(T+'DEC-329: a night not covered by the record is re-posted at the new rate as before (the record starts tomorrow)',()=>{
     const {s:s0,id}=stay(seed(),'106',{rate:300000,nights:2});
-    let s=execute(s0,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,from:addDays(s0.date,1)}); // tonight is paid, tomorrow is free
+    let s=execute(s0,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,scope:'next'}); // tonight is charged, tomorrow is free
     const night0=liveRoom(bk(s,id)).find(l=>l.date===s.date);assert.ok(night0&&night0.amount>0,'tonight was charged');
     s=execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:310000,scope:'today-next',reason:'Rate corrected'});
     const l0=liveRoom(bk(s,id)).find(l=>l.date===s.date);assert.equal(l0.amount,310000,'the night that is not covered is charged at the new rate');assert.equal(l0.memo,undefined);
