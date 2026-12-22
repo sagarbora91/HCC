@@ -109,6 +109,11 @@ Installed v31 over the v30 data, then `pm clear` (the data left by the v30 run a
 | B26 | Company credit and OTA credit, desktop dialog | PASS | HCC-1044 and HCC-1135: not blocked, departed, no system invoice |
 | S6 | Declare an outage | PASS | "Manual mode declared" |
 | S7 | Reception enters, Manager confirms | PASS | "Paper invoice confirmed" |
+| B3 | Move a free night: the question (desktop) | PASS | asked once the company folio is chosen, nothing selected, "Move charge" disabled with its reason |
+| B6 | Free night moved back to the guest folio | PASS | no question; moves at ₹0 (HCC-1153) |
+| B7 | Reception asks, Manager approves | **FAIL** | "Move requested…", amount ₹3,000 (the memo, not 0), after approval ₹0 on B, the folio's request list says "Keep the night free"; the Approvals page does not name the choice (D31-7) |
+| B9 | Cap above the rate (₹20,000, rate ₹3,000) | PASS | one ₹3,000 line on B at 5 %, nothing on A |
+| B13 | Stop the complimentary stay, then raise the rate | PASS | HCC-1173: the company's night keeps ₹3,000; the night the stop made chargeable is reversed and re-posted at ₹3,500 |
 
 ## Defects
 
@@ -120,6 +125,7 @@ Installed v31 over the v30 data, then `pm clear` (the data left by the v30 run a
 | D31-4 | S3 | Move dialog, capped company folio | "Charge the company · ₹2,500 plus GST … posted on folio B" although the cap sends only ₹1,500 to B. `ph-b8-move-cap` |
 | D31-5 | S4 | Phone sideways, paper invoice entry, keyboard open | The focused "Number on the paper" field is cut in half: field 99 to 147 px, visible height 127 px. `ph-a7-keyboard` |
 | D31-6 | S4 | Phone, Rate back-test, text 1.3 | The link "Rate settings are also in Master configuration" does not wrap and is cut at the right edge (ends at 453 px of 412). `ph-n2-backtest-13` |
+| D31-7 | S3 | Approvals page, a move of a complimentary night | The row and its detail show only "line-move", ₹3,000 and the reason: neither "Keep the night free" / "Charge the company" nor the folio. The Manager cannot tell from there whether ₹3,000 will be charged. Steps: as Reception move a free night to a company folio, "Keep the night free"; as Manager open Approvals. `tab-b7-approval`, `tab-b7-detail` |
 
 Observations (not counted):
 - Posted nights are labelled with an ISO date ("Room night · 2026-10-24"), the fixture night "23 Oct".
