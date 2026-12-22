@@ -70,14 +70,24 @@ Phone AVD `codex_api35_google` (412 x 842 css), one emulator, `-no-snapshot-save
 | B18 | Guest pays the rounded total, down and up | PASS | HCC-1041: round-off -₹0.18 without GST; HCC-1042: +₹0.18; both balances ₹0 |
 | B19 | Guest pays the exact figure | PASS | HCC-1043 (₹9,569.18): accepted, no round-off line, balance ₹0 |
 | B21 | Money received neither exact nor a whole rupee | PASS | "collect ₹0.28 more (HCC's figure ₹6,419.18), or settle to the nearest whole rupee"; button disabled. The "refund" wording was not produced |
+| B24 | Outage close and day-close blockers | PASS | "Paper invoice number not entered yet · room 201 · Arjun Kapoor" (and the other two), FO-23 day summary named; amounts in rupees |
 | B26 | Paper check-out with approved company credit, and with OTA credit (phone) | PASS | HCC-1044 "Approved company credit covers the balance"; HCC-1185 (fictional BookNest) "Paid by the channel: the balance moves to its receivable"; both departed, no system invoice |
 
-## C. Smoke rows run so far
+## C. Smoke rows (phone)
 
 | # | Check | Result | Notes |
 |---|---|---|---|
-| S6 | Declare an outage (phone) | PASS | "Manual mode declared", series `DEMO/2627/M` |
+| S1 | "Record payment" whole, 1.0 / 1.3 | PASS | 177 x 48 and 224 x 48 |
+| S2 | "Split bill" is a button | PASS | 87 x 48 |
+| S3 | Owner digest as cards | PASS | 1.0 / 1.3, no sideways scroll |
+| S4 | Paper tick box only when allowed | PASS | Owner, Manager, Reception: present on a plain stay, absent on a split stay; Cashier, Accountant, Housekeeper: absent. "No outage" not checked here |
+| S5 | Who reaches the paper page | PASS | five tabs for Owner, Manager, Reception; Cashier, Accountant, Housekeeper sent to Modules home |
+| S6 | Declare an outage | PASS | "Manual mode declared", series `DEMO/2627/M` |
+| S11 | Log and print | PASS | invoices listed, Android print sheet, Back closes it (no receipt, shift or cancelled number existed to list) |
 | S14 | Bottom bar at 1.3 | PASS | "Approve" whole |
+| N2 | Rate back-test, phone 1.3 | PASS | cards, no sideways scroll; see D31-6 |
+| N3 | No "Invalid Date" / "NaN" | PASS | 20 pages at 1.0 and 1.3, no sideways overflow |
+| G9 | Logcat (phone) | PASS | FATAL EXCEPTION 0, ANR 0; see the observation on "safe area CSS" |
 
 ## Defects
 
@@ -88,5 +98,8 @@ Phone AVD `codex_api35_google` (412 x 842 css), one emulator, `-no-snapshot-save
 | D31-3 | S3 (older than v31) | "this folio ₹…" company exposure | Counts complimentary nights not yet posted at the full rate (HCC-1046 shows ₹9,450 including the free 25 Oct) |
 | D31-4 | S3 | Move dialog, capped company folio | "Charge the company · ₹2,500 plus GST … posted on folio B" although the cap sends only ₹1,500 to B. `ph-b8-move-cap` |
 | D31-5 | S4 | Phone sideways, paper invoice entry, keyboard open | The focused "Number on the paper" field is cut in half: field 99 to 147 px, visible height 127 px. `ph-a7-keyboard` |
+| D31-6 | S4 | Phone, Rate back-test, text 1.3 | The link "Rate settings are also in Master configuration" does not wrap and is cut at the right edge (ends at 453 px of 412). `ph-n2-backtest-13` |
 
-Observation (not counted): posted nights are labelled with an ISO date ("Room night · 2026-10-24"), the fixture night "23 Oct".
+Observations (not counted):
+- Posted nights are labelled with an ISO date ("Room night · 2026-10-24"), the fixture night "23 Oct".
+- The phone log held 39 lines "Error injecting safe area CSS" after the G8 check, collected over the run with its rotations and text-size changes (each restarts the screen). G8 itself (first start) was clean. No visible effect was seen.
