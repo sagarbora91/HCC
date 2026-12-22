@@ -102,7 +102,7 @@ public sealed class Fix8PaperCheckoutRuleSqlTests
         await PayLaundryAsync(w, f, 40);
         var (msg, _) = await CheckoutFailsAsync(w, f);
         Assert.Contains("collect 0.40 more", msg, StringComparison.Ordinal);
-        await PayLaundryAsync(w, f, -20 - 40);                                   // up to the next rupee: 0.20 over
+        await w.H.PayAsync(f.FolioId, 60, "UPI", ct: Ct);                          // up to the next rupee: 0.20 over
         Assert.Equal(-20L, await BalanceAsync(w, f));
         await CheckoutAsync(w, f);
         Assert.Equal("Confirmed", (await Svc(w).EnterAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpEnter), Req(f, f.Total + 20, 20), Ct)).Value.Outcome);
