@@ -89,6 +89,27 @@ Phone AVD `codex_api35_google` (412 x 842 css), one emulator, `-no-snapshot-save
 | N3 | No "Invalid Date" / "NaN" | PASS | 20 pages at 1.0 and 1.3, no sideways overflow |
 | G9 | Logcat (phone) | PASS | FATAL EXCEPTION 0, ANR 0; see the observation on "safe area CSS" |
 
+## Tablet emulator (`hcc_tablet_api35`, 1280 x 744 unless stated)
+
+Installed v31 over the v30 data, then `pm clear` (the data left by the v30 run already had departed stays).
+
+| # | Check | Result | Notes |
+|---|---|---|---|
+| G7 | Install over v30 data | PASS | `versionCode=32 versionName=31`, first install date kept, Modules home, Owner |
+| A4 | Paper tick box on the desktop dialog, 1.0 / 1.3 | PASS | box 59 / 90 px, sentence inside, next item below; at 1.3 the company-account list shows "Choose an accour" (cut inside the closed list) |
+| A9 | Paper entry body in landscape | PASS | about 450 px at 1280; 231 px at 1023 x 544, text 1.3; no page scroll |
+| A16 | Paper page controls | PASS | tabs, sub-tabs, inputs, buttons at least 48 |
+| A17 | Other pages, 19 pages swept | PASS | none under 48 (only the 22 px tick glyph on Appearance, inside a 761 x 48 label) |
+| A18 | Layout | PASS | no sideways scroll, no page scroll |
+| A19 | 800 x 1224, text 1.3 | PASS | search 48 x 48, breadcrumb buttons at least 48 wide, no sideways scroll |
+| A20 | Dark and high contrast | PASS | 14 pages and the five paper tabs: no text below AA |
+| B14-B18 | Paper check-out and bill, rounding down and up (desktop) | PASS | HCC-1041 -₹0.18, HCC-1042 +₹0.18, balances ₹0 |
+| B20 | Reject a pending bill, enter again | PASS | round-off line reversed, balance ₹0.18 as before, number free; re-entry posts it once |
+| B22 | Desktop refusal words | PASS | "collect ₹0.28 more" and "refund ₹0.32"; button disabled |
+| B26 | Company credit and OTA credit, desktop dialog | PASS | HCC-1044 and HCC-1135: not blocked, departed, no system invoice |
+| S6 | Declare an outage | PASS | "Manual mode declared" |
+| S7 | Reception enters, Manager confirms | PASS | "Paper invoice confirmed" |
+
 ## Defects
 
 | ID | Severity | Where | What happens and steps |
