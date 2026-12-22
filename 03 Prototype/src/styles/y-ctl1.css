@@ -1,0 +1,32 @@
+/* CTL1 (Dec 2026): touch targets of 48 px outside the paper page (APK v30 report D30-3, D30-4, D29-T2 / D29-7 leftovers) and the demo pill (thm T-11).
+   Loaded by name order (readdir): before y-paper.css, y-scrfix.css and z-*.css. No text is shrunk and no colour is written; a desktop with a mouse
+   (pointer:fine) is unchanged — the touch rules sit in `pointer:coarse` media, the phone rules under `.m-shell` / `.modal.m-sheet`. */
+
+/* ── Phone shell (.m-shell, phone sheets): D30-3 ─────────────────────────────────────────────────────────────────────────────────────────────── */
+:root .m-shell .text-btn.mst-link,:root .modal.m-sheet .text-btn.mst-link{min-height:48px}           /* "Manage list…", "Payment methods…", "Bank accounts…" were 44 */
+:root .m-shell label.search,:root .modal.m-sheet label.search{min-height:48px;box-sizing:border-box;align-items:center}  /* Customers list search */
+:root .m-shell input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]):not([type=file]),
+:root .modal.m-sheet input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]):not([type=file]){min-height:48px;box-sizing:border-box}  /* search fields, "Reason" input */
+:root .m-shell .m-demo-pill{min-width:48px;justify-content:center}                                      /* T-11: 33 x 48 */
+:root .m-shell .display-toggle button{min-height:48px}                                                  /* Appearance: Auto / Desktop / Mobile were 44 */
+
+/* ── Touch screens with the desktop shell (tablets, 600 px and up) ─────────────────────────────────────────────────────────────────────────── */
+@media screen and (pointer:coarse) and (min-width:600px){
+  :root .app-shell .search-btn,:root .app-shell .crumbs button,:root .app-shell .btn.small-btn,:root .app-shell .text-btn,
+  :root .app-shell .filters button,:root .app-shell .display-toggle button{min-width:48px;min-height:48px}
+  :root .app-shell .fit-topbar .crumbs li>button,:root .app-shell .fit-topbar .crumbs li:not(:first-child){min-width:48px}   /* z-fit.css lets a crumb shrink to 0 (ellipsis); a touch crumb keeps 48 px */
+  :root .app-shell .pf-row-label label{display:inline-flex;align-items:center;min-height:48px}         /* the tick box of Appearance is switched by its label */
+}
+
+/* ── D30-4: tablet landscape (1024 px and up, coarse pointer): z-tabfix.css covers touch screens below 1024 px only, so the desktop shell shown on a ───
+   10-inch tablet in landscape kept 44 px (z-tablet.css "dense"). Same selectors and 48 px, `!important` as there. */
+@media screen and (pointer:coarse) and (min-width:1024px){
+  :root .app-shell button,:root .modal:not(.m-sheet) button,:root .app-shell .filters button,:root .app-shell .m-chips button,:root .app-shell .chips button,:root .app-shell .fit-tabs-bar [role=tab],
+  :root .app-shell input:not([type=checkbox]):not([type=radio]),:root .app-shell select,:root .app-shell textarea,
+  :root .modal:not(.m-sheet) input:not([type=checkbox]):not([type=radio]),:root .modal:not(.m-sheet) select,
+  :root .app-shell .guest-link,:root .app-shell .text-btn,:root .app-shell .icon-btn,:root .app-shell .crumbs button,
+  :root .modal:not(.m-sheet) .guest-link,:root .modal:not(.m-sheet) .text-btn,:root .modal:not(.m-sheet) .icon-btn{min-height:48px!important}
+  :root .app-shell .icon-btn,:root .modal:not(.m-sheet) .icon-btn{min-width:48px}
+  :root .app-shell label:has(>input[type=checkbox]),:root .app-shell label:has(>input[type=radio]),
+  :root .modal:not(.m-sheet) label:has(>input[type=checkbox]),:root .modal:not(.m-sheet) label:has(>input[type=radio]){min-height:48px;display:flex;align-items:center;gap:10px}
+}
