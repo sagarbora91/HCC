@@ -43,8 +43,10 @@
 .paper-steps .btn,.paper-steps .text-btn{min-height:48px;min-width:48px}
 .paper-outs{display:flex;flex-direction:column;gap:8px;min-height:0}
 .paper-outs .paper-lines{max-height:none;flex:1;min-height:120px}
-.co-paper{display:flex;gap:10px;align-items:flex-start;min-height:48px;cursor:pointer;margin:0 0 10px}
-.co-paper input{width:24px;height:24px;flex:none;margin-top:2px}
+/* FIX5 D30-1: the label grows with its text (minimum 48 px). In the phone sheet (a flex column that scrolls) a fixed-min-height item was squeezed to 48 px by flex-shrink and the text ran over the note below: flex:none + height:auto. The tick box keeps a 48 px target (24 px box, 12 px around it) and the whole label is the tap area. */
+.co-paper{display:flex;gap:2px;align-items:flex-start;flex:none;height:auto;min-height:48px;box-sizing:border-box;cursor:pointer;margin:0 0 10px;padding-top:0;padding-bottom:0;overflow-wrap:anywhere}
+.co-paper input{width:24px;height:24px;flex:none;margin:12px}
+.co-paper>span{flex:1 1 0;min-width:0;padding:12px 0}
 .paper-form .btn,.paper-row .btn,.paper-row .text-btn,.paper-entry .text-btn{min-height:48px;min-width:48px}
 .m-shell .paper-page .fit-tabs-bar [role=tab],.m-shell .paper-page .fit-tabs-more-btn,.m-shell .paper-page .fit-tabs-pop>[role=menuitem],.m-shell .paper-page .text-btn{min-height:48px;min-width:48px}
 @media(max-width:899.98px){
@@ -103,4 +105,49 @@
   .m-shell .paper-page .paper-line-grid{gap:4px 8px}
   .m-shell .paper-page .paper-f{gap:2px}
   .m-shell .paper-page .paper-outs .paper-lines{min-height:56px}
+}
+
+/* FIX5 (APK v30 report) D30-2: a phone held sideways (height <= 500 px, any width: the APK shows the phone shell in every rotation). One thing at a time, the form takes the free height.
+   The crumbs and the bottom bar make room (the app bar stays and names the page, its back arrow and menu stay one tap away); the sub-screen buttons become a left rail; lists, the rail and a long
+   section scroll in their own box; the action bar (Cancel / Enter) stays on screen; text is never shrunk and every control keeps 48 px. Portrait, tablet and desktop are not touched. */
+@media (orientation:landscape) and (max-height:500px){
+  .m-shell:has(.paper-page){height:100vh;height:100dvh;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+  .m-shell:has(.paper-page)>.m-content{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+  .m-shell:has(.paper-page) .m-crumbs,.m-shell:has(.paper-page)>.m-tabbar{display:none}
+  .m-shell:has(.paper-page)>.m-content{padding-top:4px}
+  .m-shell .paper-page{display:flex;flex-direction:column;flex:1 1 0;height:auto;min-height:0}
+  .m-shell .paper-page>.fit-page-head{display:none}
+  .m-shell .paper-page .fit-page-body{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:row;gap:8px}
+  .m-shell .paper-page .paper-seg{flex:none;width:168px;flex-direction:column;flex-wrap:nowrap;overflow-y:auto;overflow-x:hidden;margin:0;min-height:0}
+  .m-shell .paper-page .paper-seg button{flex:none;text-align:left}
+  .m-shell .paper-page .fit-page-body>.fit-panel,.m-shell .paper-page .fit-page-body>.paper-entry,.m-shell .paper-page .fit-page-body>.fit-form,.m-shell .paper-page .fit-page-body>section{flex:1 1 0;min-width:0;min-height:0;margin:0}
+  .m-shell .paper-page .fit-panel{display:flex;flex-direction:column}
+  .m-shell .paper-page .fit-panel>.fit-panel-head{display:none}
+  .m-shell .paper-page .fit-panel-body{flex:1 1 auto;min-height:0;overflow:auto;padding:0 10px}
+  .m-shell .paper-page .paper-entry{display:flex;flex-direction:column;gap:4px}
+  .m-shell .paper-page .paper-entry-h{font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .m-shell .paper-page .fit-form{flex:1 1 0;min-height:0;display:grid;grid-template-columns:168px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:8px}
+  .m-shell .paper-page .fit-form-nav{min-height:0;overflow-y:auto}
+  .m-shell .paper-page .fit-form-nav ul{flex-direction:column;overflow:visible;flex-wrap:nowrap}
+  .m-shell .paper-page .fit-form-nav li{flex:none}
+  .m-shell .paper-page .fit-form-nav button{min-height:48px;min-width:48px}
+  .m-shell .paper-page .fit-form-actions .paper-foot{display:none}/* as in portrait: the note under the buttons is one tap away on the Outage tab and takes the form's height at 900 px and wider */
+  .m-shell .paper-page .fit-form-nav ul{flex-wrap:nowrap}
+  .m-shell .paper-page .fit-form-main{min-height:0}
+  .m-shell .paper-page .fit-form-body{padding:6px 10px;overflow:auto}
+  .m-shell .paper-page .fit-form-actions{flex:none;padding:6px 10px;gap:8px}
+  .m-shell .paper-page .paper-form{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));padding:0 0 4px;gap:4px 10px}
+  .m-shell .paper-page .paper-f{gap:0}
+  .m-shell .paper-page .paper-form .paper-f.wide{grid-column:span 2}
+  .m-shell .paper-page .fit-form-actions{padding-top:4px;padding-bottom:4px}
+  .m-shell .paper-page .paper-outs{min-height:0}
+  .m-shell .paper-page .paper-outs .paper-lines{min-height:48px;max-height:none;flex:1 1 0}
+  .m-shell .paper-page .paper-steps{margin:0}
+  /* the invoice line and amount screens: Description + SAC + Qty + GST % on one row, the four amounts on one row */
+  .m-shell .paper-page .paper-line-grid{grid-template-columns:repeat(12,minmax(0,1fr));gap:4px 8px}
+  .m-shell .paper-page .paper-line-grid .paper-f{grid-column:span 3}
+  .m-shell .paper-page .paper-line-grid .paper-f.s2{grid-column:span 2}
+  .m-shell .paper-page .paper-line-grid .paper-f.s3{grid-column:span 3}
+  .m-shell .paper-page .paper-line-grid .paper-f.s6{grid-column:span 6}
+  .m-shell .paper-page .paper-line-grid .paper-f.wide{grid-column:1/-1}
 }
