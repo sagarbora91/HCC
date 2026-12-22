@@ -264,13 +264,13 @@ public sealed class Sf3CompStayTests
         await Wire.CommandAsync<StayRateChangeResult>(staff.Owner, "ChangeStayRate", new ChangeStayRateRequest(stay.StayId, newRate, null, null, "today-next", "Rate corrected (test)"), Ct);
 
         var onB = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{company.FolioId}", Ct);
-        var live = onB.Lines.Where(l => l.Kind == "room" && l.AmountPaise > 0 && l.MemoPaise is null).ToList();
+        var live = onB.Lines.Where(l => l.Kind == "room" && l.AmountPaise > 0 && l.MemoPaise is null && !l.Reversed).ToList();
         var charged = Assert.Single(live);                                         // charged at the new rate on folio B
         Assert.Equal(newRate, charged.AmountPaise);
         Assert.True(charged.TaxBps > 0 && charged.TaxPaise > 0);
         Assert.DoesNotContain(onB.Lines, l => l.Kind == "room" && l.AmountPaise == 0 && l.MemoPaise is not null && l.ReversesChargeId is null && l.ChargeId != night.ChargeId && l.ServiceDate == night.ServiceDate);
         // money: the stay's room money is the new rate once (nothing free, nothing lost)
-        Assert.Equal(newRate, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room'", Ct), CultureInfo.InvariantCulture));
+        Assert.Equal(newRate, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room' AND c.reversed_by_charge_id IS NULL", Ct), CultureInfo.InvariantCulture));
         const string liveSql = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";
         Assert.Equal(0L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, liveSql, booking.ReservationId), Ct));   // no live memo row: a sold night, not a complimentary one
     }
