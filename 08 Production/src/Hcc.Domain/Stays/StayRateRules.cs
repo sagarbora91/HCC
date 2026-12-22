@@ -12,7 +12,8 @@ public static class StayRateScopes
 }
 
 /// <summary>A posted room night of the folio (charge id, the night it bills, amount, whether it is already reversed).</summary>
-public sealed record StayRoomNight(long ChargeId, DateOnly Night, Paise Amount, bool Reversed);
+/// <summary><see cref="Free"/> (DEC-329): a posted complimentary night (Rs 0.00, covered by an in-force complimentary record); it re-posts too, but stays free.</summary>
+public sealed record StayRoomNight(long ChargeId, DateOnly Night, Paise Amount, bool Reversed, bool Free = false);
 
 /// <summary>A requested change: new nightly rate (before GST), adults, children, scope.</summary>
 public sealed record StayRateChangeInput(Paise Rate, int People, int Children, string Scope, string Reason);
@@ -110,7 +111,7 @@ public static class StayRateRules
     {
         ArgumentNullException.ThrowIfNull(nights);
         var from = EffectiveFrom(scope, businessDate, arrival, departure, closed);
-        return nights.Where(n => !n.Reversed && n.Amount.Value > 0 && n.Night >= from && n.Night < departure && !closed(n.Night)).OrderBy(n => n.Night).ToList();
+        return nights.Where(n => !n.Reversed && (n.Amount.Value > 0 || n.Free) && n.Night >= from && n.Night < departure && !closed(n.Night)).OrderBy(n => n.Night).ToList();
     }
 }
 

@@ -204,8 +204,15 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
         var touched = new HashSet<long>();
         var reversed = lines.Where(l => l.ReversesChargeId is not null).Select(l => l.ReversesChargeId!.Value).ToHashSet();
         var capNow = split is null ? null : await split.NightCapAsync(tx, s.ReservationId, c).ConfigureAwait(false); // SF2B-CAP: the per-night cap in force now
-        var nights = lines.Where(l => l.Kind == ChargeKind.Room && l.ReversesChargeId is null && l.NightRestOfChargeId is null) // SF2B-CAP: a capped night is planned once (its cap line); the rest line is reversed with it
-            .Select(l => new StayRoomNight(l.ChargeId, l.ServiceDate, l.Amount, reversed.Contains(l.ChargeId))).ToList();
+        var nights = new List<StayRoomNight>();
+        foreach (var l in lines.Where(l => l.Kind == ChargeKind.Room && l.ReversesChargeId is null && l.NightRestOfChargeId is null)) // SF2B-CAP: a capped night is planned once (its cap line); the rest line is reversed with it
+        {
+            // DEC-329: a posted Rs 0.00 night covered by an in-force complimentary record is planned too (it re-posts free)
+            var free = l.Amount.Value == 0 && complimentary is not null && !reversed.Contains(l.ChargeId)
+                && await complimentary.FreeNightRecordAsync(tx, s.ReservationId, l.ServiceDate, c).ConfigureAwait(false) is not null;
+            nights.Add(new StayRoomNight(l.ChargeId, l.ServiceDate, l.Amount, reversed.Contains(l.ChargeId), free));
+        }
+
         var from = StayRateRules.EffectiveFrom(input.Scope, bd, s.Arrival, s.Departure, Closed);
         var plan = StayRateRules.RepostPlan(nights, input.Scope, bd, s.Arrival, s.Departure, Closed);
         var now = Now;
