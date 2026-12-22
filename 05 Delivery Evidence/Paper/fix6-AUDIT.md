@@ -73,7 +73,7 @@ Verdict **FIX**: one S1 (money lost) and one S2 (a rule that blocks check-out). 
 
 ## What I ran
 - Through `tools/Invoke-Serialized.ps1`, label `fix6-audit`, in `03 Prototype`: `node tests/_one.mjs tests/sync-zz-pap-fix6.mjs <scratch probe>`. The 21 `[FIX6]` tests passed. Probe A (F6-1) and probe B (F6-2) printed the figures quoted above. The probe lives outside the repository and was not committed.
-- Server: see the last section of this file for the filtered `Hcc.Invoices.Tests` run.
+- Server, same lock, in `08 Production`: `dotnet test tests/Hcc.Invoices.Tests/Hcc.Invoices.Tests.csproj --filter FullyQualifiedName~Fix6PaperRulesTests`: 7 passed, 0 failed (the DEC-330 and F4-4 domain rules). No other server test project was run.
 
 ## What I did not check
 - No full `npm test`, no `tsc`, no build, no browser, emulator or APK.
