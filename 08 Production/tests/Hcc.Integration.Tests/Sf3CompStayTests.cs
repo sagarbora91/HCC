@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Hcc.Contracts;
 using Hcc.Contracts.Billing;
@@ -73,5 +74,46 @@ public sealed class Sf3CompStayTests
         var rev = await Wire.CommandAsync<StayComplimentaryResult>(staff.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(r.ReservationId, "guest will pay from tonight"), Ct);
         Assert.Equal("Applied", rev.Status);
         Assert.Equal(["set", "revoke"], (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{r.FolioA}", Ct)).Complimentary!.Select(x => x.Kind).ToArray());
+    }
+
+    /// <summary>
+    /// SRV1 gap C (DEC-321): a complimentary night moved to another folio (SF_LINE_MOVE / MoveFolioCharge: a reversal + an identical new line) keeps its memo on the new line, so the night is still complimentary
+    /// for the readers (memo rows of live lines: not reversing, not reversed), counted once, the money untouched; the original's memo row stays (append-only) and the folio read shows the memo on the moved line.
+    /// </summary>
+    [Fact]
+    public async Task SRV1_C_a_complimentary_night_moved_to_another_folio_keeps_its_memo_and_counts_once()
+    {
+        var fx = SfGoldenTests.Fixture();
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        await SfGoldenTests.RunAsync(s, staff, fx, checkout: false);
+        var room = await s.CountAsync("SELECT room_id FROM inv.room WHERE room_no = '202'", Ct);
+        var quote = await Wire.CommandAsync<QuoteResult>(staff.Reception, "QuoteStay", new QuoteStayRequest("2026-10-27", "2026-10-29", 1, 0, room), Ct);
+        var booking = await Wire.CommandAsync<ReservationResult>(staff.Reception, "CreateReservation", new CreateReservationRequest(quote.QuoteId, quote.Version, new GuestInput("Comp Move Guest (fictional)", "9800000303"), room), Ct);
+        var details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        await Wire.CommandAsync<RegisterGuestResult>(staff.Reception, "RegisterGuest", new RegisterGuestRequest(booking.ReservationId, details.Version,
+            new GuestDraftDto("Comp Move Guest (fictional)", "9800000303", Address: "6 Ganj Golai, Latur (fictional)", Nationality: "Indian", IdType: "Aadhaar", IdLast4: "1303")), Ct);
+        details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        var stay = await Wire.CommandAsync<CheckInResult>(staff.Reception, "CheckIn", new CheckInRequest(booking.ReservationId, details.Version), Ct);
+        var mark = await Wire.CommandAsync<StayComplimentaryResult>(staff.Reception, "MarkStayComplimentary", new MarkStayComplimentaryRequest(booking.ReservationId, "owner's guest"), Ct);
+        var apr = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == mark.ApprovalId);
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(apr.ApprovalId, true, "seen", apr.Version), Ct);
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, new DateOnly(2026, 10, 27)), Ct);
+        var night = Assert.Single((await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct)).Lines, l => l.Kind == "room");
+        var memo = night.MemoPaise!.Value;
+        Assert.True(memo > 0);
+
+        var guestB = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(booking.ReservationId, "guest", null, null, "Brother (fictional)", null, [], "Brother pays the night"), Ct);
+        Assert.Equal("Moved", (await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, guestB.Seq, "Brother pays the night"), Ct)).Status);
+
+        // the readers' own test of a live complimentary night: a memo row on a line that is neither a reversal nor reversed (SqlAnalyticsInputSource, MeasDaily, the Owner digest)
+        const string live = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";
+        Assert.Equal(1L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, live, booking.ReservationId), Ct));
+        Assert.Equal(memo, Convert.ToInt64(await s.ScalarAsync($"SELECT SUM(m.memo_paise) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL", Ct), CultureInfo.InvariantCulture));
+        Assert.Equal(2L, await s.CountAsync($"SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId}", Ct)); // the original's row stays (append-only), the new line's row is added
+        // the new line is on folio B, free, with the memo; the money did not move
+        var onB = Assert.Single((await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{guestB.FolioId}", Ct)).Lines, l => l.Kind == "room");
+        Assert.Equal((0L, 0, memo), (onB.AmountPaise, onB.TaxBps, onB.MemoPaise));
+        Assert.Equal(0L, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise + c.tax_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room'", Ct), CultureInfo.InvariantCulture));
     }
 }

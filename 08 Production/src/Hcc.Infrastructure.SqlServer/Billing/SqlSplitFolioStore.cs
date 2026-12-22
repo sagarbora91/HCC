@@ -269,6 +269,14 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task CopyChargeMemoAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct)
+    {
+        await using var cmd = Sql(tx).Command("INSERT bill.charge_memo(charge_id, memo_paise, record_id) SELECT @n, memo_paise, record_id FROM bill.charge_memo WHERE charge_id = @o AND NOT EXISTS (SELECT 1 FROM bill.charge_memo WHERE charge_id = @n);");
+        P(cmd, "@o", SqlDbType.BigInt, fromChargeId);
+        P(cmd, "@n", SqlDbType.BigInt, toChargeId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
     public async Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("SELECT to_folio_id, also_charge_ids FROM bill.charge_move_request WHERE approval_id = @a;");

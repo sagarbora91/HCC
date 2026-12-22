@@ -66,6 +66,9 @@ public interface ISplitFolioStore
     /// <summary>Copies the bill.charge_catalogue link (extra item / meal plan / discount reason, quantity) of the original to the new line.</summary>
     Task CopyChargeCatalogueAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
 
+    /// <summary>SRV1 gap C (DEC-321): a moved complimentary night keeps its memo: copies the bill.charge_memo row (value and record) of the original to the new line (append-only: an insert, the original's row stays). No row on the original = nothing to copy.</summary>
+    Task CopyChargeMemoAsync(ICommandTransaction tx, long fromChargeId, long toChargeId, CancellationToken ct) => Task.CompletedTask;
+
     Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct) => throw new NotSupportedException("Moving a charge needs the SQL split folio store.");
     // /SF2B-MOVE
 
@@ -303,6 +306,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             var newId = await billing.InsertChargeAsync(tx, copy, ct).ConfigureAwait(false);
             newIdOf[l.ChargeId] = newId;
             await split.CopyChargeCatalogueAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // the extra item / meal plan / quantity of the original
+            await split.CopyChargeMemoAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // SRV1 C: the memo value of a complimentary night (the reversal carries none: the readers skip reversed lines)
             if (gstSnapshots is not null)
             {
                 var o = await gstSnapshots.FindAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
