@@ -7,7 +7,7 @@
 // CHECKOUT {paper} / {paperNeeded} is mapped in frontdesk.ts (it never calls IssueInvoice). The server read side (Pending / Confirmed state on the stay) comes with the screens lane.
 import {HccClientError} from '../errors';
 import type {SyncArea,CommandCtx} from './types';
-import {PAPER_TEXT,PAPER_MAX_LINES,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_RECEIPT_RE,ppNormReceipt,type PaperState,type PaperOutage,type PaperStayState} from '../../domain/streams/paper-invoice';
+import {PAPER_TEXT,PAPER_MAX_LINES,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_RECEIPT_RE,ppNormReceipt,ppSplitServerBlockers,type PaperState,type PaperOutage,type PaperStayState} from '../../domain/streams/paper-invoice';
 
 const text=(v:unknown)=>String(v??'').trim();
 const folioOf=(c:CommandCtx)=>{const id=String(c.cmd.id??'');const f=c.ids.server('folio',id);if(f===undefined)throw new HccClientError('VALIDATION','This stay has no folio on the server yet. Refresh and try again.');return f;};
@@ -37,6 +37,7 @@ export function paperFromServer(stays:SrvPaperStay[],outages:SrvPaperOutage[]):P
   const outs:PaperOutage[]=outages.map(o=>({id:String(o.outageId),serial:o.serial,startDate:o.startDate,startTime:o.startTime,cause:o.cause,...(o.firstInvoiceNo?{firstInvoiceNo:o.firstInvoiceNo}:{}),...(o.firstReceiptNo?{firstReceiptNo:o.firstReceiptNo}:{}),
     ...(o.firstGrcNo?{firstGrcNo:o.firstGrcNo}:{}),declaredBy:String(o.declaredBy),declaredAt:'',status:o.status,...(o.restoredDate?{restoredDate:o.restoredDate}:{}),...(o.restoredTime?{restoredTime:o.restoredTime}:{}),
     days:o.days.map(d=>({date:d.date,invoiceCount:d.invoiceCount,invoiceTotal:d.invoiceTotalPaise,collections:d.collectionsPaise})),
+    serverGaps:o.gaps??[],serverBlockers:ppSplitServerBlockers(o.blockers??[]), // N2
     ...(o.closeReason?{closeReason:o.closeReason}:{}),...(o.closedBy!==null?{closedBy:String(o.closedBy)}:{}),...(o.countersignedBy!==null?{countersignedBy:String(o.countersignedBy)}:{})}));
   return {books:[],cancelled:[],log:[],outages:outs,shifts:[],stays:by};
 }

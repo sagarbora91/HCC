@@ -88,7 +88,9 @@ export type PaperDay={date:string;invoiceCount:number;invoiceTotal:number;collec
 /** CC-01 / CC-03: one outage of the software. Open (declared) → Restored (HCC is back, re-entry runs) → Closed (every paper document entered or cancelled, gaps explained, day totals agree). */
 export type PaperOutage={id:string;serial:number;startDate:string;startTime:string;cause:string;firstInvoiceNo?:string;firstReceiptNo?:string;firstGrcNo?:string;declaredBy:string;declaredAt:string;
   status:'Open'|'Restored'|'Closed';restoredDate?:string;restoredTime?:string;restoreNote?:string;restoredBy?:string;days:PaperDay[];
-  closedBy?:string;closedAt?:string;closeReason?:string;countersignedBy?:string;countersignedAt?:string};
+  closedBy?:string;closedAt?:string;closeReason?:string;countersignedBy?:string;countersignedAt?:string;
+  /** N2 (server mode only): the server's own gap list and close blockers (the prototype's bookings carry no paper documents there, so the local rules would read "HCC 0" on every day). Hard = open items, totals = FO-23 differences. */
+  serverGaps?:string[];serverBlockers?:{hard:string[];totals:string[]}};
 /** FO-10: one cashier shift written on paper, entered as a CLOSED shift of its own (never the live till). */
 export type PaperShift={id:string;date:string;shift:'Morning'|'Evening'|'Night';from:string;to:string;cashier:string;opening:number;receiptNos:string[];paidOuts:{no:string;purpose:string;amount:number}[];
   handover:number;counted:number;expected:number;difference:number;differenceReason?:string;enteredBy:string;enteredAt:string};
@@ -193,6 +195,7 @@ const prefixSeq=(no:string)=>{const m=/^(.*)\/(\d{4})\/M(\d{4})$/.exec(no);retur
 export const ppCancelledOwn=(s:State,o:PaperOutage,c:PaperCancelled)=>{const nxt=ppNeighbours(s,o).next,at=c.at??'';return at>=o.declaredAt&&(!nxt||at<nxt.declaredAt);};
 /** Numbers between the first and the last number used (entered as an invoice or cancelled) that are neither: the desk must enter them or mark them cancelled before the outage closes. */
 export function ppGapList(s:State,o:PaperOutage):string[]{
+  if(o.serverGaps)return o.serverGaps; // N2: the server counted them
   const used=new Map<string,Set<number>>(); // "prefix/fy" -> seqs
   const put=(no?:string)=>{const p=no?prefixSeq(no):undefined;if(!p)return;const k=p.prefix+'/'+p.fy;(used.get(k)??used.set(k,new Set()).get(k)!).add(p.seq);};
   // fix round 3 M1: the range of an outage runs from its first number (or its lowest own number) to its highest own number; its own numbers are the invoices it owns and the numbers marked cancelled inside its window.
@@ -225,7 +228,10 @@ export function ppOutageLog(s:State,o:PaperOutage){
 }
 const eachDate=(from:string,to:string)=>{const out:string[]=[];for(let d=from,i=0;d<=to&&i<400;i++){out.push(d);const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+1);d=x.toISOString().slice(0,10);}return out;};
 /** What keeps an outage from closing (empty = it can close): open paper invoices, number gaps, cash receipts on no shift, missing or different FO-23 day totals. */
+/** The server's blockers: the FO-23 day-total differences have the shape "<date>: paper invoices …" / "<date>: paper collections …", everything else is a hard item. */
+export const ppSplitServerBlockers=(all:readonly string[]):{hard:string[];totals:string[]}=>({hard:all.filter(x=>!/^\d{4}-\d{2}-\d{2}: paper (invoices|collections) /.test(x)),totals:all.filter(x=>/^\d{4}-\d{2}-\d{2}: paper (invoices|collections) /.test(x))});
 export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:string[]}{
+  if(o.serverBlockers)return o.serverBlockers; // N2: in server mode the server's own answer, never the local rules over bookings that carry no paper documents
   const out:string[]=[],totals:string[]=[];
   for(const x of ppCloseBlockers(s))out.push(x.label);
   for(const g of ppGapList(s,o))out.push(`Paper number ${g} is neither entered nor marked cancelled`);

@@ -21,7 +21,8 @@ const paise=(v:string)=>Math.round(Number(v||0)*100);
 const userName=(s:ReturnType<typeof useHcc>['s'],id?:string)=>s.users.find(u=>u.id===id)?.name.split(' · ')[0]??id??'—';
 
 /** D29-9: the hotel's own manual series: its prefix, the financial year of the business date, "/M" (the demo hotel's is DEMO, the Hotel Parth's HPE). */
-const useSeries=()=>{const {s}=useHcc();const prefix=ppPrefix(s,s.date);return {prefix,head:`${prefix}/${fdmFyCode(s.date)}/${PAPER_MARKER}`,eg:(n:number)=>ppFormat(prefix,s.date,n)};};
+const useSeries=()=>{const {s}=useHcc();const at=ppOpenOutage(s)?.startDate??s.date; // F4-8: the financial year follows the outage start (an outage over 31 Mar -> 1 Apr keeps the year of the bills it started with)
+  const prefix=ppPrefix(s,at);return {prefix,head:`${prefix}/${fdmFyCode(at)}/${PAPER_MARKER}`,eg:(n:number)=>ppFormat(prefix,at,n)};};
 /** One sub-screen at a time on the phone and tablet: a task never scrolls (DEC-213), so a long form is cut into screens, each of which fits. */
 function Seg<T extends string>({value,onChange,opts,label}:{value:T;onChange:(v:T)=>void;opts:{id:T;label:string}[];label:string}){
   return <div className="paper-seg" role="group" aria-label={label}>{opts.map(o=><button key={o.id} type="button" className={o.id===value?'on':''} aria-pressed={o.id===value} onClick={()=>onChange(o.id)}>{o.label}</button>)}</div>;
@@ -124,7 +125,8 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
   const {s,run,busy}=useHcc();
   const ser=useSeries();
   const b=s.bookings.find(x=>x.id===id);
-  const [h,setH]=useState({no:'',date:b?.paperInvoiceNeeded??b?.departure??s.date,time:'',copy:'Original',name:b?.guest??'',gstin:'',roundOff:'0',total:'',reason:''});
+  const [h,setH]=useState({no:'',date:b?.paperInvoiceNeeded??s.paperX?.stays?.[b?.id??'']?.date??b?.departure??s.date, // F4-2: the day recorded at check-out (server mode: the Needed row's date)
+    time:'',copy:'Original',name:b?.guest??'',gstin:'',roundOff:'0',total:'',reason:''});
   const [lines,setLines]=useState<L[]>([blankLine()]);
   const [sec,setSec]=useState<Sec>('bill');
   const [cur,setCur]=useState(0);
