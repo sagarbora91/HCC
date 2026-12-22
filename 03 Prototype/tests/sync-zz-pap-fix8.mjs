@@ -7,9 +7,9 @@ export async function register({test,M,assert}){
   await mkdir('tests/.generated',{recursive:true});
   await writeFile('tests/.generated/pap-fix8-entry.ts',`
 import {ppCheckoutOpenOk,ppCheckoutOpenText} from '../../src/domain/streams/paper-invoice';
-import {folioCheckoutBlockers} from '../../src/domain/streams/folio';
+import {folioCheckoutBlockers,folioCreditSettles} from '../../src/domain/streams/folio';
 import {mmCheckoutChecklist} from '../../src/mobile/money/logic';
-export {ppCheckoutOpenOk,ppCheckoutOpenText,folioCheckoutBlockers,mmCheckoutChecklist};
+export {ppCheckoutOpenOk,ppCheckoutOpenText,folioCheckoutBlockers,folioCreditSettles,mmCheckoutChecklist};
 `);
   await build({entryPoints:['tests/.generated/pap-fix8-entry.ts'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/pap-fix8.mjs',logLevel:'error',jsx:'automatic',
     define:{'process.env.NODE_ENV':'"production"','process.env.HCC_BUILD':'"demo"'},loader:{'.css':'empty'},
@@ -166,5 +166,62 @@ export {ppCheckoutOpenOk,ppCheckoutOpenText,folioCheckoutBlockers,mmCheckoutChec
     const {s,id}=stay(seed(),'106');
     const t=execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:400000,scope:'today-next',reason:'Rate corrected'});
     assert.ok(liveRoom(bk(t,id)).every(l=>l.companyCharged===undefined));
+  });
+
+  // ───────────────────────── R8-1 · the screens refuse a paper check-out exactly when the command does ─────────────────────────
+  function companyStay(){
+    let s=execute(seed(),'owner',{type:'GRP_LIMIT_SET',company:'CO-3',limit:50000000});
+    s=execute(s,'reception',{type:'BOOK',guest:'Site Engineer (fictional)',room:'105',arrival:s.date,departure:addDays(s.date,1),people:1,company:{account:'CO-3'}});
+    const id=s.bookings.at(-1).id;
+    s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    return {s,id};
+  }
+  const requestCredit=(s,id)=>execute(s,'reception',{type:'COMPANY_CREDIT_REQUEST',id});
+  const approveLast=s=>execute(s,'manager',{type:'APPROVAL',id:s.approvals.at(-1).id,approve:true});
+  const stays=(s,id)=>bk(s,id);
+  /** What the screens say (paper box ticked) and what the command does, for one state. */
+  function both(s,id,{ota=false}={}){
+    const b=stays(s,id),t=totals(b);
+    const screen=X.folioCheckoutBlockers(s,b,t,true,ota),phone=X.mmCheckoutChecklist(s,b,true,ota);
+    let cmd='ok';try{execute(s,'reception',{type:'CHECKOUT',id,paperNeeded:true,...(ota?{otaCredit:true}:{})});}catch(e){cmd=e.message;}
+    return {screen,phone,cmd};
+  }
+  test(T+'R8-1: approved company credit for exactly the balance is no blocker with the paper box ticked (desktop and phone), and the command agrees',()=>{
+    let {s,id}=companyStay();s=approveLast(requestCredit(s,id));
+    const r=both(s,id);
+    assert.deepEqual(r.screen,[],'desktop: nothing blocks');assert.equal(r.phone.clear,true);
+    assert.equal(r.phone.items.find(i=>i.id==='balance').detail,'Approved company credit covers the balance');
+    assert.equal(r.cmd,'ok');
+    const done=execute(s,'reception',{type:'CHECKOUT',id,paperNeeded:true});assert.equal(bk(done,id).status,'Departed');assert.equal(totals(bk(done,id)).balance,0);
+  });
+  test(T+'R8-1: company credit still pending, or for another amount, stays a blocker (screens and command)',()=>{
+    let {s,id}=companyStay();const pend=requestCredit(s,id);
+    const p=both(pend,id);assert.ok(p.screen.length>0);assert.notEqual(p.cmd,'ok');assert.equal(p.phone.clear,false);
+    // approved, then the folio changes (amount and version no longer match)
+    let st=approveLast(pend);st=execute(st,'owner',{type:'CHARGE',id,label:'Laundry',amount:50000,gst:'laundry'});
+    const o=both(st,id);assert.ok(o.screen.some(x=>/collect|Balance due/.test(x)),o.screen.join('|'));assert.notEqual(o.cmd,'ok');assert.equal(o.phone.clear,false);
+  });
+  test(T+'R8-1: OTA credit ticked is no blocker, not ticked it is; the command agrees',()=>{
+    let s=seed();s=execute(s,'owner',{type:'BOOK',guest:'Flows Test (fictional)',room:'105',arrival:s.date,departure:addDays(s.date,2),people:2,source:'OTA',otaChannel:'BookNest'});
+    const id=s.bookings.at(-1).id;s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    const on=both(s,id,{ota:true}),off=both(s,id,{ota:false});
+    assert.deepEqual(on.screen,[]);assert.equal(on.phone.clear,true);assert.equal(on.cmd,'ok');assert.match(on.phone.items.find(i=>i.id==='balance').detail,/channel/);
+    assert.ok(off.screen.length>0);assert.notEqual(off.cmd,'ok');
+  });
+  test(T+'R8-1: 0.50 short in cash on a whole-rupee folio is still blocked with the rupee words; screens and command agree',()=>{
+    const {s,id,hcc}=unpaid(0);const t=pay(s,id,hcc.total-50);
+    const r=both(t,id);assert.ok(r.screen.some(x=>/collect ₹0\.50 more/.test(x)));assert.match(r.cmd,/collect ₹0\.50 more/);assert.equal(r.phone.clear,false);
+  });
+  test(T+'R8-1: the helper and the real CHECKOUT command agree over every case (they cannot drift apart)',()=>{
+    const cases=[];
+    {const {s,id}=companyStay();cases.push(['company approved',approveLast(requestCredit(s,id)),id,false]);cases.push(['company pending',requestCredit(s,id),id,false]);cases.push(['company none',s,id,false]);}
+    {const {s,id,hcc}=unpaid(0);cases.push(['paid exact',pay(s,id,hcc.total),id,false]);cases.push(['0.50 short',pay(s,id,hcc.total-50),id,false]);cases.push(['0.30 over',pay(s,id,hcc.total+30),id,false]);}
+    {const {s,id,hcc}=unpaid(40);cases.push(['.40 at rupee below',pay(s,id,hcc.total-40),id,false]);cases.push(['.40 unpaid',s,id,false]);}
+    {const {s,id,hcc}=unpaid(80);cases.push(['.80 paid .40',pay(s,id,hcc.total-40),id,false]);cases.push(['.80 next rupee',pay(s,id,hcc.total+20),id,false]);}
+    for(const [name,s,id,ota] of cases){
+      const r=both(s,id,{ota});
+      assert.equal(r.screen.length===0,r.cmd==='ok','screens and command disagree on: '+name+' · screen '+r.screen.join('|')+' · command '+r.cmd);
+      assert.equal(r.phone.clear,r.cmd==='ok','phone checklist disagrees on: '+name);
+    }
   });
 }
