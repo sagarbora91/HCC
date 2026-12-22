@@ -10,8 +10,14 @@ import {fdmFyCode,fdmFyLabel,fdmSeriesFor} from './frontdesk-master';
 import {mnyIsDrawer} from './money-master';
 import {money} from '../money';
 
-/** Paper figures differ from HCC's by at most this per slab and component (and the round-off line by this per slab) without the Owner (D1, CA's call; the Owner setting `paper.reconcile.bandPaise` lands with the screens lane). */
+/** Paper figures differ from HCC's by at most this per slab and component without the Owner (D1, CA's call; the Owner setting `paper.reconcile.bandPaise` lands with the screens lane). Since DEC-330 it no longer bounds the round-off line. */
 export const PAPER_BAND_PAISE=5;
+/** DEC-330 (owner 22 Dec 2026): the total on a paper bill is a whole rupee amount; the round-off line (total minus the lines) is at most this much either way (50 paise; exactly 50 may round up or down). */
+export const PAPER_ROUND_MAX=5000;
+/** F4-4: the GST rates the hotel's paper bills may carry, in hundredths of a percent. Server twin: PaperInvoiceRules.GstRates. */
+export const PAPER_GST_BPS=[0,500,1200,1800,2800] as const;
+/** DEC-330: the paper total agrees with the folio total when it is the folio total rounded to a whole rupee (at most PAPER_ROUND_MAX either way). */
+export const ppTotalAgrees=(folioTotal:number,paperTotal:number)=>Math.abs(paperTotal-folioTotal)<=PAPER_ROUND_MAX;
 /** The marker the press prints in front of the four digits of the manual series (FO-08: HPE/2627/M0001). */
 export const PAPER_MARKER='M';
 export const PAPER_DIGITS=4;
@@ -36,9 +42,9 @@ export const PAPER_TEXT:Record<PaperCode,string>={
   PAPER_DATE_AHEAD:'The paper invoice is dated after the business date. Close the earlier days first, then enter it.',
   PAPER_DATE_STAY:'The paper invoice date is not the day the guest left. A bill is issued at check-out, so the date must be the departure day.',
   PAPER_MONTH_LOCKED:'The invoice date is in a locked accounting day, GST month or financial year. The Owner unlocks it first, then enter the invoice.',
-  PAPER_TOTAL_MISMATCH:'The paper total is not the folio total. Correct the folio (a missing voucher, the rate) or the figures you typed; an issued paper bill is never edited.',
+  PAPER_TOTAL_MISMATCH:'The paper total is not the folio total rounded to the nearest rupee. Correct the folio (a missing voucher, the rate) or the figures you typed; an issued paper bill is never edited.',
   PAPER_SLAB_VARIANCE:'The paper figures differ from the folio by more than the rounding band in a rate slab. Write the reason; the Owner decides.',
-  PAPER_ROUNDOFF:'The round-off line on the paper invoice is larger than a rounding difference can be.',
+  PAPER_ROUNDOFF:'The total on the paper must be the lines rounded to the nearest whole rupee: a whole-rupee amount and at most 0.50 away from the lines.',
   PAPER_ARITH:'The lines you typed do not add up to the total written on the paper invoice.',
   PAPER_GSTIN:'The company GSTIN on the paper invoice is not a valid GSTIN. Check the number against the paper copy.',
   PAPER_SPLIT_V1:'This stay has more than one folio. Paper invoices of a split stay are not entered yet: keep the paper numbers in the bill remarks and ask the CA to reconcile.',

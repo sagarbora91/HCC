@@ -16,8 +16,17 @@ namespace Hcc.Domain.Invoices;
 /// </summary>
 public static partial class PaperInvoiceRules
 {
-    /// <summary>Paper figures differ from HCC's by at most this per slab and component (and the round-off line by this per slab) without the Owner (D1; the Owner setting lands with the screens lane).</summary>
+    /// <summary>Paper figures differ from HCC's by at most this per slab and component without the Owner (D1; the Owner setting lands with the screens lane). Since DEC-330 it no longer bounds the round-off line.</summary>
     public const long BandPaise = 5;
+
+    /// <summary>DEC-330 (owner 22 Dec 2026): the total on a paper bill is a whole rupee amount; the round-off line (total minus the lines) is at most 50 paise either way (exactly 50 may round up or down).</summary>
+    public const long RoundMaxPaise = 5000;
+
+    /// <summary>F4-4: the GST rates (basis points) a paper bill of this hotel may carry. Twin: the prototype's PAPER_GST_BPS.</summary>
+    public static readonly IReadOnlyList<int> GstRates = [0, 500, 1200, 1800, 2800];
+
+    /// <summary>DEC-330: the paper total agrees with the folio total when it is the folio total rounded to a whole rupee (at most 50 paise either way).</summary>
+    public static bool TotalAgrees(long folioTotal, long paperTotal) => Math.Abs(paperTotal - folioTotal) <= RoundMaxPaise;
 
     public const string Marker = "M";
 
@@ -50,9 +59,9 @@ public static partial class PaperInvoiceRules
     public const string DateAheadText = "The paper invoice is dated after the business date. Close the earlier days first, then enter it.";
     public const string DateStayText = "The paper invoice date is not the day the guest left. A bill is issued at check-out, so the date must be the departure day.";
     public const string MonthLockedText = "The invoice date is in a locked accounting day, GST month or financial year. The Owner unlocks it first, then enter the invoice.";
-    public const string TotalMismatchText = "The paper total is not the folio total. Correct the folio (a missing voucher, the rate) or the figures you typed; an issued paper bill is never edited.";
+    public const string TotalMismatchText = "The paper total is not the folio total rounded to the nearest rupee. Correct the folio (a missing voucher, the rate) or the figures you typed; an issued paper bill is never edited.";
     public const string SlabVarianceText = "The paper figures differ from the folio by more than the rounding band in a rate slab. Write the reason; the Owner decides.";
-    public const string RoundOffText = "The round-off line on the paper invoice is larger than a rounding difference can be.";
+    public const string RoundOffText = "The total on the paper must be the lines rounded to the nearest whole rupee: a whole-rupee amount and at most 0.50 away from the lines.";
     public const string ArithText = "The lines you typed do not add up to the total written on the paper invoice.";
     public const string GstinText = "The company GSTIN on the paper invoice is not a valid GSTIN. Check the number against the paper copy.";
     public const string SplitV1Text = "This stay has more than one folio. Paper invoices of a split stay are not entered yet: keep the paper numbers in the bill remarks and ask the CA to reconcile.";
@@ -208,7 +217,7 @@ public static partial class PaperInvoiceRules
             var l = lines[i];
             if (string.IsNullOrWhiteSpace(l.Desc)) throw LineRefusal(i, "Description", "type what the line is for.");
             if (l.Qty < 1) throw LineRefusal(i, "Qty", "type a whole number, 1 or more.");
-            if (l.Bps is < 0 or > 2800) throw LineRefusal(i, "GST %", "type the rate as a percent between 0 and 28 (for example 5).");
+            if (!GstRates.Contains(l.Bps)) throw LineRefusal(i, "GST %", "type one of the GST rates: 0, 5, 12, 18 or 28 (for example 5).");
             if (l.Gross is < 0 or > MaxAmountPaise) throw LineRefusal(i, "Amount incl. GST", AmountWhy);
             if (l.Taxable is < 0 or > MaxAmountPaise) throw LineRefusal(i, "Taxable", AmountWhy);
             if (l.Cgst is < 0 or > MaxAmountPaise) throw LineRefusal(i, "CGST", AmountWhy);
@@ -220,12 +229,19 @@ public static partial class PaperInvoiceRules
         var cgst = lines.Sum(l => l.Cgst);
         var sgst = lines.Sum(l => l.Sgst);
         if (total < 0) throw Refuse(HccErrorCode.VALIDATION, Arith, "Total on the paper: type the total of the bill in rupees.");
-        if (gross != total || taxable + cgst + sgst + roundOff != total)
-            throw Refuse(HccErrorCode.VALIDATION, Arith, $"{ArithText} Lines {Money(gross)}, parts {Money(taxable + cgst + sgst)} + round-off {Money(roundOff)}, written total {Money(total)}.");
+        // DEC-330 (owner 22 Dec 2026): the total is a whole rupee amount; the round-off line is the total minus the lines and is at most 0.50 either way (exactly 0.50 may round up or down)
+        if (total % 100 != 0)
+            throw Refuse(HccErrorCode.VALIDATION, RoundOff, $"Total on the paper: type a whole number of rupees, rounded to the nearest rupee (for example {Money((long)Math.Round(total / 100m, MidpointRounding.AwayFromZero) * 100)}, not {Money(total)}).");
+        var parts = taxable + cgst + sgst;
+        if (Math.Abs(total - gross) > RoundMaxPaise)
+            throw Refuse(HccErrorCode.VALIDATION, RoundOff, $"Total on the paper: it must be the lines rounded to the nearest whole rupee. Lines {Money(gross)}, total {Money(total)}: the round-off would be {Money(total - gross)}, at most 0.50 either way.");
+        // the round-off line as printed on the invoice (taxable + CGST + SGST + round-off = total) is typed; it must say what the figures say, and it is bounded the same way
+        if (roundOff != total - parts)
+            throw Refuse(HccErrorCode.VALIDATION, Arith, $"{ArithText} Lines {Money(gross)}, parts {Money(parts)} + round-off {Money(roundOff)}, written total {Money(total)}.");
+        if (Math.Abs(roundOff) > RoundMaxPaise)
+            throw Refuse(HccErrorCode.VALIDATION, RoundOff, $"Round-off on the paper: {Money(roundOff)} is more than 0.50 either way. The total is the lines rounded to the nearest whole rupee.");
         var slabs = PaperSlabs(lines);
-        if (Math.Abs(roundOff) > band * slabs.Count)
-            throw Refuse(HccErrorCode.VALIDATION, RoundOff, $"{RoundOffText} At most {Money(band)} per rate slab ({slabs.Count} slab{(slabs.Count == 1 ? string.Empty : "s")}).");
-        if (hcc.Total != total)
+        if (!TotalAgrees(hcc.Total, total))
             throw Refuse(HccErrorCode.VALIDATION, TotalMismatch, $"{TotalMismatchText} Paper {Money(total)}, folio {Money(hcc.Total)}, difference {Money(total - hcc.Total)}.",
                 new Dictionary<string, object?> { ["paper"] = total, ["folio"] = hcc.Total });
         var variance = Variance(slabs, hcc.Slabs);

@@ -114,7 +114,9 @@ function InvoicesTab(){
 }
 
 /** D29-2: the desk types the GST rate as a percent (5, 12, 18 or 2.5); the command carries hundredths of a percent (500). */
-export const gstPercentToBps=(v:string)=>Math.round(Number(String(v||'0').replace(',','.'))*100);
+export const gstPercentToBps=(v:string)=>String(v??'').trim()===''?NaN:Math.round(Number(String(v).replace(',','.'))*100); // F4-4: a blank is NaN (refused with "Line n, GST %"), never 0 %
+/** What the command carries: NaN (blank or not a number) travels as -1 so that both sides refuse it as "Line n, GST %" (JSON would turn NaN into null). */
+const bpsToSend=(v:string)=>{const n=gstPercentToBps(v);return Number.isNaN(n)?-1:n;};
 type L={desc:string;sac:string;qty:string;pct:string;gross:string;taxable:string;cgst:string;sgst:string};
 const blankLine=():L=>({desc:'',sac:'996311',qty:'1',pct:'5',gross:'',taxable:'',cgst:'',sgst:''});
 type Sec='bill'|'buyer'|'line'|'amounts'|'total';
@@ -131,7 +133,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
   const sum=lines.reduce((a,l)=>a+paise(l.taxable)+paise(l.cgst)+paise(l.sgst),0)+paise(h.roundOff);
   const at=Math.min(cur,lines.length-1),l=lines[at]!;
   const submit=()=>{void run({type:'PAPER_INVOICE_ENTER',id,key:'paper:enter:'+nonce(),paper:{no:h.no,date:h.date,time:h.time,copy:h.copy,recipient:{type:h.gstin?'B2B':'B2C',name:h.name,...(h.gstin?{gstin:h.gstin}:{})},
-    lines:lines.map(x=>({desc:x.desc,sac:x.sac,qty:Number(x.qty||1),bps:gstPercentToBps(x.pct),gross:paise(x.gross),taxable:paise(x.taxable),cgst:paise(x.cgst),sgst:paise(x.sgst)})),roundOff:paise(h.roundOff),total:paise(h.total),...(h.reason?{varianceReason:h.reason}:{})}},'Paper invoice entered').then(ok=>{if(ok)onDone();});};
+    lines:lines.map(x=>({desc:x.desc,sac:x.sac,qty:Number(x.qty||1),bps:bpsToSend(x.pct),gross:paise(x.gross),taxable:paise(x.taxable),cgst:paise(x.cgst),sgst:paise(x.sgst)})),roundOff:paise(h.roundOff),total:paise(h.total),...(h.reason?{varianceReason:h.reason}:{})}},'Paper invoice entered').then(ok=>{if(ok)onDone();});};
   return <section className="paper-entry" aria-label="Enter the paper invoice"><h2 className="paper-entry-h">Paper invoice for {b.guest} · room {b.room}</h2>
     <FormSections sections={[{id:'bill',label:'Bill'},{id:'buyer',label:'Buyer'},{id:'line',label:`Line ${at+1}`},{id:'amounts',label:'Amounts'},{id:'total',label:'Totals'}]} value={sec} onChange={v=>setSec(v as Sec)}
       actions={<><button type="button" className="text-btn" onClick={onDone}>Cancel</button><button type="button" className="btn primary" disabled={busy||!h.no||!h.total} onClick={submit}>Enter</button></>}>
@@ -166,7 +168,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
         <F label="Round-off on the paper (₹)"><input inputMode="decimal" value={h.roundOff} onChange={e=>setH({...h,roundOff:e.target.value})}/></F>
         <F label="Total on the paper (₹)"><input inputMode="decimal" value={h.total} onChange={e=>setH({...h,total:e.target.value})}/></F>
         <F label="Reason, if a rate slab differs from HCC (Owner decides)" wide><input value={h.reason} maxLength={200} onChange={e=>setH({...h,reason:e.target.value})}/></F>
-        <FitNote className="paper-hint" lines={1} text={<>Lines + round-off add up to {money(sum)} · the total must equal the folio total to the paisa (a mismatch is refused with the figures).</>}/></div>}
+        <FitNote className="paper-hint" lines={1} text={<>Lines + round-off add up to {money(sum)} · the total is a whole number of rupees, the folio total rounded to the nearest rupee (a mismatch is refused with the figures).</>}/></div>}
     </FormSections></section>;
 }
 

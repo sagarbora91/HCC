@@ -20,7 +20,7 @@ import {money} from '../../../domain/money';
 import {mnyMethodFor,mnyIsDrawer} from '../../../domain/streams/money-master';
 import {accCashGuard} from '../../../domain/streams/accounting-guards';
 import {SHIFT_MANAGER_DIFF_LIMIT} from '../../../domain/streams/closing';
-import {PAPER_TEXT,PAPER_RECEIPT_RE,ppNormReceipt,ppClockDate,ppOpenOutage,ppInOutage,ppOutageBlockers,ppReceipts,type PaperOutage,type PaperShift,PAPER_MAX_LINES,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_BAND_PAISE,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
+import {PAPER_TEXT,PAPER_RECEIPT_RE,ppNormReceipt,ppClockDate,ppOpenOutage,ppInOutage,ppOutageBlockers,ppReceipts,type PaperOutage,type PaperShift,PAPER_MAX_LINES,PAPER_GST_BPS,PAPER_ROUND_MAX,ppTotalAgrees,PAPER_NO_MAX,PAPER_MIN_REASON,PAPER_MAX_REASON,PAPER_DIGITS,ppSlice,ppPrefix,ppNorm,ppParse,ppFyLabelOfCode,ppHccFigures,ppPaperSlabs,ppVariance,ppOverBand,
   type PaperCode,type PaperInvoice,type PaperLine,type PaperRecipient} from '../../../domain/streams/paper-invoice';
 
 export function ppFail(code:ErrorCode,reason:PaperCode,msg?:string,extra?:Record<string,unknown>):never{throw Object.assign(new HccError(code,msg??PAPER_TEXT[reason]),{details:{reason,...extra}});}
@@ -79,7 +79,7 @@ function readLines(raw:unknown):PaperLine[]{
     const qty=o.qty===undefined?1:o.qty,bps=o.bps;
     if(!desc)bad(i,'Description','type what the line is for.');
     if(!isInt(qty)||qty<1)bad(i,'Qty','type a whole number, 1 or more.');
-    if(!isInt(bps)||bps<0||bps>2800)bad(i,'GST %','type the rate as a percent between 0 and 28 (for example 5).');
+    if(!isInt(bps)||!(PAPER_GST_BPS as readonly number[]).includes(bps))bad(i,'GST %','type one of the GST rates: 0, 5, 12, 18 or 28 (for example 5).'); // F4-4: blank or any other rate is refused
     const FIELD:Record<string,string>={gross:'Amount incl. GST',taxable:'Taxable',cgst:'CGST',sgst:'SGST'};
     for(const k of ['gross','taxable','cgst','sgst'])if(!isInt(o[k])||(o[k] as number)<0||(o[k] as number)>100000000)bad(i,FIELD[k]!,'type an amount in rupees, 0 or more, up to 10,00,000.');
     return {desc,sac,qty:qty as number,bps:bps as number,gross:o.gross as number,taxable:o.taxable as number,cgst:o.cgst as number,sgst:o.sgst as number};
@@ -108,13 +108,17 @@ export function ppBuild(k:Kit,x:Booking,raw:unknown,mode:'checkout'|'standalone'
   const roundOff=o.roundOff===undefined?0:o.roundOff,total=o.total;
   if(!isInt(roundOff))ppFail('VALIDATION','PAPER_ARITH','Round-off on the paper: type it in rupees (a minus sign for a round-down), for example 0.40.');
   if(!isInt(total)||total<0)ppFail('VALIDATION','PAPER_ARITH','Total on the paper: type the total of the bill in rupees.');
+  // DEC-330 (owner 22 Dec 2026): the total is a whole rupee amount; the round-off line is the total minus the lines and is at most 0.50 either way (exactly 0.50 may round up or down)
+  if(total%100!==0)ppFail('VALIDATION','PAPER_ROUNDOFF',`Total on the paper: type a whole number of rupees, rounded to the nearest rupee (for example ${money(Math.round(total/100)*100)}, not ${money(total)}).`);
   const sum=(f:(l:PaperLine)=>number)=>lines.reduce((n,l)=>n+f(l),0);
-  const gross=sum(l=>l.gross),taxable=sum(l=>l.taxable),cgst=sum(l=>l.cgst),sgst=sum(l=>l.sgst);
-  if(gross!==total||taxable+cgst+sgst+roundOff!==total)ppFail('VALIDATION','PAPER_ARITH',`${PAPER_TEXT.PAPER_ARITH} Lines ${money(gross)}, parts ${money(taxable+cgst+sgst)} + round-off ${money(roundOff)}, written total ${money(total)}.`);
+  const gross=sum(l=>l.gross),taxable=sum(l=>l.taxable),cgst=sum(l=>l.cgst),sgst=sum(l=>l.sgst),parts=taxable+cgst+sgst;
+  if(Math.abs(total-gross)>PAPER_ROUND_MAX)ppFail('VALIDATION','PAPER_ROUNDOFF',`Total on the paper: it must be the lines rounded to the nearest whole rupee. Lines ${money(gross)}, total ${money(total)}: the round-off would be ${money(total-gross)}, at most 0.50 either way.`);
+  // the round-off line as printed on the invoice (taxable + CGST + SGST + round-off = total) is typed; it must say what the figures say, and it is bounded the same way
+  if(roundOff!==total-parts)ppFail('VALIDATION','PAPER_ARITH',`${PAPER_TEXT.PAPER_ARITH} Lines ${money(gross)}, parts ${money(parts)} + round-off ${money(roundOff)}, written total ${money(total)}.`);
+  if(Math.abs(roundOff)>PAPER_ROUND_MAX)ppFail('VALIDATION','PAPER_ROUNDOFF',`Round-off on the paper: ${money(roundOff)} is more than 0.50 either way. The total is the lines rounded to the nearest whole rupee.`);
   const paperSlabs=ppPaperSlabs(lines);
-  if(Math.abs(roundOff)>PAPER_BAND_PAISE*paperSlabs.length)ppFail('VALIDATION','PAPER_ROUNDOFF',`${PAPER_TEXT.PAPER_ROUNDOFF} At most ${PAPER_BAND_PAISE} paise per rate slab (${paperSlabs.length} slab${paperSlabs.length===1?'':'s'}).`);
   const hcc=ppHccFigures(x);
-  if(hcc.total!==total)ppFail('VALIDATION','PAPER_TOTAL_MISMATCH',`${PAPER_TEXT.PAPER_TOTAL_MISMATCH} Paper ${money(total)}, folio ${money(hcc.total)}, difference ${money(total-hcc.total)}.`,{paper:total,folio:hcc.total});
+  if(!ppTotalAgrees(hcc.total,total))ppFail('VALIDATION','PAPER_TOTAL_MISMATCH',`${PAPER_TEXT.PAPER_TOTAL_MISMATCH} Paper ${money(total)}, folio ${money(hcc.total)}, difference ${money(total-hcc.total)}.`,{paper:total,folio:hcc.total});
   const variance=ppVariance(paperSlabs,hcc.slabs),overBand=ppOverBand(variance);
   let varianceReason:string|undefined;
   if(overBand){const r=txt(o.varianceReason);if(r.length<PAPER_MIN_REASON||r.length>PAPER_MAX_REASON)ppFail('VALIDATION','PAPER_SLAB_VARIANCE');varianceReason=r;}
@@ -170,7 +174,7 @@ const CONFIRM:Handler=k=>{
   // every rule again against the stay as it stands now (the number, the locks, the folio total)
   ppCheckNumber(s,p.no,p.date,x);
   if(accLockOf(s,p.date)||accMonthLocked(s,p.date)||accYearLockedOn(s,p.date))ppFail('INVALID_TRANSITION','PAPER_MONTH_LOCKED');
-  if(ppHccFigures(x).total!==p.total)ppFail('VALIDATION','PAPER_TOTAL_MISMATCH');
+  if(!ppTotalAgrees(ppHccFigures(x).total,p.total))ppFail('VALIDATION','PAPER_TOTAL_MISMATCH');
   p.status='Confirmed';p.confirmedBy=uid;p.confirmedAt=s.clock;x.invoiceNo=p.no;x.version++;
   ppSlice(s).log.push({no:p.no,action:'confirmed',by:uid,at:s.clock});
   return `${x.id} · paper invoice ${p.no} confirmed (${money(p.total)}) · entered by ${p.enteredBy}`;

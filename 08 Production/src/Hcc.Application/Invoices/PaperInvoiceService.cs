@@ -206,7 +206,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
         var number = await CheckNumberAsync(tx, ctx.PropertyId, row.InvoiceNo, date, row.FolioId, c).ConfigureAwait(false);
         var (doc, lines, hcc) = await LoadFolioAsync(tx, ctx.PropertyId, row.FolioId, c).ConfigureAwait(false);
         var total = row.TotalPaise!.Value;
-        if (hcc.Total != total) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.TotalMismatch, $"{Rules.TotalMismatchText} Paper {Rules.Money(total)}, folio {Rules.Money(hcc.Total)}.");
+        if (!Rules.TotalAgrees(hcc.Total, total)) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.TotalMismatch, $"{Rules.TotalMismatchText} Paper {Rules.Money(total)}, folio {Rules.Money(hcc.Total)}.");
         var typed = JsonSerializer.Deserialize<List<StoredLine>>(row.LinesJson!, Json)!;
         var (supplier, supplierGstin, supplierState) = await core.PaperSupplierAsync(tx, ctx.PropertyId, c).ConfigureAwait(false);
         var recipient = new Recipient(string.Equals(row.SupplyType, "B2B", StringComparison.Ordinal) ? SupplyType.B2B : SupplyType.B2C, row.BuyerName, row.BuyerGstin, row.BuyerAddress, supplierState, false);
