@@ -158,4 +158,91 @@ public sealed class Sf3CompStayTests
         Assert.Equal(1L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, liveSql, booking.ReservationId), Ct));
         Assert.Equal(newRate, Convert.ToInt64(await s.ScalarAsync($"SELECT SUM(m.memo_paise) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL", Ct), CultureInfo.InvariantCulture));
     }
+
+    /// <summary>The golden stay of SF-GOLDEN, then a second stay (room 202, every night open) marked complimentary with tonight's free night posted, and a COMPANY folio B opened on it (extras only: the night stays on A).</summary>
+    private static async Task<(EndToEndTests.Staff Staff, ReservationResult Booking, CheckInResult Stay, FolioCommandResult Company, FolioCommandResult Guest, FolioView NightFolio, long Memo)> CompNightAsync(HccServer s, string guestName, string phone, string last4)
+    {
+        var fx = SfGoldenTests.Fixture();
+        var staff = await EndToEndTests.SignInStaffAsync(s);
+        var run = await SfGoldenTests.RunAsync(s, staff, fx, checkout: false);
+        var room = await s.CountAsync("SELECT room_id FROM inv.room WHERE room_no = '202'", Ct);
+        var quote = await Wire.CommandAsync<QuoteResult>(staff.Reception, "QuoteStay", new QuoteStayRequest("2026-10-27", "2026-10-29", 1, 0, room), Ct);
+        var booking = await Wire.CommandAsync<ReservationResult>(staff.Reception, "CreateReservation", new CreateReservationRequest(quote.QuoteId, quote.Version, new GuestInput(guestName, phone), room), Ct);
+        var details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        await Wire.CommandAsync<RegisterGuestResult>(staff.Reception, "RegisterGuest", new RegisterGuestRequest(booking.ReservationId, details.Version,
+            new GuestDraftDto(guestName, phone, Address: "8 Ganj Golai, Latur (fictional)", Nationality: "Indian", IdType: "Aadhaar", IdLast4: last4)), Ct);
+        details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        var stay = await Wire.CommandAsync<CheckInResult>(staff.Reception, "CheckIn", new CheckInRequest(booking.ReservationId, details.Version), Ct);
+        var mark = await Wire.CommandAsync<StayComplimentaryResult>(staff.Reception, "MarkStayComplimentary", new MarkStayComplimentaryRequest(booking.ReservationId, "owner's guest"), Ct);
+        var apr = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == mark.ApprovalId);
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(apr.ApprovalId, true, "seen", apr.Version), Ct);
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, new DateOnly(2026, 10, 27)), Ct);
+        var company = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(booking.ReservationId, "company", run.CompanyId, null, null, null, ["extras"], "Company pays the extras"), Ct);
+        var guest = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(booking.ReservationId, "guest", null, null, "Brother (fictional)", null, [], "Brother pays something"), Ct);
+        var view = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct);
+        return (staff, booking, stay, company, guest, view, Assert.Single(view.Lines, l => l.Kind == "room").MemoPaise!.Value);
+    }
+
+    /// <summary>
+    /// FIX6 DEC-328 (owner 22 Dec 2026): moving a free night to a COMPANY folio asks "free" or "charge". Nothing chosen is refused (SF_MOVE_COMP_CHOICE); "charge" reverses the free line and posts the night on the company
+    /// folio at the memo value with GST at the room slab of that night and NO memo, so the night is a normal sold night counted once (no live memo row left, room money = the memo value); a guest folio takes the night free
+    /// and refuses "charge".
+    /// </summary>
+    [Fact]
+    public async Task FIX6_DEC328_a_free_night_moved_to_a_company_folio_can_be_charged_to_the_company()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var (staff, booking, stay, company, guest, view, memo) = await CompNightAsync(s, "Comp Charge Guest (fictional)", "9800000305", "1305");
+        var night = Assert.Single(view.Lines, l => l.Kind == "room");
+        Assert.True(memo > 0);
+
+        // nothing chosen: refused with the typed reason, nothing moved
+        var none = await Wire.CommandFailsAsync(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host"), HttpStatusCode.UnprocessableEntity, "VALIDATION", Ct);
+        Assert.Equal("SF_MOVE_COMP_CHOICE", ReasonOf(none));
+        // to the guest folio "charge" is refused, free is fine (and is the only answer)
+        var onlyCompany = await Wire.CommandFailsAsync(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, guest.Seq, "Brother is the host", null, "charge"), HttpStatusCode.UnprocessableEntity, "VALIDATION", Ct);
+        Assert.Equal("SF_MOVE_COMP_CHOICE", ReasonOf(onlyCompany));
+
+        var moved = await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "charge"), Ct);
+        Assert.Equal("Moved", moved.Status);
+        var onB = Assert.Single((await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{company.FolioId}", Ct)).Lines, l => l.Kind == "room");
+        Assert.Equal(memo, onB.AmountPaise);                          // the agreed rate, charged
+        Assert.True(onB.TaxBps > 0 && onB.TaxPaise > 0);              // GST at the room slab of that night
+        Assert.Null(onB.MemoPaise);                                   // no memo: a normal sold night
+        Assert.DoesNotContain("Complimentary", onB.Label, StringComparison.Ordinal);
+        // the free line was reversed (Rs 0), counted once: no live memo row, room money = the memo value
+        const string liveSql = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";
+        Assert.Equal(0L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, liveSql, booking.ReservationId), Ct));
+        Assert.Equal(memo, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room'", Ct), CultureInfo.InvariantCulture));
+        // the audit line says which was chosen and the amount
+        var audit = Convert.ToString(await s.ScalarAsync("SELECT TOP (1) detail FROM plat.audit_event WHERE action = 'CHARGE_MOVED'", Ct), CultureInfo.InvariantCulture);
+        Assert.Contains("charged to the company", audit, StringComparison.Ordinal);
+        _ = stay;
+    }
+
+    /// <summary>FIX6 DEC-328 "Keep the night free": Rs 0.00 on the company folio, the memo follows, still one complimentary night; a Reception request carries the choice into the approval, the Owner decides it.</summary>
+    [Fact]
+    public async Task FIX6_DEC328_keep_the_night_free_and_a_request_carries_the_choice_into_the_approval()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var (staff, booking, _, company, guest, view, memo) = await CompNightAsync(s, "Comp Free Guest (fictional)", "9800000306", "1306");
+        var night = Assert.Single(view.Lines, l => l.Kind == "room");
+        // Reception asks to charge the company: a pending approval with the choice and the amount of the night
+        var req = await Wire.CommandAsync<MoveFolioChargeResult>(staff.Reception, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "charge"), Ct);
+        Assert.Equal("PendingApproval", req.Status);
+        var pending = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{view.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
+        Assert.Equal(("line-move", "charge", memo), (pending.Action, pending.CompChoice, pending.AmountPaise));
+        // the Owner rejects it, and Reception asks again to keep the night free
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(pending.ApprovalId, false, "keep it free", pending.Version), Ct);
+        var again = await Wire.CommandAsync<MoveFolioChargeResult>(staff.Reception, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "free"), Ct);
+        var p2 = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{view.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == again.ApprovalId);
+        Assert.Equal("free", p2.CompChoice);
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(p2.ApprovalId, true, "seen", p2.Version), Ct);
+        var onB = Assert.Single((await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{company.FolioId}", Ct)).Lines, l => l.Kind == "room");
+        Assert.Equal((0L, 0, memo), (onB.AmountPaise, onB.TaxBps, onB.MemoPaise));   // free, the memo follows
+        const string liveSql = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";
+        Assert.Equal(1L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, liveSql, booking.ReservationId), Ct)); // counted once
+        // to the guest folio: free, no choice asked (a second night would be needed to move again, so only the rule is checked on the unmoved stay in the domain tests)
+        _ = guest;
+    }
 }
