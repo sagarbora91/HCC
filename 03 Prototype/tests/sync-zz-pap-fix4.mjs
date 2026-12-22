@@ -49,8 +49,8 @@ export function renderCheckout(s:any,uid:string,id:string,mobile=false){return r
       assert.ok(!text(X.renderCheckout(s,'housekeeper',id,mobile)).includes('The guest was given a paper bill'),'a role that cannot check out sees no box');
     }
     const src=readFileSync('src/features/folio/modals.tsx','utf8');
-    assert.ok(/\.\.\.\(paper\?\{paperNeeded:true\}:\{\}\)/.test(src),'the box sends the existing CHECKOUT {paperNeeded:true}, no new command');
-    assert.ok(/paperBox\.on\?\{paperNeeded:true/.test(readFileSync('src/mobile/money/Checkout.tsx','utf8')),'the phone check-out sends it too');
+    assert.ok(/checkoutCommand\(b\.id,\{ota:ota\.on,paper,split\}\)/.test(src),'the box sends the existing CHECKOUT {paperNeeded:true} through the one checkoutCommand (FIX6 F4-7: state-to-command is tested in sync-zz-pap-fix6.mjs)');
+    assert.ok(/checkoutCommand\(b\.id,\{ota:ota\.on,paper:paperBox\.on,split\}\)/.test(readFileSync('src/mobile/money/Checkout.tsx','utf8')),'the phone check-out sends it too');
     // the command the box sends: the stay leaves, no system number, and it appears on the "Waiting for a paper number" list
     const t=execute(structuredClone(s),'owner',{type:'PAYMENT',id,amount:M.totals(s.bookings.find(b=>b.id===id)).balance,method:'Cash'});
     const out=execute(t,'reception',{type:'CHECKOUT',id,paperNeeded:true});const b=out.bookings.find(x=>x.id===id);
@@ -63,7 +63,7 @@ export function renderCheckout(s:any,uid:string,id:string,mobile=false){return r
   });
 
   test(T+'D29-2: the GST field is a plain percent ("GST %", starts at 5), converted in the code; every refusal on the lines names line and field',async()=>{
-    assert.equal(X.gstPercentToBps('5'),500);assert.equal(X.gstPercentToBps('18'),1800);assert.equal(X.gstPercentToBps('2.5'),250);assert.equal(X.gstPercentToBps('2,5'),250);assert.equal(X.gstPercentToBps(''),0);
+    assert.equal(X.gstPercentToBps('5'),500);assert.equal(X.gstPercentToBps('18'),1800);assert.equal(X.gstPercentToBps('2.5'),250);assert.equal(X.gstPercentToBps('2,5'),250);assert.ok(Number.isNaN(X.gstPercentToBps('')),'FIX6 F4-4: a blank is not 0 %');
     const src=await readFile('src/features/paper/PaperPage.tsx','utf8');
     assert.ok(src.includes('label="GST %"')&&!src.includes('basis points'),'label says GST %, never basis points');assert.ok(/pct:'5'/.test(src),'the field starts at 5');
     const {s:a,id}=stay(withMan(seed()));let s=open(a);
@@ -71,7 +71,7 @@ export function renderCheckout(s:any,uid:string,id:string,mobile=false){return r
     const line=(over={})=>({desc:'Room accommodation',sac:'996311',qty:1,bps:500,gross:100000,taxable:95238,cgst:2381,sgst:2381,...over});
     const enter=lines=>()=>execute(s,'manager',{type:'PAPER_INVOICE_ENTER',id,paper:{no:'HPE/2627/M0012',date:s.date,time:'10:00',recipient:{type:'B2C',name:'Meera Joshi (fictional)'},lines,roundOff:0,total:100000}});
     // 500 typed as a percent = 50,000 bp: refused, and the message names line 1 and "GST %"
-    const m1=msgOf(enter([line({bps:gst(500)})]));assert.match(m1,/Line 1, GST %/,m1);assert.match(m1,/between 0 and 28/);
+    const m1=msgOf(enter([line({bps:gst(500)})]));assert.match(m1,/Line 1, GST %/,m1);assert.match(m1,/one of the GST rates: 0, 5, 12, 18 or 28/);
     assert.match(msgOf(enter([line(),line({desc:''})])),/Line 2, Description/);
     assert.match(msgOf(enter([line({qty:0})])),/Line 1, Qty/);
     assert.match(msgOf(enter([line({gross:1.5})])),/Line 1, Amount incl\. GST/);
@@ -123,8 +123,8 @@ export function renderCheckout(s:any,uid:string,id:string,mobile=false){return r
     const o=ppOpenOutage(s),log=M.ppOutageLog(s,o),sh=log.rows.filter(r=>r.type==='shift');
     assert.equal(sh.length,1,'the shift sheet is a row of the log');assert.match(sh[0].who,/Desk cashier \(fictional\) · Morning 06:00-14:00/);assert.equal(sh[0].status,'Entered');
     assert.match(text(X.renderPage(s,'manager')),/Paper re-entry/);
-    // the CC-03 report keeps the server's rows (the server log has no shift row): the page lists it, the report does not
-    const rp=readFileSync('src/domain/reports/tax/paper-reports.ts','utf8');assert.ok(rp.includes("x.type!=='shift'"));
+    // FIX6 F4-6: the CC-03 report lists the shift sheets too, as the server's log now does (no filter)
+    const rp=readFileSync('src/domain/reports/tax/paper-reports.ts','utf8');assert.ok(!rp.includes("x.type!=='shift'"));
     const src=readFileSync('src/features/paper/PaperPage.tsx','utf8'),css=readFileSync('src/styles/y-paper.css','utf8');
     assert.ok(src.includes('First number (digits, e.g. 101)')&&src.includes('placeholder="101"')&&src.includes('Digits only:'),'T4 hint');
     assert.ok(/@media print\{[^}]*\.m-appbar[^}]*\.crumbs[^}]*display:none!important/.test(css)&&/@media\(max-width:899\.98px\),print\{\s*\.paper-log-table table/.test(css),'T5 print: chrome hidden, rows labelled');
