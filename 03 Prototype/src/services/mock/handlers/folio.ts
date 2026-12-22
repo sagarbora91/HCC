@@ -428,7 +428,7 @@ const APPROVAL:Handler=k=>{
       assert(user.role==='Owner'||user.role==='Manager','A move of a charge to another folio is approved by a Manager or the Owner.','FORBIDDEN');
       assert(x,'Booking not found.','NOT_FOUND');financial(x!);stale();
       const m=(a!.meta??{}) as Record<string,unknown>;
-      extra=' · '+sfMoveRun(k,x!,[String(a!.target),...(Array.isArray(m.alsoMove)?(m.alsoMove as unknown[]).map(String):[])],String(m.toFolio),a!.reason,a!.id);
+      extra=' · '+sfMoveRun(k,x!,[String(a!.target),...(Array.isArray(m.alsoMove)?(m.alsoMove as unknown[]).map(String):[])],String(m.toFolio),a!.reason,a!.id,m.compChoice);
       a!.status='Executed';
     }else if(kind==='credit-note'){
       assert(x&&x.status==='Departed','A credit note applies only to a departed stay.','INVALID_TRANSITION');stale();

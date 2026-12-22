@@ -81,12 +81,18 @@ export function sfInvoiceDocs(b:Booking):{folio:string;no:string;view:Booking}[]
 /** Refusal reasons (details.reason) of the SF commands and of the folio rules in existing commands (SF-CONTRACT §4). */
 export const SF_REASONS=['SF_FOLIO_LIMIT','SF_ROUTE_TAKEN','SF_COMPANY_FOLIO','SF_COMPANY_MISMATCH','SF_COMPANY_TWICE','SF_COMPANY_INACTIVE','SF_GROUP_SAME_COMPANY','SF_PAYER_KIND','SF_FOLIO_NOT_EMPTY',
   'SF_FOLIO_INVOICED','SF_SPLIT_BILL_CORRECTION','SF_FOLIO_UNKNOWN','SF_FOLIO_NO_INVOICE','SF_NIL_INVOICE_CORRECTION', // SF2B-INV: SF_FOLIO_NO_INVOICE, SF_NIL_INVOICE_CORRECTION; SF_SPLIT_BILL_CORRECTION is no longer raised
+  'SF_MOVE_COMP_CHOICE', // DEC-328
   'SF_MOVE_SAME_FOLIO','SF_MOVE_LINE','SF_MOVE_INVOICED','SF_MOVE_REASON','SF_MOVE_LOCKED_PERIOD','SF_MOVE_DISCOUNT_RATE','SF_MOVE_LEAVES_DISCOUNT','SF_MOVE_DISCOUNT_EXCEEDS',
   'SF_ADJUST_PICK_LINE','SF_ADJUST_LINE','SF_ADJUST_CAP','SF_ADJUST_TWICE','SF_ADJUST_SUM',
   'SF_CAP_NEEDS_ROOM','SF_CAP_AMOUNT','SF_MOVE_CAP_PAIR','SF_CAP_BILL_CORRECTION','SF_CAP_TAX_MISMATCH'] as const; // SF2B-CAP (SFQ-2) // SF2B-MOVE: SF_DEPOSIT_FOLIO removed (owner 2 Dec 2026, SFQ-12: a deposit sits on the folio of whoever paid it); SF_MOVE_* added (SFQ-5)
 // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): SF_COMPANY_MISMATCH is no longer raised (the booking's company may differ from a company folio's company); SF_COMPANY_FOLIO is no longer raised for a second company folio
 // (it still means: company credit on a folio that is not a company folio, cash on a company folio, or a request that does not name which of two company folios); new: SF_COMPANY_TWICE, SF_COMPANY_INACTIVE.
 export type SFReason=typeof SF_REASONS[number];
+/** DEC-328 (owner 22 Dec 2026, "We should have option to charge or not to charge"): moving a complimentary night to a COMPANY folio asks "Keep the night free" or "Charge the company". Server twin: SplitFolioRules.CompChoice*. */
+export const SF_COMP_CHOICES=['free','charge'] as const;
+export type SFCompChoice=typeof SF_COMP_CHOICES[number];
+export const SF_MOVE_COMP_CHOICE_TEXT='This night is complimentary. Choose what the company folio gets: keep the night free, or charge the company the agreed rate.';
+export const SF_MOVE_COMP_CHOICE_ONLY_COMPANY_TEXT='Only a complimentary night moved to a company folio can be charged to the company.';
 /** Commands that post room nights: never refused by D7 (SF-CONTRACT §7.3 — it would stop the day close). */
 export const SF_NIGHT_COMMANDS:readonly string[]=['POST_NIGHTS','NIGHT_POST','CLOSE_RUN','DAY_CLOSE','NEXT_DAY'];
 /** The first live company folio of a split stay (in letter order), optionally only the one that names company account `companyId`. A stay may now have
