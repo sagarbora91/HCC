@@ -153,7 +153,7 @@ export {paperFromServer};
     const t=execute(t0,'owner',{type:'PAPER_INVOICE_ENTER',id,...paperOf(hcc,P),date:t0.date});const b=bk(t,id);
     assert.deepEqual(roundLines(b).map(l=>l.amount),[-50]);assert.equal(totals(b).balance,0);assert.equal(b.paperInvoice.status,'Confirmed');assert.equal(tbSum(t),0);
     // more than the round-off open at check-out is still refused
-    const far=pay(s,id,hcc.total-200);assert.match(msgOf(()=>execute(far,'owner',{type:'CHECKOUT',id,paperNeeded:true})),/Settle the folio exactly/);
+    const far=pay(s,id,hcc.total-200);assert.match(msgOf(()=>execute(far,'owner',{type:'CHECKOUT',id,paperNeeded:true})),/collect ₹2 more/); // DEC-334: the desk's words
   });
   test(T+'DEC-332: rejecting the entry withdraws the line (a reversal of the same words); the stay needs a corrected paper bill',()=>{
     const {s,id,hcc}=unpaid(40);const P=hcc.total-40;
