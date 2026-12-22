@@ -6,7 +6,7 @@ Branch `claude/fix6` (same worktree), on top of the Opus audit `fix6-AUDIT.md` (
 
 | Finding | Owner decision | What changed (prototype / server) |
 |---|---|---|
-| F6-1 S1 | DEC-331 | A rate change re-posts a night **free only if the line was a free line** (`isCompNight` read before the reversal / `n.Free`), not when the date is covered by the record. A night charged to the company is re-posted as a charged night at the new rate and that night's slab, on its own folio (cut by the cap in force if there is one). `handlers/stay-rate.ts`, `StayRateCommands.cs`. |
+| F6-1 S1 | DEC-331 | A rate change re-posts a night free only if the line was a free line (`isCompNight` read before the reversal / `n.Free`). A **charged** line on a date the record covers (a night charged to the company, and a capped pair) is left out of the plan: not re-posted, not free, same amount and GST. Free nights follow DEC-329; uncovered nights are re-posted at the new rate as before. `strPlan` + `handlers/stay-rate.ts`, `StayRateCommands.cs`. |
 | F6-2 S2 | DEC-332 | Round-off line, see below. |
 | F6-3 S3 | DEC-333 | "Charge the company" goes through the same cap cut as a normal night: company up to the cap, rest on folio A (`nightRestOf`), both at the full night's slab, pair tax = night tax, one GST snapshot each (server). `handlers/folio-split.ts`, `SplitFolioService.cs`. |
 | F6-4 S3 | – | Server audit, request and approval text now print rupees (`Paise.ToString`: ₹3,000), never `memo 300000`. |
@@ -36,18 +36,34 @@ Known side effect: the line is inside the "Adjustments & corrections" row of the
 
 ## Tests (what would have failed before)
 
-Prototype `tests/sync-zz-pap-fix7.mjs`, 12 tests `[FIX7]`: DEC-331 charge then rate change (folio B ₹4,000 + ₹200, not free: audit probe A); DEC-333 cap (₹2,000 company, ₹1,000 guest, pair tax ₹150, one night, then a rate change keeps the pair); under-cap one line; F6-5 approval amount; DEC-332: **pay the rounded paper total, not the folio balance, then check out** (round-down .40, round-up .60, exact figure, wrong payment refused, paperNeeded then entry, reject), each with balance 0, trial balance sum 0 and revenue by kind unchanged; F6-7 wording; F6-8 totals sent apart.
+Prototype `tests/sync-zz-pap-fix7.mjs`, 12 tests `[FIX7]`: DEC-331 charge then rate change (folio B still ₹3,000 + ₹150, the same line, not free: audit probe A); DEC-333 cap (₹2,000 company, ₹1,000 guest, pair tax ₹150, one night, then a rate change leaves the pair untouched); under-cap one line; F6-5 approval amount; DEC-332: **pay the rounded paper total, not the folio balance, then check out** (round-down .40, round-up .60, exact figure, wrong payment refused, paperNeeded then entry, reject), each with balance 0, trial balance sum 0 and revenue by kind unchanged; F6-7 wording; F6-8 totals sent apart.
 Server: `Fix7PaperRoundOffSqlTests` (4: pay rounded and enter, exact-figure and refusal, reject, voucher balance), `Sf3CompStayTests` +3 (DEC-331, DEC-333 with GST snapshots, F6-4/F6-5 text and amount). I verified the server DEC-331 test goes **red** against the old condition (one run, then restored). The prototype tests were written against the audit probes; I did not run them against the old code.
 
 ## Results
 
 Run through the lock, committed and pushed before the long runs. Head: see the final message.
 
-RESULTS_TABLE
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm run build` | OK (5,274 KB) |
+| `npm test` (4 shards, after the last code change) | **3897/3897** (was 3885: +12 `[FIX7]`) |
+| `node tools/themes.mjs --check` / `node tools/rpt-catalogue.mjs --check` | up to date / up to date (128 reports) |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings, 0 errors |
+| `node tools/migrations-lock.mjs` | in step (263 migrations, none added) |
+| Invoices (4 new) | 141/141 |
+| Billing | 181/181 |
+| Stays | 116/116 |
+| Reporting | 267/267 |
+| Integration, filtered (Sf3CompStay 8, F8Tests2Split 9, Sf2b 44, F8dSplitMoney 6, SfGolden 3; the filter "Paper" matches no Integration test) | 70/70 |
+| Accounting filtered (Sf3Move, StayComplimentary) | 2/2 |
+| Groups filtered (GroupSplitFolio) | 8/8 |
+| `git diff --shortstat c547dada HEAD` and `--ignore-cr-at-eol` | equal |
+
 
 ## Not done / judgement calls to confirm
 - Round-off ledger: 4910 as built, CA to confirm or ask for a ledger of its own.
 - Exact-figure case posts no line (point 3 above): owner may prefer the line always, but then a closed folio would show a ±0.50 balance.
-- Charged night: the rate change uses the new rate for charged nights (owner's DEC-331 read as "never free again"; the old amount is not kept when a Manager changes the rate, i.e. a charged night follows the stay's rate like any normal night). **If the owner meant "keeps the amount it was charged at", say so: one-line change.** Wait: DEC-331 text says "keeps the amount and GST it was charged at; not re-posted at the new rate". See the note under the table of the final message.
+- DEC-331 as decided: a night charged to the company is not touched by a later rate change (same line, same amount and GST). It is found by "charged line on a date the in-force record covers" (only DEC-328 can create one, because approving a record re-posts every open paid night free). Consequence to know: if the Owner later wants such a night at the new rate, he must correct it by a bill correction; there is no automatic path.
 - Out of scope as told: a charged night moved back to a guest folio; check-out on paper with no outage (N1).
 - Server paper totals tests and the full DEC-332 flow were run on the real SQL composition; the browser was not re-run this round (no UI change except texts).

@@ -267,7 +267,7 @@ public sealed class Sf3CompStayTests
         var live = onB.Lines.Where(l => l.Kind == "room" && l.AmountPaise > 0 && l.MemoPaise is null && !l.Reversed).ToList();
         var charged = Assert.Single(live);                                         // the same charged line on folio B: not re-posted, not free
         Assert.Equal(memo, charged.AmountPaise);
-        Assert.False(onB.Lines.Any(l => l.Kind == "correction" && l.ReversesChargeId == charged.ChargeId));
+        Assert.DoesNotContain(onB.Lines, l => l.Kind == "correction" && l.ReversesChargeId == charged.ChargeId);
         Assert.True(charged.TaxBps > 0 && charged.TaxPaise > 0);
         Assert.DoesNotContain(onB.Lines, l => l.Kind == "room" && l.AmountPaise == 0 && l.MemoPaise is not null && l.ReversesChargeId is null && l.ChargeId != night.ChargeId && l.ServiceDate == night.ServiceDate);
         // money: the stay's room money is the new rate once (nothing free, nothing lost)
