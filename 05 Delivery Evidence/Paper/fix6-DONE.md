@@ -47,7 +47,33 @@ Inputs: the owner's answers of 22 Dec 2026 (DEC-328 / 329 / 330, register rows a
 
 ## 3. Tests added or changed
 
-RESULTS-PLACEHOLDER
+### Added
+- **Prototype** `03 Prototype/tests/sync-zz-pap-fix6.mjs` (sorts last; 21 tests, names `[FIX6]`): DEC-330 (5: round down accepted with round-off −0.40; paise and wrong-way refusals in rupees, no "paise"; exactly 0.50 up and down; typed round-off and the confirm re-check; whole-rupee folio), F4-4 (1), F4-1 (1: open, restoration day, the next day, the handler agrees), F4-5 / F4-7 (1: `checkoutCommand` for every box state, both dialogs call it), F4-2 (1), F4-6 (1: shift row in the CC-03 report, same number as the page log), F4-8 (1), N2 (1), DEC-329 (3: free night re-posted free with the new memo and counted once, a night not covered is re-posted at the new rate, a moved free night stays on its folio), DEC-328 (6: choice asked and refused when missing, keep free, charge with the worked amounts, guest folio / stray "charge" / ordinary charge, request → approval carries choice and amount → Manager approves, the dialog default is none and the button waits).
+- **Server**: `Hcc.Invoices.Tests/Domain/Fix6PaperRulesTests.cs` (6: DEC-330 accept / refuse / exactly 0.50 / typed round-off / folio tolerance, F4-4), `PaperReentrySqlTests.F4_2_…` (a Needed row carries the day recorded at check-out), `Hcc.Integration.Tests/Sf3CompStayTests.cs` (3 over HTTP with the real composition: DEC-329; DEC-328 charge incl. the refusals, the free line reversed, no live memo row, room money = memo, audit text; DEC-328 keep free + the Reception request → approval with `CompChoice` and amount → Owner decides).
+### Changed (they asserted the old rule)
+- `stream-pap-lanes12.mjs` (2 tests: the golden refusals and the figures test: a 14-paise round-off is now a slab variance for the Owner, a total with paise is `PAPER_ROUNDOFF`, the mismatch case uses consistent lines of another total), `sync-zz-pap-fix4.mjs` (3: blank GST % is NaN not 0 and the new rate words, the check-out command goes through `checkoutCommand`, the CC-03 report no longer hides the shift sheets).
+- Server: `PaperRupeeMessagesTests` (rate words, round-off text), `PaperInvoiceRulesTests` (golden refusals), `PaperInvoiceSqlTests` (2 tests, same reasons).
+- The golden parity case `pap-golden.json` is unchanged and still passes on both sides (gross = total 7,510.00, parts 7,509.98, round-off 0.02).
+
+### Results (through `tools/Invoke-Serialized.ps1`, label fix6, committed and pushed before each long run)
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm run build` | built (5,272 KB) |
+| `npm test` (4 processes) | **3885 / 3885** passed (898 + 1019 + 973 + 995 in four processes; 21 of them are new in this round). Re-run on the final head after the last CSS / dialog edit. |
+| `node tools/themes.mjs --check` | themes.css up to date |
+| `node tools/rpt-catalogue.mjs --check` | catalogue up to date (128 reports) |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings, 0 errors |
+| `node tools/migrations-lock.mjs` | in step (263 migrations), none added |
+| `Hcc.Invoices.Tests` | **137 passed**, 0 failed |
+| `Hcc.Billing.Tests` | **181 passed**, 0 failed |
+| `Hcc.Stays.Tests` | **116 passed**, 0 failed |
+| `Hcc.Reporting.Tests` | **267 passed**, 0 failed |
+| `Hcc.Integration.Tests` filtered (Sf3CompStay, F8Tests2Split, Sf2b*, F8dSplitMoney, Paper*, SfGolden) | **67 passed**, 0 failed (includes the 3 new) |
+| `Hcc.Accounting.Tests` filtered (Sf3Move trial balance, StayComplimentary ledger) | 2 passed |
+| `Hcc.Groups.Tests` filtered (GroupSplitFolio) | 8 passed |
+
+Honest notes on the process: for the prototype the first full run of the new test file had 12 of 21 red for real reasons (the round-off limit was typed in the wrong unit, 5000 instead of 50 paise; `isCompNight` was read after the reversal line was pushed; test set-up order). The server charge test was red once (a second GST snapshot for the charged line, 409 `NOT_AVAILABLE`). The tests were written together with the code, **not** run first against the unchanged code (a fail-first run against the base was not done: the new test files import helpers that do not exist there).
 
 ## 4. Migrations
 None. Lock in step (263 migrations, highest 5016). The DEC-328 choice rides in `bill.charge_move_request.also_charge_ids` (append-only, `varchar(400)`) as the word `free` or `charge`.
@@ -65,7 +91,17 @@ None. Lock in step (263 migrations, highest 5016). The DEC-328 choice rides in `
 10. The orchestrator's three defaults of DEC-328 (above).
 
 ## 6. Browser checks
-BROWSER-PLACEHOLDER
+A scratch page (outside the repository, since deleted) rendered the real `SfMoveModal` and `PaperPage` with the app's CSS bundle and the mock handlers, in the built-in browser.
+- **DEC-328 dialog, desktop (1024):** choosing the company folio shows "This night is complimentary. What does the company folio get?" with "Keep the night free" and "Charge the company · ₹3,000 plus GST…", nothing selected, "Move charge" disabled with the hint "Choose whether the night stays free or the company is charged." After "Charge the company" the note explains the reversal and the amount; the move then went through ("Charge moved to folio B").
+- **DEC-328 dialog, 360 px (phone sheet class):** first look showed the radios drawn as tiny bullets; fixed with `.sf-comp-choice` rules in `folio.css` (24 px radio + 12 px margin = 48 px target, text wraps). Measured after the fix: rows 297 × 101 and 297 × 126 px, none checked, button disabled, `scrollWidth` 360 = `innerWidth` 360 (no sideways scroll).
+- **Paper total, 360 px and desktop:** blank GST % → "Line 1, GST %: type one of the GST rates: 0, 5, 12, 18 or 28 (for example 5)."; total 2121.40 → "Total on the paper: type a whole number of rupees, rounded to the nearest rupee (for example ₹2,121, not ₹2,121.40)." (both widths); total 2122 with round-off 0.60 → "…Lines ₹2,121.40, total ₹2,122: the round-off would be ₹0.60, at most 0.50 either way."; total 2121 with round-off −0.40 → "Paper invoice entered". No horizontal scroll at 360 px.
 
 ## 7. Not fixed or not checked
-NOTFIXED-PLACEHOLDER
+- No test was run against the unchanged code first (see section 3); the DEC-329 and DEC-328 server tests were never run against the base.
+- The browser checks used a scratch harness (the real components, the real CSS, the mock handlers), not the full app shell, an emulator, an APK or a production (server-mode) build. In the harness at desktop height the paper entry form is squeezed by the pane height (it relies on the app shell's page frame); I did not judge that layout.
+- N2 was fixed from reading and from a test over `paperFromServer`; it was **not** checked against a running server or the production page.
+- The phone check-out: no rendered click test (no DOM test library in the repository); the state-to-command function and the call sites are tested.
+- DEC-328 on the server: a move of a free night to a guest folio (free, no choice) is covered by the rule and by the prototype tests but has no HTTP test; the "charge" refusal to a guest folio has one. The printed company folio / tax invoice of a kept-free night was checked by reading (nothing printed carries the memo), not by printing one. Reports for a charged night (revenue by line, GST, MEAS, digest) are covered by the readers' own rule (live memo rows only) and the trial-balance test; no new golden was written.
+- Day close, GSTR-1 and the night audit for a charged night were not traced beyond the tests listed.
+- DEC-329: a server re-post for a guest-count-only change also rewrites a free night's memo (unchanged rate); harmless but not asked for.
+- Not done: no APK, no gate, no merge, no change to `04 Android`, nothing pushed to `main`, N1 left to the owner. The knowledge graph and HANDOFF were not updated (the orchestrator does that after the audit).
