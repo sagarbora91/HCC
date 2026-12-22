@@ -324,4 +324,37 @@ public sealed class Sf3CompStayTests
         Assert.Contains(rupees, audit, StringComparison.Ordinal);                                      // F6-4: "₹3,000" and not "memo 300000"
         Assert.DoesNotContain($"memo {memo}", audit, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// FIX8 R7-3 (DEC-331 by the line's own mark, migration 4990): a night charged to the company is never re-priced by a rate change, also AFTER the complimentary record is revoked, and the mark survives a later move
+    /// of the line to another folio.
+    /// </summary>
+    [Fact]
+    public async Task FIX8_R73_a_company_charged_night_is_not_re_priced_after_a_revoke_and_after_a_later_move()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var (staff, booking, stay, company, _, view, memo) = await CompNightAsync(s, "Comp Revoke Guest (fictional)", "9800000310", "1310");
+        var night = Assert.Single(view.Lines, l => l.Kind == "room");
+        await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "charge"), Ct);
+        Assert.Equal(1L, await s.CountAsync("SELECT COUNT(*) FROM bill.charge_company_charged", Ct));                    // the mark of the charged line
+        await Wire.CommandAsync<StayComplimentaryResult>(staff.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(booking.ReservationId, "guest will pay from tonight"), Ct);
+
+        async Task<FolioLineView> LiveRoomAsync(long folioId)
+        {
+            var f = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{folioId}", Ct);
+            return Assert.Single(f.Lines, l => l.Kind == "room" && l.AmountPaise > 0 && !l.Reversed);
+        }
+
+        const long newRate = 450000;
+        await Wire.CommandAsync<StayRateChangeResult>(staff.Owner, "ChangeStayRate", new ChangeStayRateRequest(stay.StayId, newRate, null, null, "today-next", "Rate corrected (test)"), Ct);
+        var onB = await LiveRoomAsync(company.FolioId);
+        Assert.Equal((memo, night.ServiceDate), (onB.AmountPaise, onB.ServiceDate));                                       // R7-3: not re-priced after the revoke
+
+        // a later move of the charged night to the guest folio keeps the mark, and a second rate change leaves it alone
+        await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, onB.ChargeId, 1, "Guest pays this one after all"), Ct);
+        Assert.Equal(2L, await s.CountAsync("SELECT COUNT(*) FROM bill.charge_company_charged", Ct));
+        await Wire.CommandAsync<StayRateChangeResult>(staff.Owner, "ChangeStayRate", new ChangeStayRateRequest(stay.StayId, 500000, null, null, "today-next", "Rate corrected again (test)"), Ct);
+        var onA = await LiveRoomAsync(view.FolioId);
+        Assert.Equal(memo, onA.AmountPaise);
+    }
 }

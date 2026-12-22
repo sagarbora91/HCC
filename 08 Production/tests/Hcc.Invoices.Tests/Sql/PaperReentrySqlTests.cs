@@ -168,6 +168,10 @@ public sealed class PaperReentrySqlTests
         var blockText = string.Join(" | ", (await Re(w).OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single().Blockers);
         Assert.Contains("2026-10-24: paper invoices 1 for 4,190.00, HCC 1 for 4,200.00", blockText, StringComparison.Ordinal);
         Assert.DoesNotContain("paise", blockText, StringComparison.OrdinalIgnoreCase);
+        // F6-8 / R7-7: the server sends the day-total differences APART (Totals), a subset of Blockers; the client no longer tells them apart by their words
+        var view = (await Re(w).OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single();
+        Assert.Equal(["2026-10-24: paper invoices 1 for 4,190.00, HCC 1 for 4,200.00"], view.Totals);
+        Assert.All(view.Totals!, x => Assert.Contains(x, view.Blockers));
         Assert.Equal("PAPER_OUTAGE_OPEN_ITEMS", await ReasonAsync(() => Re(w).CloseAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct)));
         Assert.Equal("PAPER_REASON", await ReasonAsync(() => Re(w).CloseAsync(w.H.Ctx(w.H.Owner, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct)));
         await Re(w).CloseAsync(w.H.Ctx(w.H.Owner, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, "the paper summary was added up wrongly"), Ct);
