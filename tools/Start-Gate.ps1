@@ -17,7 +17,8 @@ param(
     [string]$LogRoot = '',
     [int]$WaitMinutes = 90,
     [string[]]$Only = @(),
-    [string]$CarryFrom = ''
+    [string]$CarryFrom = '',
+    [ValidateRange(1, 4)][int]$TestWorkers = 1     # server test projects at a time (see Run-ServerTests.ps1)
 )
 $ErrorActionPreference = 'Stop'
 $toolsDir = 'E:\Projects\HCC\worktrees\_tools'
@@ -28,7 +29,7 @@ if (Test-Path -LiteralPath $pause) {
     $holder = (@(Get-Content -LiteralPath $pause -ErrorAction SilentlyContinue) -join ' ').Trim()
     if ($holder -ne $label) { Write-Host "Another priority job holds $pause ($holder). Not starting the gate."; exit 1 }
 }
-$params = @{ Repo = $Repo; Wave = $Wave; BaseRef = $BaseRef; WaitMinutes = $WaitMinutes }
+$params = @{ Repo = $Repo; Wave = $Wave; BaseRef = $BaseRef; WaitMinutes = $WaitMinutes; TestWorkers = $TestWorkers }
 if ($ExpectedBranch) { $params.ExpectedBranch = $ExpectedBranch }
 if ($LogRoot) { $params.LogRoot = $LogRoot }
 if ($Only.Count) { $params.Only = $Only }

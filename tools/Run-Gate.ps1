@@ -21,7 +21,8 @@ param(
     [string]$LogRoot = '',                        # default <Repo>\.scratch\gate
     [int]$WaitMinutes = 90,                       # lock wait per step
     [string[]]$Only = @(),                        # rerun only these steps (Rerun-Gate.ps1 sets this)
-    [string]$CarryFrom = ''                       # report whose PASSED steps are carried when -Only is used
+    [string]$CarryFrom = '',                      # report whose PASSED steps are carried when -Only is used
+    [ValidateRange(1, 4)][int]$TestWorkers = 1     # above 1: server test projects side by side (Run-ServerTests.ps1)
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GateCommon.ps1')
@@ -134,7 +135,13 @@ if (-not $stopped) {
                 }
                 $trx = Join-Path $logDir 'trx'
                 New-Item -ItemType Directory -Force -Path $trx | Out-Null
-                $s = Run-Heavy 'dotnet-test' 'dotnet test Hcc.slnx -maxcpucount:1 --logger trx' $prod "dotnet test Hcc.slnx -maxcpucount:1 --logger trx --results-directory '$trx' *> '$logDir\dotnet-test.log'" 240
+                $testCmd = 'dotnet test Hcc.slnx -maxcpucount:1 --logger trx'
+                $testBody = "dotnet test Hcc.slnx -maxcpucount:1 --logger trx --results-directory '$trx' *> '$logDir\dotnet-test.log'"
+                if ($TestWorkers -gt 1) {
+                    $testCmd = "dotnet test, every project, $TestWorkers at a time (tools/Run-ServerTests.ps1)"
+                    $testBody = "& '$(Join-Path $PSScriptRoot 'Run-ServerTests.ps1')' -Prod '$prod' -OutDir '$trx' -Workers $TestWorkers *> '$logDir\dotnet-test.log'"
+                }
+                $s = Run-Heavy 'dotnet-test' $testCmd $prod $testBody 240
                 $t = Read-TrxResults -TrxDir $trx
                 $expected = @(Get-ExpectedTestProjects $prod)
                 $t['expectedProjects'] = $expected.Count
