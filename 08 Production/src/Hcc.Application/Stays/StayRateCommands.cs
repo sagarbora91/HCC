@@ -74,7 +74,7 @@ public interface IStayRateStore
 /// </summary>
 public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy, IStayRateStore rates, IStayChangeStore stays, IBillingStore billing,
     IGstRateResolver gst, IStayNightPricer pricer, TimeProvider clock, IGstChargeSnapshots? gstSnapshots = null, IBusinessDayGuard? days = null,
-    Hcc.Application.Configuration.ISettingsReader? settings = null, Hcc.Application.Billing.ISplitFolioStore? split = null) // F8-INT: split = the stay's folios (re-post on each night's own folio)
+    Hcc.Application.Configuration.ISettingsReader? settings = null, Hcc.Application.Billing.ISplitFolioStore? split = null, ComplimentaryNightPosting? complimentary = null) // F8-INT; DEC-329: complimentary = a night covered by a complimentary record is re-posted free: split = the stay's folios (re-post on each night's own folio)
 {
     public const string OpChangeStayRate = "ChangeStayRate";
     public const string Permission = "PERM-STY-010";
@@ -231,6 +231,16 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
                 await ReversalGstAsync(tx, restOld, restRevId, restRev.Tax, c).ConfigureAwait(false);
                 await tx.PublishAsync("ChargePosted", restFolio, new { folioId = restFolio, chargeId = restRevId, kind = "correction", serviceDate = bd, amountPaise = restRev.Amount.Value, taxPaise = restRev.Tax.Value }, c).ConfigureAwait(false);
             }
+            // DEC-329 (owner 22 Dec 2026): a night covered by an in-force complimentary record stays free: Rs 0.00 on the folio that held it, the memo = the NEW rate, no GST, no cap cut.
+            if (complimentary is not null && await complimentary.FreeNightRecordAsync(tx, s.ReservationId, n.Night, c).ConfigureAwait(false) is { } compRecord)
+            {
+                var (freeId, _) = await complimentary.PostAsync(tx, propertyId, s.ReservationId, n.Night, input.Rate, compRecord, approvalId, changedBy, now, c, nightFolio).ConfigureAwait(false);
+                await tx.PublishAsync("ChargePosted", nightFolio, new { folioId = nightFolio, chargeId = reversalId, kind = "correction", serviceDate = bd, amountPaise = reversal.Amount.Value, taxPaise = reversal.Tax.Value }, c).ConfigureAwait(false);
+                await tx.PublishAsync("ChargePosted", nightFolio, new { folioId = nightFolio, chargeId = freeId, kind = "room", serviceDate = n.Night, amountPaise = 0L, taxPaise = 0L }, c).ConfigureAwait(false);
+                reposted.Add(new RepostedNight(n.Night, reversalId, freeId));
+                continue;
+            }
+
             var g = await gst.RoomNightAsync(tx, propertyId, n.Night, input.Rate, c).ConfigureAwait(false);
             var nightCap = capNow is { } cn && cn.CapFolioId == nightFolio ? cn.CapPaise : (long?)null;
             var cutNight = SplitFolioRules.CutNight(input.Rate.Value, nightCap, g.Bps, (a, b) => GstMath.LineTax(new Paise(a), b).Value);

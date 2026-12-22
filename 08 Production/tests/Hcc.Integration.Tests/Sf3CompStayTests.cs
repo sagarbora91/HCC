@@ -116,4 +116,46 @@ public sealed class Sf3CompStayTests
         Assert.Equal((0L, 0, memo), (onB.AmountPaise, onB.TaxBps, onB.MemoPaise));
         Assert.Equal(0L, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise + c.tax_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room'", Ct), CultureInfo.InvariantCulture));
     }
+
+    /// <summary>
+    /// FIX6 DEC-329 (owner 22 Dec 2026, "keep the nights free"): a rate change on a complimentary stay re-posts the open free night at Rs 0.00 with the memo = the NEW rate (never as a charged night);
+    /// the night counts once (one live memo row, the new value); a night moved to another folio stays on that folio.
+    /// </summary>
+    [Fact]
+    public async Task FIX6_DEC329_a_rate_change_on_a_complimentary_stay_keeps_the_night_free_and_updates_the_memo()
+    {
+        var fx = SfGoldenTests.Fixture();
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        await SfGoldenTests.RunAsync(s, staff, fx, checkout: false);
+        var room = await s.CountAsync("SELECT room_id FROM inv.room WHERE room_no = '202'", Ct);
+        var quote = await Wire.CommandAsync<QuoteResult>(staff.Reception, "QuoteStay", new QuoteStayRequest("2026-10-27", "2026-10-29", 1, 0, room), Ct);
+        var booking = await Wire.CommandAsync<ReservationResult>(staff.Reception, "CreateReservation", new CreateReservationRequest(quote.QuoteId, quote.Version, new GuestInput("Comp Rate Guest (fictional)", "9800000304"), room), Ct);
+        var details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        await Wire.CommandAsync<RegisterGuestResult>(staff.Reception, "RegisterGuest", new RegisterGuestRequest(booking.ReservationId, details.Version,
+            new GuestDraftDto("Comp Rate Guest (fictional)", "9800000304", Address: "7 Ganj Golai, Latur (fictional)", Nationality: "Indian", IdType: "Aadhaar", IdLast4: "1304")), Ct);
+        details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+        var stay = await Wire.CommandAsync<CheckInResult>(staff.Reception, "CheckIn", new CheckInRequest(booking.ReservationId, details.Version), Ct);
+        var mark = await Wire.CommandAsync<StayComplimentaryResult>(staff.Reception, "MarkStayComplimentary", new MarkStayComplimentaryRequest(booking.ReservationId, "owner's guest"), Ct);
+        var apr = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == mark.ApprovalId);
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(apr.ApprovalId, true, "seen", apr.Version), Ct);
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stay.StayId, new DateOnly(2026, 10, 27)), Ct);
+        var before = Assert.Single((await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct)).Lines, l => l.Kind == "room");
+        Assert.Equal(0L, before.AmountPaise);
+        const long newRate = 450000; // Rs 4,500.00: above Rs 7,500 would change the slab, so stay below it; the memo must be exactly this
+        Assert.NotEqual(newRate, before.MemoPaise);
+
+        var change = await Wire.CommandAsync<StayRateChangeResult>(staff.Owner, "ChangeStayRate", new ChangeStayRateRequest(stay.StayId, newRate, null, null, "today-next", "Rate corrected (test)"), Ct);
+        Assert.Equal("Applied", change.Status);
+
+        var folio = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct);
+        var liveRoom = folio.Lines.Where(l => l.Kind == "room" && l.AmountPaise == 0 && l.MemoPaise == newRate).ToList();
+        var live = Assert.Single(liveRoom);                                                    // the night is re-posted FREE with the new memo, not charged
+        Assert.Equal((0L, 0), (live.AmountPaise, live.TaxBps));
+        Assert.Equal(0L, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise + c.tax_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room'", Ct), CultureInfo.InvariantCulture));
+        // counted once: exactly one live memo row, the new value (the old row stays, append-only, on the reversed line)
+        const string liveSql = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";
+        Assert.Equal(1L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, liveSql, booking.ReservationId), Ct));
+        Assert.Equal(newRate, Convert.ToInt64(await s.ScalarAsync($"SELECT SUM(m.memo_paise) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL", Ct), CultureInfo.InvariantCulture));
+    }
 }

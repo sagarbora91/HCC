@@ -52,17 +52,22 @@ public sealed class ComplimentaryNightPosting(IStayComplimentaryStore store, IBi
         return live.All(l => memos.ContainsKey(l.ChargeId)) ? live.Sum(l => memos[l.ChargeId]) : null;
     }
 
+    /// <summary>DEC-329: the id of the complimentary record that covers <paramref name="night"/> (the LAST approved record whose from-date is on or before it, when it is a 'set'), else null.</summary>
+    public Task<long?> FreeNightRecordAsync(ICommandTransaction tx, long reservationId, DateOnly night, CancellationToken ct)
+        => store.InForceRecordAsync(tx, reservationId, night, ct);
+
     /// <summary>SF3-C1 fix B1: is <paramref name="night"/> free under the LAST APPROVED record of the reservation (the rule the night posting uses)?</summary>
     public async Task<bool> IsFreeNightAsync(ICommandTransaction tx, long reservationId, DateOnly night, CancellationToken ct)
         => await store.InForceRecordAsync(tx, reservationId, night, ct).ConfigureAwait(false) is not null;
 
     /// <summary>Inserts the Rs 0 line of a complimentary night on the reservation's primary folio with its GST snapshot and memo row; returns (charge id, folio id).</summary>
     public async Task<(long ChargeId, long FolioId)> PostAsync(ICommandTransaction tx, int propertyId, long reservationId, DateOnly night, Paise memo, long recordId, long? approvalId,
-        int principalId, DateTime nowUtc, CancellationToken ct)
+        int principalId, DateTime nowUtc, CancellationToken ct, long? onFolio = null)
     {
         ArgumentNullException.ThrowIfNull(tx);
         _ = propertyId;
-        var primary = await billing.FolioIdForReservationAsync(tx, reservationId, ct).ConfigureAwait(false) ?? await billing.EnsureFolioAsync(tx, reservationId, ct).ConfigureAwait(false);
+        // DEC-329: a re-post (rate change) keeps the night on the folio that held it; the first posting goes to the primary folio
+        var primary = onFolio ?? await billing.FolioIdForReservationAsync(tx, reservationId, ct).ConfigureAwait(false) ?? await billing.EnsureFolioAsync(tx, reservationId, ct).ConfigureAwait(false);
         var line = new NewCharge(primary, ChargeKind.Room, night, StayComplimentaryRules.NightLabel(night), Paise.Zero, 0, Paise.Zero, null, approvalId, principalId, nowUtc, ExplicitFolio: true);
         var chargeId = await billing.InsertChargeAsync(tx, line, ct).ConfigureAwait(false);
         if (snapshots is not null)
