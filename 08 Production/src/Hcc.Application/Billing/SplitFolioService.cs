@@ -6,6 +6,7 @@ using Hcc.Contracts.Billing;
 using Hcc.Domain.Billing;
 using Hcc.Domain.Errors;
 using Hcc.Domain.Money;
+using Hcc.Domain.Tax;
 
 namespace Hcc.Application.Billing;
 
@@ -321,7 +322,8 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             var ownApproval = await split.ChargeApprovalIdAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
             // DEC-328 "Charge the company": the free line is reversed (above) and the night is posted on the company folio at the memo value with GST at the room slab OF THAT NIGHT, no memo on the new line
             // (from now on the night is a normal sold night for every report, counted once). "Keep the night free" (and every other line) is the identical copy with its memo, as before.
-            var charged = plan.CompChoice == SplitFolioRules.CompCharge && l.Amount.Value == 0 && plan.Memos.TryGetValue(l.ChargeId, out var memoPaise);
+            long memoPaise = 0;
+            var charged = plan.CompChoice == SplitFolioRules.CompCharge && l.Amount.Value == 0 && plan.Memos.TryGetValue(l.ChargeId, out memoPaise);
             Hcc.Domain.Tax.GstRate? slab = null;
             var copy = new NewCharge(plan.To.FolioId, l.Kind, l.ServiceDate, l.Label, l.Amount, l.TaxBps, l.Tax, null, ownApproval, requestedBy, now, ExplicitFolio: true,
                 AdjustsChargeId: l.AdjustsChargeId is { } named ? newIdOf.GetValueOrDefault(named, named) : null); // the reversal never carries the link

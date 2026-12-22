@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Hcc.Application.Stays;
 using Hcc.Contracts;
 using Hcc.Contracts.Billing;
 using Hcc.Contracts.Inventory;
