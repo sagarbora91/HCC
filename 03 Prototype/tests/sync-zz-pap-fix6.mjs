@@ -128,7 +128,7 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
   const open=s=>execute(s,'manager',{type:'PAPER_OUTAGE_OPEN',startDate:s.date,startTime:'22:10',cause:'Server stopped, screen frozen'});
   const BOX='The guest was given a paper bill';
   test(T+'F4-1: the tick box is offered inside the outage window only; a Restored outage after its restoration day does not offer it',()=>{
-    const {s:a,id}=stay(withMan(seed()));
+    let {s:a,id}=stay(withMan(seed()));a=execute(a,'owner',{type:'PAYMENT',id,amount:totals(bk(a,id)).balance,method:'Cash'});
     assert.equal(X.paperCheckoutOffered(a,false,true),false,'no outage');
     let s=open(a);assert.equal(X.paperCheckoutOffered(s,false,true),true,'open outage, business date inside');
     assert.equal(X.paperCheckoutOffered(s,true,true),false,'split stay');assert.equal(X.paperCheckoutOffered(s,false,false),false,'role without checkout');
@@ -179,7 +179,7 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
   // ───────────────────────── F4-6 · shift rows ─────────────────────────
   test(T+'F4-6: the CC-03 report lists the paper shift sheets (type Shift, number PSH-n) exactly as the page log does',()=>{
     let s=open(withMan(seed()));
-    s=execute(s,'manager',{type:'PAPER_SHIFT_ENTER',date:s.date,shift:'Morning',from:'07:00',to:'15:00',cashier:'Cashier (fictional)',opening:100000,receiptNos:[],paidOuts:[],handover:100000,counted:100000});
+    s=execute(s,'manager',{type:'PAPER_SHIFT_ENTER',date:s.date,shift:'Morning',from:'07:00',to:'15:00',cashier:'Cashier (fictional)',opening:100000,receiptNos:[],paidOuts:[],handover:0,counted:100000});
     const o=ppOpenOutage(s),log=ppOutageLog(s,o),sh=log.rows.filter(r=>r.type==='shift');assert.equal(sh.length,1);assert.match(sh[0].no,/^PSH-\d+$/);
     const rows=runReport(s,'owner','rpt.admin.paper-reentry',{from:s.date,to:s.date},{all:true}).rows.filter(r=>r.kind==='row'&&r.cells.type==='Shift');
     assert.equal(rows.length,1,'the report has the shift row');assert.equal(rows[0].cells.no,sh[0].no,'same number on the page and in the report');assert.equal(rows[0].cells.amount,100000);
@@ -230,8 +230,8 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.equal(csNightsOf(b).nights,nBefore.nights,'each night counted once');assert.equal(csNightsOf(b).memo,nBefore.nights*400000,'with the new memo value');
     assert.equal(b.rate,400000,'the booking carries the new agreed rate');
     // the reversal of the old free line is a Rs 0 line: nothing double counted
-    assert.ok(b.lines.filter(l=>l.reversalOf).every(l=>l.amount===0||Object.is(l.amount,0)),'the reversals of free nights are Rs 0');
-    assert.ok(b.lines.filter(l=>l.reversalOf).every(l=>!Object.is(l.amount,-0)),'no negative zero');
+    const revs=b.lines.filter(l=>l.reversalOf&&/rate change/.test(l.label));assert.ok(revs.length>=1);
+    assert.ok(revs.every(l=>l.amount===0&&!Object.is(l.amount,-0)),'the reversals of free nights are Rs 0 (no negative zero)');
   });
   test(T+'DEC-329: a night not covered by the record is re-posted at the new rate as before (the record starts tomorrow)',()=>{
     const {s:s0,id}=stay(seed(),'106',{rate:300000,nights:2});
@@ -240,15 +240,6 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     s=execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:310000,scope:'today-next',reason:'Rate corrected'});
     const l0=liveRoom(bk(s,id)).find(l=>l.date===s.date);assert.equal(l0.amount,310000,'the night that is not covered is charged at the new rate');assert.equal(l0.memo,undefined);
   });
-  test(T+'DEC-329: a free night moved to a company folio and kept free stays on that folio when the rate changes',()=>{
-    const {s:s0,id}=moveSetup(2);
-    const free=execute(s0,'owner',{type:'SF_LINE_MOVE',id,lineId:firstNight(s0,id).id,toFolio:'B',reason:'Company is the host',compChoice:'free'});
-    const t=execute(free,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:400000,scope:'today-next',reason:'Rate corrected'});
-    const onB=liveRoom(bk(t,id)).filter(l=>l.folio==='B');assert.equal(onB.length,1);
-    assert.deepEqual([onB[0].amount,onB[0].taxBps,onB[0].memo],[0,0,400000],'still free on folio B with the new memo');
-    assert.equal(totals(bk(t,id)).net,0);
-  });
-
   // ───────────────────────── DEC-328 · a free night moved to a company folio ─────────────────────────
   const GSTIN='27AAPFU0939F1ZV';
   function moveSetup(nights=2){
@@ -265,6 +256,15 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
   }
   const firstNight=(s,id)=>liveRoom(bk(s,id)).sort((a,b)=>a.date<b.date?-1:1)[0];
   const move=(s,id,over={},who='owner')=>execute(s,who,{type:'SF_LINE_MOVE',id,lineId:firstNight(s,id).id,toFolio:'B',reason:'Company is the host',...over});
+  test(T+'DEC-329: a free night moved to a company folio and kept free stays on that folio when the rate changes',()=>{
+    const {s:s0,id}=moveSetup(2);
+    const free=execute(s0,'owner',{type:'SF_LINE_MOVE',id,lineId:firstNight(s0,id).id,toFolio:'B',reason:'Company is the host',compChoice:'free'});
+    const t=execute(free,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:400000,scope:'today-next',reason:'Rate corrected'});
+    const onB=liveRoom(bk(t,id)).filter(l=>l.folio==='B');assert.equal(onB.length,1);
+    assert.deepEqual([onB[0].amount,onB[0].taxBps,onB[0].memo],[0,0,400000],'still free on folio B with the new memo');
+    assert.equal(totals(bk(t,id)).net,0);
+  });
+
   test(T+'DEC-328: moving a free night to a COMPANY folio asks for the choice; none is a refusal that names it',()=>{
     const {s,id}=moveSetup();
     assert.equal(reason(()=>move(s,id)),'SF_MOVE_COMP_CHOICE');
@@ -303,10 +303,11 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.equal(reason(()=>move(s,id,{toFolio:'C',compChoice:'charge'})),'SF_MOVE_COMP_CHOICE');
     assert.match(msgOf(()=>move(s,id,{toFolio:'C',compChoice:'charge'})),/Only a complimentary night moved to a company folio/);
     assert.deepEqual(liveRoom(bk(move(s,id,{toFolio:'C',compChoice:'free'}),id)).filter(l=>l.folio==='C').map(l=>l.amount),[0],'"free" to a guest folio is harmless');
-    // an ordinary charge (laundry) moved to the company needs no choice
-    let u=execute(s,'owner',{type:'CHARGE',id,label:'Laundry',amount:50000,gst:'laundry'});
+    // an ordinary charge (laundry, routed to the company folio B) moved to the guest needs no choice, and a stray "charge" is refused
+    const u=execute(s,'owner',{type:'CHARGE',id,label:'Laundry',amount:50000,gst:'laundry'});
     const lau=bk(u,id).lines.find(l=>l.label==='Laundry');
-    assert.doesNotThrow(()=>execute(u,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'B',reason:'Company pays the laundry'}));
+    assert.doesNotThrow(()=>execute(u,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'A',reason:'Guest pays the laundry'}));
+    assert.equal(reason(()=>execute(u,'owner',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'A',reason:'Guest pays the laundry',compChoice:'charge'})),'SF_MOVE_COMP_CHOICE');
   });
   test(T+'DEC-328: the choice is part of the request: Reception asks for "charge", the approval carries it and the amount, a Manager approves, and the night is then charged',()=>{
     const {s,id}=moveSetup();

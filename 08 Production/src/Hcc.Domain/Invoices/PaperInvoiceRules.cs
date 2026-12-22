@@ -20,7 +20,7 @@ public static partial class PaperInvoiceRules
     public const long BandPaise = 5;
 
     /// <summary>DEC-330 (owner 22 Dec 2026): the total on a paper bill is a whole rupee amount; the round-off line (total minus the lines) is at most 50 paise either way (exactly 50 may round up or down).</summary>
-    public const long RoundMaxPaise = 5000;
+    public const long RoundMaxPaise = 50;
 
     /// <summary>F4-4: the GST rates (basis points) a paper bill of this hotel may carry. Twin: the prototype's PAPER_GST_BPS.</summary>
     public static readonly IReadOnlyList<int> GstRates = [0, 500, 1200, 1800, 2800];

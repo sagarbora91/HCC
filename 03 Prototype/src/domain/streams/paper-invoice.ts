@@ -13,7 +13,7 @@ import {money} from '../money';
 /** Paper figures differ from HCC's by at most this per slab and component without the Owner (D1, CA's call; the Owner setting `paper.reconcile.bandPaise` lands with the screens lane). Since DEC-330 it no longer bounds the round-off line. */
 export const PAPER_BAND_PAISE=5;
 /** DEC-330 (owner 22 Dec 2026): the total on a paper bill is a whole rupee amount; the round-off line (total minus the lines) is at most this much either way (50 paise; exactly 50 may round up or down). */
-export const PAPER_ROUND_MAX=5000;
+export const PAPER_ROUND_MAX=50;
 /** F4-4: the GST rates the hotel's paper bills may carry, in hundredths of a percent. Server twin: PaperInvoiceRules.GstRates. */
 export const PAPER_GST_BPS=[0,500,1200,1800,2800] as const;
 /** DEC-330: the paper total agrees with the folio total when it is the folio total rounded to a whole rupee (at most PAPER_ROUND_MAX either way). */

@@ -214,10 +214,11 @@ export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,a
   const done:string[]=[];
   const newId=new Map<string,string>(); // SF2B-MEALS20: old line id → its new line, so a moved discount keeps naming the charge it reduces
   for(const l of plan.lines){
+    const wasFree=isCompNight(x,l); // before the reversal is pushed (a reversed line is no longer a live night)
     const rid=id('move'),nid=id('line');newId.set(l.id,nid);
     const {id:_i,reversalOf:_r,folio:_f,movedFrom:_mf,movedTo:_mt,approvalId:origApproval,adjusts:origAdjusts,...rest}=l;void _i;void _r;void _f;void _mf;void _mt;
     x.lines.push({...rest,id:rid,label:`Moved to folio ${plan.to} · ${l.label}`,amount:l.amount?-l.amount:0,reversalOf:l.id,movedTo:nid,approvalId,folio:plan.from}); // a reversal never carries `adjusts`
-    if(plan.choice==='charge'&&isCompNight(x,l)){
+    if(plan.choice==='charge'&&wasFree){
       // DEC-328 "Charge the company": the free line is reversed (above) and the night is posted on the company folio at the memo value (the agreed rate) with GST at the room slab OF THAT NIGHT, no memo on the new line:
       // from now on the night is a normal sold night for every report (revenue, GST, MEAS, digest), exactly once.
       const rate=l.memo!,bps=gstForRoomNight(s,l.date,rate).bps,{memo:_memo,...paid}=rest;void _memo;
@@ -226,7 +227,7 @@ export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,a
       continue;
     }
     x.lines.push({...rest,id:nid,movedFrom:l.id,...(origApproval?{approvalId:origApproval}:{}),...(origAdjusts?{adjusts:newId.get(origAdjusts)??origAdjusts}:{}),folio:plan.to}); // the new line keeps its own approval (a discount's approver stays the discount's); the move's approver is on the reversal
-    done.push(isCompNight(x,l)?`${l.label} kept free${plan.choice==='free'?' for the company':''} (memo ${money(l.memo!)})`:`${l.label} ${money(l.amount)}`);
+    done.push(wasFree?`${l.label} kept free${plan.choice==='free'?' for the company':''} (memo ${money(l.memo!)})`:`${l.label} ${money(l.amount)}`);
   }
   x.version++;
   return `${x.id} · ${done.join(' + ')} moved from folio ${plan.from} to folio ${plan.to} (reversal + identical line, approval ${approvalId})`;
