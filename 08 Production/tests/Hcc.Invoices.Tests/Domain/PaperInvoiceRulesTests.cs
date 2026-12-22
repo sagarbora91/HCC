@@ -77,17 +77,19 @@ public class PaperInvoiceRulesTests
         var g = Load();
         var hcc = HccOf(g);
         var lines = Paper(g);
-        // paper total 7,509.98 against the folio 7,510.00: the lines no longer add up first (arithmetic), and with a consistent set of lines the total check fires
-        Assert.Equal(R.Arith, Reason(() => R.Assess(lines, 0, 750_998, hcc, null)));
+        // DEC-330: a paper total of 7,509.98 is not a whole rupee; with consistent lines that are not this folio the total check fires
+        Assert.Equal(R.RoundOff, Reason(() => R.Assess(lines, 0, 750_998, hcc, null)));
         var shorter = lines.Select(l => l with { }).ToList();
-        shorter[0] = shorter[0] with { Gross = 699_998, Taxable = 666_666, Cgst = 16_666, Sgst = 16_666 };
-        var e = Assert.Throws<HccException>(() => R.Assess(shorter, 0, 750_998, hcc, null));
+        shorter[0] = shorter[0] with { Gross = 705_000, Taxable = 671_430, Cgst = 16_785, Sgst = 16_785 }; // lines add up to 7,560.00 (a whole rupee, parts = gross), the folio is 7,510.00
+        var e = Assert.Throws<HccException>(() => R.Assess(shorter, 0, 756_000, hcc, null));
         Assert.Equal(R.TotalMismatch, e.Details!["reason"].GetString());
         Assert.Contains("7,510.00", e.Message, StringComparison.Ordinal);
-        // round-off bound: two slabs allow at most 10 paise
+        // DEC-330 round-off bound: at most 50 paise either way, whatever the number of slabs (14 paise is a rounding difference, it only makes the slab differ from the folio: over the band needs the Owner)
         var wide = lines.Select(l => l with { }).ToList();
         wide[0] = wide[0] with { Cgst = 16_666 - 6, Sgst = 16_666 - 6 };
-        Assert.Equal(R.RoundOff, Reason(() => R.Assess(wide, 14, 751_000, hcc, null)));
+        Assert.Equal(R.SlabVariance, Reason(() => R.Assess(wide, 14, 751_000, hcc, null)));
+        wide[0] = wide[0] with { Cgst = 16_666 - 31, Sgst = 16_666 - 31 };
+        Assert.Equal(R.RoundOff, Reason(() => R.Assess(wide, 64, 751_000, hcc, null)));
         // a slab beyond the band needs a reason, and then waits for the Owner
         var off = lines.Select(l => l with { }).ToList();
         off[1] = off[1] with { Cgst = 520, Sgst = 480 };
