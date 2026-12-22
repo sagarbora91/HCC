@@ -1,12 +1,13 @@
-// `npm test`: runs tests/run.mjs in HCC_TEST_SHARDS separate node processes (default 4), one after another, and merges their evidence
+// `npm test`: runs tests/run.mjs in HCC_TEST_SHARDS separate node processes (default 8), one after another, and merges their evidence
 // into evidence/domain-tests.json with one summary line, so the gate reads it exactly as before.
-// Why (SF2A, 2 Dec 2026): the suites keep their FY26 states alive at module level, so one process for all 300+ suite files reached the
-// 8 GB heap limit, and Node 25 on Windows then ends WITHOUT any message (exit 1, no summary, no FAIL line). A shard that ends that way,
-// or writes no evidence, fails the whole run here and is named.
+// Why: the suites keep their FY26 states alive at module level, so memory grows with the number of suite files in one process. This PC runs a
+// memory watchdog (Engine project, ram-watchdog.ps1) that ends any node.exe above 6 GB with exit 1 and WITHOUT any message: no summary, no FAIL
+// line. (SF2A, 2 Dec 2026, took that for Node's 8 GB heap limit; found 23 Dec 2026, when shard 1 of 4 passed 6 GB.) A shard that ends that way,
+// or writes no evidence, fails the whole run here and is named: read the watchdog's log first, then raise HCC_TEST_SHARDS.
 // HCC_TEST_ONLY=<regex> (dev loop) still runs in one process, as before. HCC_TEST_SHARDS=1 gives the old single-process run.
 import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,rmSync,existsSync,mkdirSync} from 'node:fs';
-const n=process.env.HCC_TEST_ONLY?1:Math.max(1,Number(process.env.HCC_TEST_SHARDS??4)|0);
+const n=process.env.HCC_TEST_ONLY?1:Math.max(1,Number(process.env.HCC_TEST_SHARDS??8)|0);
 const node=process.execPath,args=['--max-old-space-size=8192','tests/run.mjs'];
 if(n===1){const r=spawnSync(node,args,{stdio:'inherit',env:{...process.env,HCC_TEST_SHARD:''}});process.exit(r.status??1);}
 mkdirSync('evidence',{recursive:true});
