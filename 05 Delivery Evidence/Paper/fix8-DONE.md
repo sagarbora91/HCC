@@ -18,7 +18,25 @@ Branch `claude/fix6`, same worktree, on top of the Opus re-check `fix7-RECHECK.m
 Prototype `tests/sync-zz-pap-fix8.mjs` (10 `[FIX8]`): the pure rule (all probe figures), P1 and P1b at the desk (collect / refund words, stay stays in house), P1b at entry, P2, the 0.50 boundary both ways (x.50 folio paid at the rupee below and above: line −0.50 / +0.50, balance 0), reject then corrected entry = exactly one live round-off line (line, reversal, line), the two dialogs' blockers and the phone checklist, P7 (charge one night, revoke, rate change: the company's night keeps ₹3,000 + ₹150, the revoked nights re-priced), the mark surviving a later move and the capped pair never re-priced, old state without the mark. One older test (`[FIX7]` paperNeeded far-open case) now expects the desk's rupee words instead of the generic message.
 Server: `Fix8PaperCheckoutRuleSqlTests` (6: P1 + P1b, P2, entry-time settle, the 0.50 boundary both ways with reject and one live line and the reversal date, the pure rule, `CapTaxMismatch` guard), `Sf3CompStayTests.FIX8_R73…` (charge, revoke, rate change: ₹3,000 kept, mark row exists, move to the guest folio copies the mark, second rate change leaves it), `PaperReentrySqlTests` now asserts `Totals` (F6-8) is the FO-23 difference list alone and a subset of `Blockers`.
 
-**Results: NOT COMPLETE.** The C: drive filled up (0 bytes free) during the final runs, so the server test runs and the final `npm test` could not finish. See the closing message for what did pass before that.
+## Results
+
+Run through the lock, committed and pushed before the long runs; temp files on E: (C: had filled up; the first attempt at the server runs died for lack of space, not for a code fault, and was rerun).
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm run build` | OK (5,275 KB) |
+| `npm test` (4 shards) | **3907/3907** (3897 before; +10 `[FIX8]`) |
+| themes check / catalogue check | up to date / up to date (128 reports) |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings, 0 errors |
+| `node tools/migrations-lock.mjs` | in step, 264 migrations (4990 added) |
+| Invoices | 147/147 |
+| Billing | 181/181 |
+| Stays | 116/116 |
+| Reporting | 267/267 |
+| Integration, filtered (Sf3CompStay 9, F8Tests2Split 9, Sf2b 44, F8dSplitMoney 6, SfGolden 3, FIX8 1) | 72/72 |
+| Accounting filtered (StayComplimentary) | 1/1 (Sf3Move passed 1/1 in the earlier run) |
+| Groups filtered (GroupSplitFolio) | 8/8 |
 
 ## Not checked / judgement calls
 - `CapTaxMismatch` on the charge path: with whole-rupee caps and the legal slabs (multiples of 1 %) the pair's tax always equals the night's tax (a whole-rupee cap has an exact tax), so the guard cannot be reached through the HTTP path with real data. The test shows the guard with an injected tax function and that the golden cut holds; the charge path calls the same `SplitFolioRules.CutNight` as a normal night.
