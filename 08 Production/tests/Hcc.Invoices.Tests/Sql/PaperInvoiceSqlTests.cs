@@ -157,9 +157,13 @@ public sealed class PaperInvoiceSqlTests
         Assert.Equal("PAPER_DATE_AHEAD", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, date: D24.AddDays(1)))));
         var closed = await Expect.Fails(HccErrorCode.DAY_CLOSED, () => EnterAsync(w, w.H.Manager, Req(st.FolioId, date: D24.AddDays(-1))));
         Assert.Contains("closed", closed.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("PAPER_TOTAL_MISMATCH", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: [Room(gross: 419_998, taxable: 399_998)], total: 419_998))));
-        Assert.Equal("PAPER_ARITH", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, total: 420_001))));
-        Assert.Equal("PAPER_ROUNDOFF", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: [Room(cgst: 9_994, sgst: 9_994)], roundOff: 12))));
+        // DEC-330 (22 Dec 2026): the lines add to a whole Rs 4,250.00 (parts = gross, no round-off) against the folio's Rs 4,200.00; a total with paise is not a whole rupee; the typed round-off must be total minus parts;
+        // a 0.12 round-off is a rounding difference now (it only makes the CGST / SGST 0.06 off the folio: over the band, the Owner decides), 0.80 is over the 0.50 bound
+        Assert.Equal("PAPER_TOTAL_MISMATCH", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: [Room(gross: 425_000, taxable: 404_000, cgst: 10_500, sgst: 10_500)], total: 425_000))));
+        Assert.Equal("PAPER_ROUNDOFF", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, total: 420_001))));
+        Assert.Equal("PAPER_ARITH", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, roundOff: 10))));
+        Assert.Equal("PAPER_SLAB_VARIANCE", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: [Room(cgst: 9_994, sgst: 9_994)], roundOff: 12))));
+        Assert.Equal("PAPER_ROUNDOFF", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: [Room(cgst: 9_960, sgst: 9_960)], roundOff: 80))));
         Assert.Equal("PAPER_LINES", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: []))));
         Assert.Equal("PAPER_GSTIN", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, who: new PaperRecipientRequest("B2B", "Deccan Agro (fictional)", "27AAPFU0939F1ZX", null)))));
         Assert.Equal("PAPER_GSTIN", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, who: new PaperRecipientRequest("B2C", "Meera Joshi", "27AAPFU0939F1ZV", null)))));
@@ -209,7 +213,7 @@ public sealed class PaperInvoiceSqlTests
         await w.H.Stays.CheckoutStayAsync(w.H.Ctx(w.H.Reception, "CheckoutStay"), new Hcc.Contracts.Stays.CheckoutStayRequest(st.StayId, version, PaperBill: true), Ct);
         Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.paper_invoice WHERE folio_id = {st.FolioId} AND status = 'Needed';", Ct));
         // the desk types a wrong total: refused, and the stay is STILL marked (the old mapper left it with no row: the day closed and "Issue invoice" gave it a system number)
-        Assert.Equal("PAPER_TOTAL_MISMATCH", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: [Room(gross: 419_998, taxable: 399_998)], total: 419_998))));
+        Assert.Equal("PAPER_TOTAL_MISMATCH", await ReasonAsync(() => EnterAsync(w, w.H.Manager, Req(st.FolioId, lines: [Room(gross: 425_000, taxable: 404_000, cgst: 10_500, sgst: 10_500)], total: 425_000))));
         Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.paper_invoice WHERE folio_id = {st.FolioId} AND status = 'Needed';", Ct));
         Assert.Contains("paper", await BlockingAsync(w));
         Assert.Equal("PAPER_NEEDS_INVOICE", await ReasonAsync(() => w.IssueAsync(st.FolioId, ct: Ct)));
