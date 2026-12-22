@@ -117,7 +117,9 @@ function InvoicesTab(){
 /** D29-2: the desk types the GST rate as a percent (5, 12, 18 or 2.5); the command carries hundredths of a percent (500). */
 export const gstPercentToBps=(v:string)=>String(v??'').trim()===''?NaN:Math.round(Number(String(v).replace(',','.'))*100); // F4-4: a blank is NaN (refused with "Line n, GST %"), never 0 %
 /** What the command carries: NaN (blank or not a number) travels as -1 so that both sides refuse it as "Line n, GST %" (JSON would turn NaN into null). */
-const bpsToSend=(v:string)=>{const n=gstPercentToBps(v);return Number.isNaN(n)?-1:n;};
+export const bpsToSend=(v:string)=>{const n=gstPercentToBps(v);return Number.isNaN(n)?-1:n;};
+/** F4-2: the entry date starts at the day recorded at check-out (the prototype's own field; in server mode the Needed row's date from the paper list), then the planned departure. */
+export const paperEntryDate=(s:{date:string;paperX?:{stays?:Record<string,{date?:string}>}},b?:{id:string;paperInvoiceNeeded?:string;departure?:string}):string=>b?.paperInvoiceNeeded??s.paperX?.stays?.[b?.id??'']?.date??b?.departure??s.date;
 type L={desc:string;sac:string;qty:string;pct:string;gross:string;taxable:string;cgst:string;sgst:string};
 const blankLine=():L=>({desc:'',sac:'996311',qty:'1',pct:'5',gross:'',taxable:'',cgst:'',sgst:''});
 type Sec='bill'|'buyer'|'line'|'amounts'|'total';
@@ -125,8 +127,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
   const {s,run,busy}=useHcc();
   const ser=useSeries();
   const b=s.bookings.find(x=>x.id===id);
-  const [h,setH]=useState({no:'',date:b?.paperInvoiceNeeded??s.paperX?.stays?.[b?.id??'']?.date??b?.departure??s.date, // F4-2: the day recorded at check-out (server mode: the Needed row's date)
-    time:'',copy:'Original',name:b?.guest??'',gstin:'',roundOff:'0',total:'',reason:''});
+  const [h,setH]=useState({no:'',date:paperEntryDate(s,b),time:'',copy:'Original',name:b?.guest??'',gstin:'',roundOff:'0',total:'',reason:''});
   const [lines,setLines]=useState<L[]>([blankLine()]);
   const [sec,setSec]=useState<Sec>('bill');
   const [cur,setCur]=useState(0);
