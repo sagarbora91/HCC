@@ -11,7 +11,7 @@ import {mmCheckoutChecklist,mmCheckoutCommand} from './logic';
 import {IssueInvoiceAction} from '../../features/folio/modals';
 import {CompanyCreditPanel} from '../../features/groups/credit';
 import {ApplyDepositPanel,useOtaCredit} from '../../features/folio/deposit'; // ACC-2
-import {usePaperCheckout} from '../../features/folio/PaperCheckout'; // PAP fix 4 · D29-1
+import {usePaperCheckout,checkoutExtras} from '../../features/folio/PaperCheckout'; // PAP fix 4 · D29-1
 // F8-SF-UI
 import {folioLineDesc} from '../../domain/reports/documents/folio'; // D27-2
 import {sfIsSplit,sfView} from '../../services/mock';
@@ -54,7 +54,7 @@ export function MmCheckout({id}:{id?:string}){
       <button type="button" className="btn" onClick={()=>open(sfOpen(b,'invoice','A'))}><Printer size={18}/>Invoice preview</button>
     </div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Folio</button>
-      <button className="btn primary mm-big" disabled={busy||!c.clear||!canCheckout} onClick={()=>run({...mmCheckoutCommand(b.id),...(ota.on&&!split?{otaCredit:true,key:'checkout:'+b.id+':ota'}:{}),...(paperBox.on?{paperNeeded:true,key:'checkout:'+b.id+':paper'}:{})},paperBox.on?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>open(sfOpen(b,'invoice','A'))})}>{paperBox.on?'Check out on paper':'Confirm checkout'} <ArrowRight size={18}/></button></div></>;
+      <button className="btn primary mm-big" disabled={busy||!c.clear||!canCheckout} onClick={()=>run({...mmCheckoutCommand(b.id),...checkoutExtras(b.id,{ota:ota.on&&!split,paper:paperBox.on})},paperBox.on?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>open(sfOpen(b,'invoice','A'))})}>{paperBox.on?'Check out on paper':'Confirm checkout'} <ArrowRight size={18}/></button></div></>;
 }
 
 export function MmInvoice({id}:{id?:string}){

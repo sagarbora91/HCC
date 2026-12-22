@@ -468,4 +468,18 @@ public sealed class PaperReentrySqlTests
         var checks = (await w.H.Closing.GetPreflightAsync(w.H.As(w.H.Owner), D24, Ct)).Checks;
         Assert.Contains(checks, c => c.Id == "paper" && c.Blocking);
     }
+
+    /// <summary>FIX6 F4-2: a stay marked "checked out on paper" (Needed) reports the day recorded at check-out as its date, so the production entry form starts at the departure day, not at the planned one.</summary>
+    [Fact]
+    public async Task F4_2_a_Needed_stay_in_the_paper_list_carries_the_day_recorded_at_check_out()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var a = await w.DepartedStayAsync("105", ac006: false, ct: Ct);
+        await Inv(w).MarkNeededAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpNeeded), new FolioPaperRequest(a.FolioId), Ct);
+        var row = Assert.Single(await Re(w).StaysAsync(w.H.PropertyId, w.H.Owner, Ct));
+        Assert.Equal("Needed", row.Status);
+        var needed = await w.H.LongAsync($"SELECT CONVERT(BIGINT, FORMAT(needed_date, 'yyyyMMdd')) FROM ivc.paper_invoice WHERE folio_id = {a.FolioId};", Ct);
+        Assert.NotNull(row.PaperDate); // before: null, so the page fell back to the planned departure
+        Assert.Equal(needed, long.Parse(row.PaperDate!.Value.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture));
+    }
 }

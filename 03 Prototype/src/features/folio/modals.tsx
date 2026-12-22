@@ -2,7 +2,7 @@
 // company credit (SCR-10), sample invoice, refund request, correction request and credit note.
 import {ppStayState,ppFolioLine,ppCopyMark,ppCopyDate} from '../../domain/streams/paper-invoice'; // PAP lane 3: server-mode paper state; lane 5: folio line + copy mark
 import {CompStayNote} from './CompStay'; // SF3-C1
-import {usePaperCheckout} from './PaperCheckout'; // PAP fix 4 · D29-1
+import {usePaperCheckout,checkoutExtras} from './PaperCheckout'; // PAP fix 4 · D29-1
 import {PrintTitle,PrintNotes} from '../exports/PrintNotes';
 import {DocPrintButton} from '../reports/documents/DocButton'; // F7-R7
 import {printDocument} from '../../app/native';
@@ -230,7 +230,7 @@ export function CheckoutModal({id}:{id:string}){
     </div></div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Review folio</button>
       {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button className="btn subtle" disabled={busy} onClick={()=>open(sfOpen(b,'payment',sfDepositFolio(b)))}>{split?'Return deposit':'Settle / return deposit'}</button>}
-      <button className="btn primary" disabled={busy} onClick={()=>run({type:'CHECKOUT',id:b.id,...(ota.on&&!split?{otaCredit:true}:{}),...(paper?{paperNeeded:true}:{}),key:'checkout:'+b.id+(ota.on&&!split?':ota':'')+(paper?':paper':'')},paper?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>{paper?'Check out on paper':'Confirm checkout'} <ArrowRight size={16}/></button></div></>;
+      <button className="btn primary" disabled={busy} onClick={()=>run({type:'CHECKOUT',id:b.id,...checkoutExtras(b.id,{ota:ota.on&&!split,paper})},paper?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>{paper?'Check out on paper':'Confirm checkout'} <ArrowRight size={16}/></button></div></>;
 }
 export function InvoiceModal({id}:{id:string}){
   const {b:b0,s,booking,modal}=useBooking(id);
