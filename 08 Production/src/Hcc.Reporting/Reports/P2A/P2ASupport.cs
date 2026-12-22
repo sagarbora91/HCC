@@ -49,6 +49,7 @@ internal static partial class P2A
     public static string? RoomColumn(string kind, string label)
     {
         if (kind == "room") return "tariff";
+        if (kind == "correction" && Hcc.Domain.Invoices.PaperInvoiceRules.IsRoundOffLabel(label)) return null; // DEC-332: the paper round-off line is no room charge of any column
         if (kind is "discount" or "correction") return "other";
         if (ExtraRx().IsMatch(label)) return "extra";
         return MealRx().IsMatch(label) ? "other" : null;

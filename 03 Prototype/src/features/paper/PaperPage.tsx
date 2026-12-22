@@ -21,7 +21,8 @@ const paise=(v:string)=>Math.round(Number(v||0)*100);
 const userName=(s:ReturnType<typeof useHcc>['s'],id?:string)=>s.users.find(u=>u.id===id)?.name.split(' · ')[0]??id??'—';
 
 /** D29-9: the hotel's own manual series: its prefix, the financial year of the business date, "/M" (the demo hotel's is DEMO, the Hotel Parth's HPE). */
-const useSeries=()=>{const {s}=useHcc();const prefix=ppPrefix(s,s.date);return {prefix,head:`${prefix}/${fdmFyCode(s.date)}/${PAPER_MARKER}`,eg:(n:number)=>ppFormat(prefix,s.date,n)};};
+const useSeries=()=>{const {s}=useHcc();const at=ppOpenOutage(s)?.startDate??s.date; // F4-8: the financial year follows the outage start (an outage over 31 Mar -> 1 Apr keeps the year of the bills it started with)
+  const prefix=ppPrefix(s,at);return {prefix,head:`${prefix}/${fdmFyCode(at)}/${PAPER_MARKER}`,eg:(n:number)=>ppFormat(prefix,at,n)};};
 /** One sub-screen at a time on the phone and tablet: a task never scrolls (DEC-213), so a long form is cut into screens, each of which fits. */
 function Seg<T extends string>({value,onChange,opts,label}:{value:T;onChange:(v:T)=>void;opts:{id:T;label:string}[];label:string}){
   return <div className="paper-seg" role="group" aria-label={label}>{opts.map(o=><button key={o.id} type="button" className={o.id===value?'on':''} aria-pressed={o.id===value} onClick={()=>onChange(o.id)}>{o.label}</button>)}</div>;
@@ -114,7 +115,11 @@ function InvoicesTab(){
 }
 
 /** D29-2: the desk types the GST rate as a percent (5, 12, 18 or 2.5); the command carries hundredths of a percent (500). */
-export const gstPercentToBps=(v:string)=>Math.round(Number(String(v||'0').replace(',','.'))*100);
+export const gstPercentToBps=(v:string)=>String(v??'').trim()===''?NaN:Math.round(Number(String(v).replace(',','.'))*100); // F4-4: a blank is NaN (refused with "Line n, GST %"), never 0 %
+/** What the command carries: NaN (blank or not a number) travels as -1 so that both sides refuse it as "Line n, GST %" (JSON would turn NaN into null). */
+export const bpsToSend=(v:string)=>{const n=gstPercentToBps(v);return Number.isNaN(n)?-1:n;};
+/** F4-2: the entry date starts at the day recorded at check-out (the prototype's own field; in server mode the Needed row's date from the paper list), then the planned departure. */
+export const paperEntryDate=(s:{date:string;paperX?:{stays?:Record<string,{date?:string}>}},b?:{id:string;paperInvoiceNeeded?:string;departure?:string}):string=>b?.paperInvoiceNeeded??s.paperX?.stays?.[b?.id??'']?.date??b?.departure??s.date;
 type L={desc:string;sac:string;qty:string;pct:string;gross:string;taxable:string;cgst:string;sgst:string};
 const blankLine=():L=>({desc:'',sac:'996311',qty:'1',pct:'5',gross:'',taxable:'',cgst:'',sgst:''});
 type Sec='bill'|'buyer'|'line'|'amounts'|'total';
@@ -122,7 +127,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
   const {s,run,busy}=useHcc();
   const ser=useSeries();
   const b=s.bookings.find(x=>x.id===id);
-  const [h,setH]=useState({no:'',date:b?.paperInvoiceNeeded??b?.departure??s.date,time:'',copy:'Original',name:b?.guest??'',gstin:'',roundOff:'0',total:'',reason:''});
+  const [h,setH]=useState({no:'',date:paperEntryDate(s,b),time:'',copy:'Original',name:b?.guest??'',gstin:'',roundOff:'0',total:'',reason:''});
   const [lines,setLines]=useState<L[]>([blankLine()]);
   const [sec,setSec]=useState<Sec>('bill');
   const [cur,setCur]=useState(0);
@@ -131,7 +136,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
   const sum=lines.reduce((a,l)=>a+paise(l.taxable)+paise(l.cgst)+paise(l.sgst),0)+paise(h.roundOff);
   const at=Math.min(cur,lines.length-1),l=lines[at]!;
   const submit=()=>{void run({type:'PAPER_INVOICE_ENTER',id,key:'paper:enter:'+nonce(),paper:{no:h.no,date:h.date,time:h.time,copy:h.copy,recipient:{type:h.gstin?'B2B':'B2C',name:h.name,...(h.gstin?{gstin:h.gstin}:{})},
-    lines:lines.map(x=>({desc:x.desc,sac:x.sac,qty:Number(x.qty||1),bps:gstPercentToBps(x.pct),gross:paise(x.gross),taxable:paise(x.taxable),cgst:paise(x.cgst),sgst:paise(x.sgst)})),roundOff:paise(h.roundOff),total:paise(h.total),...(h.reason?{varianceReason:h.reason}:{})}},'Paper invoice entered').then(ok=>{if(ok)onDone();});};
+    lines:lines.map(x=>({desc:x.desc,sac:x.sac,qty:Number(x.qty||1),bps:bpsToSend(x.pct),gross:paise(x.gross),taxable:paise(x.taxable),cgst:paise(x.cgst),sgst:paise(x.sgst)})),roundOff:paise(h.roundOff),total:paise(h.total),...(h.reason?{varianceReason:h.reason}:{})}},'Paper invoice entered').then(ok=>{if(ok)onDone();});};
   return <section className="paper-entry" aria-label="Enter the paper invoice"><h2 className="paper-entry-h">Paper invoice for {b.guest} · room {b.room}</h2>
     <FormSections sections={[{id:'bill',label:'Bill'},{id:'buyer',label:'Buyer'},{id:'line',label:`Line ${at+1}`},{id:'amounts',label:'Amounts'},{id:'total',label:'Totals'}]} value={sec} onChange={v=>setSec(v as Sec)}
       actions={<><button type="button" className="text-btn" onClick={onDone}>Cancel</button><button type="button" className="btn primary" disabled={busy||!h.no||!h.total} onClick={submit}>Enter</button></>}>
@@ -166,7 +171,7 @@ function EnterInvoice({id,onDone}:{id:string;onDone:()=>void}){
         <F label="Round-off on the paper (₹)"><input inputMode="decimal" value={h.roundOff} onChange={e=>setH({...h,roundOff:e.target.value})}/></F>
         <F label="Total on the paper (₹)"><input inputMode="decimal" value={h.total} onChange={e=>setH({...h,total:e.target.value})}/></F>
         <F label="Reason, if a rate slab differs from HCC (Owner decides)" wide><input value={h.reason} maxLength={200} onChange={e=>setH({...h,reason:e.target.value})}/></F>
-        <FitNote className="paper-hint" lines={1} text={<>Lines + round-off add up to {money(sum)} · the total must equal the folio total to the paisa (a mismatch is refused with the figures).</>}/></div>}
+        <FitNote className="paper-hint" lines={1} text={<>Lines + round-off add up to {money(sum)} · the total is a whole number of rupees, the folio total rounded to the nearest rupee (a mismatch is refused with the figures).</>}/></div>}
     </FormSections></section>;
 }
 

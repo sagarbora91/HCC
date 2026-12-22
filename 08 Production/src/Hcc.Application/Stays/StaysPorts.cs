@@ -30,7 +30,7 @@ public interface IStayFolioPort
     Task AssertCheckoutSettledAsync(ICommandTransaction tx, CheckoutFolioCheck check, CancellationToken ct = default);
 }
 
-public sealed record CheckoutFolioCheck(long FolioId, long ReservationId, DateOnly Arrival, DateOnly Departure, long? CompanyCreditApprovalId);
+public sealed record CheckoutFolioCheck(long FolioId, long ReservationId, DateOnly Arrival, DateOnly Departure, long? CompanyCreditApprovalId, bool PaperBill = false); // DEC-332: a paper check-out may leave up to the round-off limit open (the paper bill, when entered, clears it)
 
 // F8-INT · split folio checkout (SF-CONTRACT §4 CHECKOUT, §5). Implemented by Hcc.Application.Billing.SplitCheckoutPort; optional in StaysCommands
 // (absent = today's single-folio path for every stay).

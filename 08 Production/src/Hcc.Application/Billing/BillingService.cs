@@ -556,7 +556,7 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
     /// one is named (DEC-041 binding: amount = balance, folio version unchanged since approval), then requires every agreed night
     /// [arrival, departure) posted, balance 0, deposit returned and no pending approval on the folio. Locks the folio row.
     /// </summary>
-    public async Task SettleForCheckoutAsync(ICommandTransaction tx, Caller caller, long folioId, DateOnly arrival, DateOnly departure, long? companyCreditApprovalId, CancellationToken ct = default)
+    public async Task SettleForCheckoutAsync(ICommandTransaction tx, Caller caller, long folioId, DateOnly arrival, DateOnly departure, long? companyCreditApprovalId, CancellationToken ct = default, bool paperBill = false)
     {
         ArgumentNullException.ThrowIfNull(tx);
         ArgumentNullException.ThrowIfNull(caller);
@@ -575,7 +575,13 @@ public sealed class BillingService(ICommandRunner runner, IBillingStore store, I
         for (var d = arrival; d < departure; d = d.AddDays(1))
             if (!nights.Contains(d)) throw Invalid("Post all agreed stay charges before checkout.");
         var figures = FolioStatement.Compute(lines, await store.ReceiptsAsync(tx, f.FolioId, ct).ConfigureAwait(false));
-        if (figures.Balance != Paise.Zero) throw Invalid("Settle the folio exactly before checkout. Refund any excess receipt.");
+        // DEC-332 (owner 22 Dec 2026): a paper check-out (PaperBill) may leave up to the round-off limit (0.50) open: the guest paid the rounded paper total; the paper bill, when entered, posts the round-off line that clears it
+        if (figures.Balance != Paise.Zero)
+        {
+            // DEC-334: only the round-off of a legal paper total may stay open, and the desk is told in rupees what to collect or refund
+            if (!paperBill) throw Invalid("Settle the folio exactly before checkout. Refund any excess receipt.");
+            if (!Hcc.Domain.Invoices.PaperInvoiceRules.CheckoutOpenOk(figures.Total.Value, figures.Balance.Value)) throw Invalid(Hcc.Domain.Invoices.PaperInvoiceRules.CheckoutOpenText(figures.Total.Value, figures.Balance.Value));
+        }
         if (figures.Deposit != Paise.Zero) throw Invalid("Return the refundable deposit before checkout.");
         var now = Now;
         var approvals = await store.ApprovalsForFolioAsync(tx, f.FolioId, ct).ConfigureAwait(false);

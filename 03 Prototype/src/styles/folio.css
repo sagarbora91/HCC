@@ -123,3 +123,8 @@
 @media(min-width:760px){
   .modal.fit-modal:has(.co-grid)>.modal-body>.modal-actions{margin-top:0;padding-top:10px}
 }
+
+/* FIX6 DEC-328: "Keep the night free" / "Charge the company" when a free night moves to a company folio: a 48 px target, the text wraps beside the radio (desktop dialog and phone sheet share it) */
+.form .sf-comp-choice label{display:flex;flex-direction:row;align-items:flex-start;gap:4px;min-height:48px;height:auto;white-space:normal}
+.form .sf-comp-choice label>span{min-width:0;flex:1 1 auto;padding:12px 0}
+.form .sf-comp-choice input[type=radio]{flex:none;width:24px;height:24px;margin:12px;accent-color:var(--primary)}

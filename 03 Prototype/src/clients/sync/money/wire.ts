@@ -2,6 +2,7 @@
 // prototype's state shapes. No I/O here (sync/money.ts does the reads and commands). Money stays integer paise; GST is NEVER recomputed:
 // every line keeps the server's posted taxBps snapshot, and folioFromServer refuses a folio whose posted tax or totals the prototype's own
 // selectors (lineTax / totals) would show differently.
+import {PAPER_ROUNDOFF_LABEL} from '../../../domain/streams/paper-invoice'; // DEC-332
 import type {Booking,Line,Receipt,Approval,CompRecord} from '../../../services/mock';
 import {totals,lineTax} from '../../../services/mock';
 import type {ShiftRecord} from '../../../domain/streams/closing';
@@ -19,7 +20,7 @@ export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:s
 export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number;
   /** SF3-B1: the method the receipt was entered with when its payment type was corrected (then `tender` is the current method). */correctedFrom?:string|null};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
-  decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null};
+  decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null;compChoice?:string|null};
 export type SrvFolioTotals={netPaise:number;taxPaise:number;totalPaise:number;paidPaise:number;depositPaise:number;companyCreditPaise:number;balancePaise:number};
 export type SrvFolio={folioId:number;reservationId:number;reservationStatus:string;businessDate:string;version:string;lines:SrvFolioLine[];receipts:SrvFolioReceipt[];
   approvals:SrvApproval[];totals:SrvFolioTotals;
@@ -65,6 +66,7 @@ export function lineFromServer(l:SrvFolioLine):Line{
   const kind=LINE_KIND[l.kind];if(!kind)throw new HccClientError('PROTOCOL',`Unknown folio line kind ${l.kind}.`);
   const out:Line={id:protoId(l.chargeId),label:l.label,amount:paise(l.amountPaise,'amountPaise'),date:isoDate(l.serviceDate,'serviceDate'),kind,taxBps:l.taxBps};
   if(l.reversesChargeId!=null)out.reversalOf=protoId(l.reversesChargeId);
+  if(kind==='adjustment'&&l.label.includes(PAPER_ROUNDOFF_LABEL))out.roundOff=true; // DEC-332: the paper round-off line (and its reversal) is no revenue and no part of HCC's paper figures
   if(l.movedToChargeId!=null)out.movedTo=protoId(l.movedToChargeId); // SF2B-MOVE
   if(l.movedFromChargeId!=null)out.movedFrom=protoId(l.movedFromChargeId);
   if(l.nightRestOfChargeId!=null)out.nightRestOf=protoId(l.nightRestOfChargeId); // SF2B-CAP: a rest line adds money, not a night
@@ -95,7 +97,7 @@ export function approvalFromServer(a:SrvApproval,bookingId:string):Approval{
   else if(a.action==='credit')out.kind='company-credit';
   else if(a.action==='guest-credit')out.kind='guest-credit'; // F8C-SYNC: LF B2 guest credit (RequestGuestCredit), the split checkout names it per folio
   else if(a.action==='correction'){out.kind='correction';out.target=protoId(a.targetId);}
-  else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);if(a.toFolioLetter)out.meta={...out.meta,toFolio:a.toFolioLetter};} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
+  else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);if(a.toFolioLetter)out.meta={...out.meta,toFolio:a.toFolioLetter};if(a.compChoice)out.meta={...out.meta,compChoice:a.compChoice};} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
   else if(a.action==='payment-type'){out.kind='payment-type';out.target=protoId(a.targetId);} // SF3-B1: a Manager / Owner decides it through DecideApproval
   else if(a.action==='stay-complimentary')out.kind='stay-complimentary' as Approval['kind']; // SF3-C1: part 2 files these
   else if(a.action==='cash-difference')out.kind='cash-difference';

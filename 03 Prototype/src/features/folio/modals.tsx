@@ -2,7 +2,7 @@
 // company credit (SCR-10), sample invoice, refund request, correction request and credit note.
 import {ppStayState,ppFolioLine,ppCopyMark,ppCopyDate} from '../../domain/streams/paper-invoice'; // PAP lane 3: server-mode paper state; lane 5: folio line + copy mark
 import {CompStayNote} from './CompStay'; // SF3-C1
-import {usePaperCheckout} from './PaperCheckout'; // PAP fix 4 · D29-1
+import {usePaperCheckout,checkoutCommand} from './PaperCheckout'; // PAP fix 4 · D29-1
 import {PrintTitle,PrintNotes} from '../exports/PrintNotes';
 import {DocPrintButton} from '../reports/documents/DocButton'; // F7-R7
 import {printDocument} from '../../app/native';
@@ -53,7 +53,7 @@ export function FolioApprovalRow({a,showGuest=false}:{a:Approval;showGuest?:bool
   const target=kind==='refund'?` · receipt ${a.target}`:kind==='correction'?` · line ${b?.lines.find(l=>l.id===a.target)?.label??a.target}`:kind==='credit-note'&&a.target?` · invoice ${a.target}`:kind==='payment-type'?` · receipt ${a.target} to ${String((a.meta as {method?:string}|undefined)?.method??'')}`:'';
   const okMsg:Record<string,string>={'stay-complimentary':'Complimentary stay approved — the open nights now post at ₹0','payment-type':'Payment type corrected — the books follow today','line-move':'Move approved — the charge is now on the other folio',discount:'Discount approved and posted',refund:'Refund approved — a cashier can now execute it','company-credit':'Company credit approved — it is applied at checkout',correction:'Correction approved — reversal line posted','credit-note':'Credit note approved and issued'};
   return <div className="request folio-request">
-    <div><strong>{folioKindLabel[kind]??kind}{kind==='line-move'&&(a.meta as Record<string,unknown>|undefined)?.toFolio?` ${String((a.meta as Record<string,unknown>).toFolio)}`:''} · {money(a.amount)}{showGuest&&b?` · ${b.guest}`:''}</strong>
+    <div><strong>{folioKindLabel[kind]??kind}{kind==='line-move'&&(a.meta as Record<string,unknown>|undefined)?.toFolio?` ${String((a.meta as Record<string,unknown>).toFolio)}`:''}{kind==='line-move'&&(a.meta as Record<string,unknown>|undefined)?.compChoice?(a.meta as Record<string,unknown>).compChoice==='charge'?' · Charge the company':' · Keep the night free':''} · {money(a.amount)}{showGuest&&b?` · ${b.guest}`:''}</strong>
       <p>{a.id}{showGuest&&b?` · ${bookingRef(b)}`:''}{target} · {a.reason} · requested by {userName(s,a.actor)}{a.approver?` · decided by ${userName(s,a.approver)}`:''}{a.expiresAt&&status==='Pending'?` · expires ${shortDate(a.expiresAt.slice(0,10))} ${a.expiresAt.slice(11)}`:''}</p>
       {status==='Pending'&&own&&<p className="muted">Your own request — another authorised user must decide it.</p>}
       {canDecide&&!own&&overLimit&&<p className="muted">{ownerOnly?'Corrections and credit notes are approved by an Owner.':aprLimit!==undefined?`Above ${money(aprLimit)} — only an Owner can approve this discount.`:`Above ${money(FOLIO_MANAGER_CREDIT_LIMIT)} — only an Owner can approve this company credit.`}</p>}
@@ -215,7 +215,7 @@ export function CheckoutModal({id}:{id:string}){
   if(!b)return <Missing/>;
   const split=sfIsSplit(b); // F8-SF-UI: a split stay settles every folio on one sheet
   const paper=paperBox.on;
-  const t=totals(b),n=folioNights(b),blockers=split?sfSettleSheet(s,b).blockers:folioCheckoutBlockers(s,b,t);
+  const t=totals(b),n=folioNights(b),blockers=split?sfSettleSheet(s,b).blockers:folioCheckoutBlockers(s,b,t,paper);
   const pending=folioApprovalsFor(s,b.id).filter(a=>folioApprovalStatus(s,a)==='Pending');
   return <><div className="modal-heading"><h2>Ready to say goodbye?</h2><p>Review {b.guest}’s folio before releasing Room {b.room}.</p></div>
     <div className="summary-list co-summary"><div><span>Room nights posted / agreed</span><strong>{n.posted} of {n.agreed}</strong></div><div><span>Total charges including GST</span><strong>{money(t.total)}</strong></div><div><span>Net payments</span><strong>{money(t.paid)}</strong></div><div><span>Outstanding balance</span><strong>{money(t.balance)}</strong></div><div><span>Deposit to return</span><strong>{money(t.deposit)}</strong></div><div><span>Pending approvals</span><strong>{pending.length?pending.map(a=>a.id).join(', '):'None'}</strong></div></div>
@@ -230,7 +230,7 @@ export function CheckoutModal({id}:{id:string}){
     </div></div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Review folio</button>
       {permission('payments')&&(split?t.deposit>0:t.balance>0||t.deposit>0)&&<button className="btn subtle" disabled={busy} onClick={()=>open(sfOpen(b,'payment',sfDepositFolio(b)))}>{split?'Return deposit':'Settle / return deposit'}</button>}
-      <button className="btn primary" disabled={busy} onClick={()=>run({type:'CHECKOUT',id:b.id,...(ota.on&&!split?{otaCredit:true}:{}),...(paper?{paperNeeded:true}:{}),key:'checkout:'+b.id+(ota.on&&!split?':ota':'')+(paper?':paper':'')},paper?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>{paper?'Check out on paper':'Confirm checkout'} <ArrowRight size={16}/></button></div></>;
+      <button className="btn primary" disabled={busy||(paper&&blockers.length>0)} onClick={()=>run(checkoutCommand(b.id,{ota:ota.on,paper,split}),paper?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>split?open(sfOpen(b,'invoice','A')):booking(b.id)})}>{paper?'Check out on paper':'Confirm checkout'} <ArrowRight size={16}/></button></div></>;
 }
 export function InvoiceModal({id}:{id:string}){
   const {b:b0,s,booking,modal}=useBooking(id);

@@ -33,7 +33,9 @@ public sealed record SplitCheckoutResult(long ReservationId, IReadOnlyList<Folio
 /// <summary>POST /api/v1/commands/MoveFolioCharge (billing, PERM-FOL-002). The charge goes to <c>ToFolioSeq</c> as a reversal on its folio plus an identical new line
 /// on the target (one transaction); <c>AlsoMoveChargeIds</c> = the discount lines of the same folio that reduce it and move with it. A caller who may decide approvals
 /// (Manager, Owner: PERM-APR-001) approves in the same step; anyone else files a 'line-move' approval that DecideApproval executes. Reason at least 10 characters.</summary>
-public sealed record MoveFolioChargeRequest(long ReservationId, long ChargeId, int ToFolioSeq, string Reason, IReadOnlyList<long>? AlsoMoveChargeIds = null);
+public sealed record MoveFolioChargeRequest(long ReservationId, long ChargeId, int ToFolioSeq, string Reason, IReadOnlyList<long>? AlsoMoveChargeIds = null, string? CompChoice = null);
+// CompChoice (DEC-328, owner 22 Dec 2026): required when a complimentary night moves to a COMPANY folio — "free" keeps the night free (Rs 0.00, the memo follows), "charge" reverses the free line and posts the night on the
+// company folio at the memo value (the agreed rate) with GST at the room slab of that night and no memo. Refused for a move to a guest or Udhaar folio ("charge"), ignored when no free night moves.
 
 /// <summary>One charge moved: its reversal on the source folio and the identical new line on the target.</summary>
 public sealed record ChargeMoved(long OriginalChargeId, long ReversalChargeId, long NewChargeId, int FromSeq, int ToSeq);

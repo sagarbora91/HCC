@@ -10,8 +10,14 @@ import {fdmFyCode,fdmFyLabel,fdmSeriesFor} from './frontdesk-master';
 import {mnyIsDrawer} from './money-master';
 import {money} from '../money';
 
-/** Paper figures differ from HCC's by at most this per slab and component (and the round-off line by this per slab) without the Owner (D1, CA's call; the Owner setting `paper.reconcile.bandPaise` lands with the screens lane). */
+/** Paper figures differ from HCC's by at most this per slab and component without the Owner (D1, CA's call; the Owner setting `paper.reconcile.bandPaise` lands with the screens lane). Since DEC-330 it no longer bounds the round-off line. */
 export const PAPER_BAND_PAISE=5;
+/** DEC-330 (owner 22 Dec 2026): the total on a paper bill is a whole rupee amount; the round-off line (total minus the lines) is at most this much either way (50 paise; exactly 50 may round up or down). */
+export const PAPER_ROUND_MAX=50;
+/** F4-4: the GST rates the hotel's paper bills may carry, in hundredths of a percent. Server twin: PaperInvoiceRules.GstRates. */
+export const PAPER_GST_BPS=[0,500,1200,1800,2800] as const;
+/** DEC-330: the paper total agrees with the folio total when it is the folio total rounded to a whole rupee (at most PAPER_ROUND_MAX either way). */
+export const ppTotalAgrees=(folioTotal:number,paperTotal:number)=>Math.abs(paperTotal-folioTotal)<=PAPER_ROUND_MAX;
 /** The marker the press prints in front of the four digits of the manual series (FO-08: HPE/2627/M0001). */
 export const PAPER_MARKER='M';
 export const PAPER_DIGITS=4;
@@ -22,7 +28,7 @@ export const PAPER_MIN_REASON=10,PAPER_MAX_REASON=200;
 export const PAPER_INV_DOC='MAN';
 
 export const PAPER_CODES=['PAPER_NO_FORMAT','PAPER_NO_DUPLICATE','PAPER_NO_CANCELLED','PAPER_NO_RANGE','PAPER_NO_FY','MAN_NOT_GENERATED','PAPER_DATE_AHEAD','PAPER_DATE_STAY',
-  'PAPER_MONTH_LOCKED','PAPER_TOTAL_MISMATCH','PAPER_SLAB_VARIANCE','PAPER_ROUNDOFF','PAPER_ARITH','PAPER_GSTIN','PAPER_SPLIT_V1','PAPER_PENDING','PAPER_APPROVER','PAPER_REASON',
+  'PAPER_MONTH_LOCKED','PAPER_TOTAL_MISMATCH','PAPER_ROUND_SETTLE','PAPER_SLAB_VARIANCE','PAPER_ROUNDOFF','PAPER_ARITH','PAPER_GSTIN','PAPER_SPLIT_V1','PAPER_PENDING','PAPER_APPROVER','PAPER_REASON',
   'PAPER_STATUS','PAPER_NOT_FOUND','PAPER_NEEDS_INVOICE','PAPER_LINES','PAPER_BOOK','PAPER_CN_V1','PAPER_NO_NOT_CANCELLED','PAPER_NOT_OUTAGE','PAPER_OUTAGE_OPEN_ITEMS','PAPER_OUTAGE_STATUS','PAPER_RECEIPT_NO','PAPER_RECEIPT_DUP','PAPER_RECEIPT_STAY','PAPER_SHIFT','PAPER_SHIFT_DIFF','PAPER_RECEIPT_CORRECT','PAPER_OUTAGE_START'] as const;
 export type PaperCode=typeof PAPER_CODES[number];
 
@@ -36,9 +42,10 @@ export const PAPER_TEXT:Record<PaperCode,string>={
   PAPER_DATE_AHEAD:'The paper invoice is dated after the business date. Close the earlier days first, then enter it.',
   PAPER_DATE_STAY:'The paper invoice date is not the day the guest left. A bill is issued at check-out, so the date must be the departure day.',
   PAPER_MONTH_LOCKED:'The invoice date is in a locked accounting day, GST month or financial year. The Owner unlocks it first, then enter the invoice.',
-  PAPER_TOTAL_MISMATCH:'The paper total is not the folio total. Correct the folio (a missing voucher, the rate) or the figures you typed; an issued paper bill is never edited.',
+  PAPER_ROUND_SETTLE:'The money received does not fit the paper bill: the folio must be paid exactly at the paper total (or exactly at HCC\'s figure). Correct the payment, or refund the difference, then enter the bill.',
+  PAPER_TOTAL_MISMATCH:'The paper total is not the folio total rounded to the nearest rupee. Correct the folio (a missing voucher, the rate) or the figures you typed; an issued paper bill is never edited.',
   PAPER_SLAB_VARIANCE:'The paper figures differ from the folio by more than the rounding band in a rate slab. Write the reason; the Owner decides.',
-  PAPER_ROUNDOFF:'The round-off line on the paper invoice is larger than a rounding difference can be.',
+  PAPER_ROUNDOFF:'The total on the paper must be the lines rounded to the nearest whole rupee: a whole-rupee amount and at most 0.50 away from the lines.',
   PAPER_ARITH:'The lines you typed do not add up to the total written on the paper invoice.',
   PAPER_GSTIN:'The company GSTIN on the paper invoice is not a valid GSTIN. Check the number against the paper copy.',
   PAPER_SPLIT_V1:'This stay has more than one folio. Paper invoices of a split stay are not entered yet: keep the paper numbers in the bill remarks and ask the CA to reconcile.',
@@ -82,7 +89,9 @@ export type PaperDay={date:string;invoiceCount:number;invoiceTotal:number;collec
 /** CC-01 / CC-03: one outage of the software. Open (declared) → Restored (HCC is back, re-entry runs) → Closed (every paper document entered or cancelled, gaps explained, day totals agree). */
 export type PaperOutage={id:string;serial:number;startDate:string;startTime:string;cause:string;firstInvoiceNo?:string;firstReceiptNo?:string;firstGrcNo?:string;declaredBy:string;declaredAt:string;
   status:'Open'|'Restored'|'Closed';restoredDate?:string;restoredTime?:string;restoreNote?:string;restoredBy?:string;days:PaperDay[];
-  closedBy?:string;closedAt?:string;closeReason?:string;countersignedBy?:string;countersignedAt?:string};
+  closedBy?:string;closedAt?:string;closeReason?:string;countersignedBy?:string;countersignedAt?:string;
+  /** N2 (server mode only): the server's own gap list and close blockers (the prototype's bookings carry no paper documents there, so the local rules would read "HCC 0" on every day). Hard = open items, totals = FO-23 differences. */
+  serverGaps?:string[];serverBlockers?:{hard:string[];totals:string[]}};
 /** FO-10: one cashier shift written on paper, entered as a CLOSED shift of its own (never the live till). */
 export type PaperShift={id:string;date:string;shift:'Morning'|'Evening'|'Night';from:string;to:string;cashier:string;opening:number;receiptNos:string[];paidOuts:{no:string;purpose:string;amount:number}[];
   handover:number;counted:number;expected:number;difference:number;differenceReason?:string;enteredBy:string;enteredAt:string};
@@ -115,9 +124,20 @@ export function ppParse(prefix:string,no:string):{fy:string;seq:number}|undefine
 export const ppFyLabelOfCode=(code:string)=>`20${code.slice(0,2)}-${code.slice(2,4)}`;
 
 /** Slabs of a folio as HCC computes them: per live line, tax half away from zero, SGST = half toward zero, CGST the rest (gstLineSplit); per slab (bps) and in total. */
+/** DEC-334 (proposed, fix round 8): a paper check-out may leave an open balance `b` (charges minus payments, paise) on a folio of HCC total `h` only when b is 0, or when the money received (h - b) is a whole rupee amount
+ *  AND |b| <= 0.50: then b is exactly the round-off of a legal paper total. Anything else is refused at the desk. One pure rule: handler, dialogs and tests use it. */
+export const ppCheckoutOpenOk=(h:number,b:number):boolean=>b===0||((h-b)%100===0&&Math.abs(b)<=PAPER_ROUND_MAX);
+/** The desk's words for a refused open balance, in rupees: what to collect or refund. */
+export function ppCheckoutOpenText(h:number,b:number):string{
+  const fix=b>0?`collect ${money(b)} more (HCC's figure ${money(h)})`:`refund ${money(-b)} (HCC's figure ${money(h)})`;
+  return `For a paper check-out the guest pays HCC's figure ${money(h)} exactly, or the whole rupee within 0.50 of it. Received ${money(h-b)}: ${fix}, or settle to the nearest whole rupee.`;
+}
+/** DEC-332: the label of the round-off line posted when a paper bill is entered; its reversal (reject) carries the same words. */
+export const PAPER_ROUNDOFF_LABEL='Round-off · paper invoice';
 export function ppHccFigures(b:Booking):PaperInvoice['hcc']{
   const by=new Map<number,PaperSlab>();let total=0;
   for(const l of b.lines){
+    if(l.roundOff)continue; // DEC-332: HCC's own figures never include the round-off line
     if(!l.amount&&!l.taxBps)continue;
     const x=gstLineSplit(l),a=by.get(l.taxBps)??{bps:l.taxBps,taxable:0,cgst:0,sgst:0};
     a.taxable+=l.amount;a.cgst+=x.cgst;a.sgst+=x.sgst;by.set(l.taxBps,a);total+=l.amount+x.tax;
@@ -187,6 +207,7 @@ const prefixSeq=(no:string)=>{const m=/^(.*)\/(\d{4})\/M(\d{4})$/.exec(no);retur
 export const ppCancelledOwn=(s:State,o:PaperOutage,c:PaperCancelled)=>{const nxt=ppNeighbours(s,o).next,at=c.at??'';return at>=o.declaredAt&&(!nxt||at<nxt.declaredAt);};
 /** Numbers between the first and the last number used (entered as an invoice or cancelled) that are neither: the desk must enter them or mark them cancelled before the outage closes. */
 export function ppGapList(s:State,o:PaperOutage):string[]{
+  if(o.serverGaps)return o.serverGaps; // N2: the server counted them
   const used=new Map<string,Set<number>>(); // "prefix/fy" -> seqs
   const put=(no?:string)=>{const p=no?prefixSeq(no):undefined;if(!p)return;const k=p.prefix+'/'+p.fy;(used.get(k)??used.set(k,new Set()).get(k)!).add(p.seq);};
   // fix round 3 M1: the range of an outage runs from its first number (or its lowest own number) to its highest own number; its own numbers are the invoices it owns and the numbers marked cancelled inside its window.
@@ -219,7 +240,10 @@ export function ppOutageLog(s:State,o:PaperOutage){
 }
 const eachDate=(from:string,to:string)=>{const out:string[]=[];for(let d=from,i=0;d<=to&&i<400;i++){out.push(d);const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+1);d=x.toISOString().slice(0,10);}return out;};
 /** What keeps an outage from closing (empty = it can close): open paper invoices, number gaps, cash receipts on no shift, missing or different FO-23 day totals. */
+/** The server's blockers: the FO-23 day-total differences have the shape "<date>: paper invoices …" / "<date>: paper collections …", everything else is a hard item. */
+export const ppSplitServerBlockers=(all:readonly string[]):{hard:string[];totals:string[]}=>({hard:all.filter(x=>!/^\d{4}-\d{2}-\d{2}: paper (invoices|collections) /.test(x)),totals:all.filter(x=>/^\d{4}-\d{2}-\d{2}: paper (invoices|collections) /.test(x))});
 export function ppOutageBlockers(s:State,o:PaperOutage):{hard:string[];totals:string[]}{
+  if(o.serverBlockers)return o.serverBlockers; // N2: in server mode the server's own answer, never the local rules over bookings that carry no paper documents
   const out:string[]=[],totals:string[]=[];
   for(const x of ppCloseBlockers(s))out.push(x.label);
   for(const g of ppGapList(s,o))out.push(`Paper number ${g} is neither entered nor marked cancelled`);

@@ -217,7 +217,7 @@ public sealed class StaysCommands(ICommandRunner runner, IAccessPolicy policy, I
             var bd = await store.BusinessDateAsync(tx, ctx.PropertyId, c).ConfigureAwait(false);
 
             if (desk is not null && (req.Desk || req.LateCharge is not null)) await desk.EnsureLateDecisionAsync(tx, ctx, stay, req.LateCharge, req.LateReason, UtcNow, bd, c).ConfigureAwait(false); // LF A6: late check-out decision
-            var check = new CheckoutFolioCheck(stay.FolioId, stay.ReservationId, stay.Arrival, stay.Departure, req.CompanyCreditApprovalId);
+            var check = new CheckoutFolioCheck(stay.FolioId, stay.ReservationId, stay.Arrival, stay.Departure, req.CompanyCreditApprovalId, req.PaperBill);
             // F8-INT: a split stay settles every folio (null = single folio: today's path, I1)
             var splitFolios = split is null ? null : await split.SettleSplitAsync(tx, check, req.CreditApprovalIds, c).ConfigureAwait(false);
             if (splitFolios is null) await folios.AssertCheckoutSettledAsync(tx, check, c).ConfigureAwait(false);

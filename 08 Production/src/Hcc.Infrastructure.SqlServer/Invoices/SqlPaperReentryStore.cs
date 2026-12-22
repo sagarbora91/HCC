@@ -274,7 +274,7 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
 
     public Task<IReadOnlyList<PaperStayView>> StaysAsync(int propertyId, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<PaperStayView>>("""
-            SELECT f.reservation_id, p.folio_id, p.status, p.invoice_no, p.paper_date, p.total_paise, p.over_band
+            SELECT f.reservation_id, p.folio_id, p.status, p.invoice_no, COALESCE(p.paper_date, p.needed_date), p.total_paise, p.over_band /* F4-2: a Needed row has no paper date yet: it carries the day recorded at check-out, which is the day the entry must be dated */
               FROM ivc.paper_invoice p JOIN bill.folio f ON f.folio_id = p.folio_id WHERE p.property_id = @p ORDER BY p.paper_id;
             """, async cmd =>
         {

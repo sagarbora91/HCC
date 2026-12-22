@@ -8,13 +8,15 @@ import type {Booking,State,Command,Line} from '../../../domain/types';
 import {totals} from '../../../domain/selectors'; // F8D-LOW (L9)
 import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty,sfMoveLeavesDiscount,sfMoveDiscountExceeds} from '../../../domain/streams/folio-split'; // F8D-LOW (L9); SF2B-MOVE
 import {money} from '../../../domain/money'; // SF2B-MOVE
-import {sfCapAmountOk,SF_CAP_NEEDS_ROOM_TEXT,SF_CAP_AMOUNT_TEXT,SF_MOVE_CAP_PAIR_TEXT,sfIsPairLine} from '../../../domain/streams/folio-cap'; // SF2B-CAP
+import {isCompNight,CS_NIGHT_SUFFIX} from '../../../domain/streams/comp-stay'; // DEC-328
+import {gstForRoomNight,lineTax} from '../../../domain/gst'; // DEC-328
+import {sfNightLines,sfCapOn,sfCapAmountOk,SF_CAP_NEEDS_ROOM_TEXT,SF_CAP_AMOUNT_TEXT,SF_MOVE_CAP_PAIR_TEXT,sfIsPairLine} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {accLockOf} from '../../../domain/streams/accounting'; // SF2B-MOVE
 import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-MOVE
 import {accYearLockedOn,accFyOfDate} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
 import {folioExpiresAt,folioApprovalExpired} from '../../../domain/streams/folio'; // SF2B-MOVE
 import {grpCompany,grpSlice,grpExposure,grpCreditRefusal,sfFolioExposure} from '../../../domain/streams/groups';
-import {SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfCompanyTwiceMsg,sfBlockCompanyOf,sfGroupSameCompanyMsg,sfNewLineFolio,sfNewReceiptFolio,
+import {SF_MOVE_COMP_CHOICE_TEXT,SF_MOVE_COMP_CHOICE_ONLY_COMPANY_TEXT,type SFCompChoice,SF_FOLIO_IDS,SF_PRIMARY,SF_ROUTE_CATEGORIES,SF_NIGHT_COMMANDS,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfCompanyTwiceMsg,sfBlockCompanyOf,sfGroupSameCompanyMsg,sfNewLineFolio,sfNewReceiptFolio,
   type SFFolio,type SFFolioId,type SFPayer,type SFReason,type SFRouteCategory} from '../../../domain/streams/folio-split';
 
 /** Refusal with `details.reason` (prototype pattern of FOLIO_DUP_REASON). */
@@ -162,7 +164,7 @@ const SF_FOLIO_REMOVE:Handler=k=>{
 // A discount line that reduces the moved line is named in `alsoMove` and moves with it. The pair is not a correction or a void in any report.
 export const SF_MOVE_MIN_REASON=10;
 /** Everything SF_LINE_MOVE (and the approval that executes it) checks; returns the lines to move, in order (the named line first). */
-function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:unknown):{lines:Line[];from:string;to:string;reason:string}{
+function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:unknown,choiceRaw?:unknown):{lines:Line[];from:string;to:string;reason:string;choice?:SFCompChoice}{
   const {assert}=k;
   const reason=txt(reasonRaw);
   if(x.status==='Departed'||(x.folios??[]).some(f=>f.invoiceNo)||x.invoiceNo)sfFail('INVALID_TRANSITION','SF_MOVE_INVOICED','A charge is moved before check-out only: this stay is departed or already has a tax invoice (use a credit note).');
@@ -188,6 +190,11 @@ function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:un
     lines.push(l!);
   });
   if(from===to)sfFail('VALIDATION','SF_MOVE_SAME_FOLIO',`The charge is already on folio ${to}.`);
+  // DEC-328: a complimentary night moved to a COMPANY folio carries the choice of the person asking (free or charge); to a guest or Udhaar folio it stays free, with no choice.
+  const choiceTxt=txt(choiceRaw),toCompany=sfFolios(x).find(f=>f.id===to)?.payer.kind==='company',hasComp=lines.some(l=>isCompNight(x,l));
+  let choice:SFCompChoice|undefined;
+  if(hasComp&&toCompany){if(choiceTxt!=='free'&&choiceTxt!=='charge')sfFail('VALIDATION','SF_MOVE_COMP_CHOICE',SF_MOVE_COMP_CHOICE_TEXT);choice=choiceTxt as SFCompChoice;}
+  else if(choiceTxt==='charge')sfFail('VALIDATION','SF_MOVE_COMP_CHOICE',SF_MOVE_COMP_CHOICE_ONLY_COMPANY_TEXT);
   // The pair keeps the date of supply: a line dated in a locked accounting day, a locked GST month or a locked financial year is refused (a closed but not locked day is allowed:
   // the pair nets to zero there). One typed reason; unlock first.
   for(const d of new Set(lines.map(l=>l.date))){
@@ -198,20 +205,33 @@ function sfMoveCheck(k:Kit,x:Booking,lineIds:string[],toRaw:unknown,reasonRaw:un
   if(stranded)sfFail('INVALID_TRANSITION','SF_MOVE_LEAVES_DISCOUNT',stranded);
   const exceeds=sfMoveDiscountExceeds(lines); // stage-2 fix 1: the target folio must not end below zero
   if(exceeds)sfFail('INVALID_TRANSITION','SF_MOVE_DISCOUNT_EXCEEDS',exceeds);
-  return {lines,from,to,reason};
+  return {lines,from,to,reason,...(choice?{choice}:{})};
 }
 /** Posts the reversal + the new line of each line in `ids` (validated again: an approval may be decided later) and bumps the stay's version once. */
-export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,approvalId:string):string{
-  const {id}=k;
-  const plan=sfMoveCheck(k,x,ids,to,reason);
+export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,approvalId:string,choiceRaw?:unknown):string{
+  const {id,s}=k;
+  const plan=sfMoveCheck(k,x,ids,to,reason,choiceRaw);
   const done:string[]=[];
   const newId=new Map<string,string>(); // SF2B-MEALS20: old line id → its new line, so a moved discount keeps naming the charge it reduces
   for(const l of plan.lines){
+    const wasFree=isCompNight(x,l); // before the reversal is pushed (a reversed line is no longer a live night)
     const rid=id('move'),nid=id('line');newId.set(l.id,nid);
     const {id:_i,reversalOf:_r,folio:_f,movedFrom:_mf,movedTo:_mt,approvalId:origApproval,adjusts:origAdjusts,...rest}=l;void _i;void _r;void _f;void _mf;void _mt;
-    x.lines.push({...rest,id:rid,label:`Moved to folio ${plan.to} · ${l.label}`,amount:-l.amount,reversalOf:l.id,movedTo:nid,approvalId,folio:plan.from}); // a reversal never carries `adjusts`
+    x.lines.push({...rest,id:rid,label:`Moved to folio ${plan.to} · ${l.label}`,amount:l.amount?-l.amount:0,reversalOf:l.id,movedTo:nid,approvalId,folio:plan.from}); // a reversal never carries `adjusts`
+    if(plan.choice==='charge'&&wasFree){
+      // DEC-328 "Charge the company": the free line is reversed (above) and the night is posted on the company folio at the memo value (the agreed rate) with GST at the room slab OF THAT NIGHT, no memo on the new line:
+      // from now on the night is a normal sold night for every report (revenue, GST, MEAS, digest), exactly once.
+      const rate=l.memo!,bps=gstForRoomNight(s,l.date,rate).bps,{memo:_memo,...paid}=rest;void _memo;
+      // DEC-333 (owner 22 Dec 2026): on a company folio with a per-night cap the night follows the cap like any other night: the company is charged up to the cap, the rest goes to folio A, both at the full night's slab (SF2B-CAP, DEC-303).
+      const label=l.label.split(CS_NIGHT_SUFFIX).join(''),cap=sfCapOn(x,plan.to),restId=id('line');
+      const night=sfNightLines(s,{capId:nid,restId,label,date:l.date,rate,bps,folio:plan.to,cap});
+      night.forEach((n,i)=>x.lines.push({...paid,...n,companyCharged:true,...(i===0?{movedFrom:l.id}:{}),...(origApproval?{approvalId:origApproval}:{}),folio:n.folio??plan.to}));
+      const split=night.length>1?` (the company ${money(night[0].amount)}, the guest ${money(night[1].amount)} on folio ${SF_PRIMARY})`:'';
+      done.push(`${l.label} charged to the company at ${money(rate)} + GST ${money(lineTax({amount:rate,taxBps:bps}))}${split} (was free, memo ${money(rate)})`);
+      continue;
+    }
     x.lines.push({...rest,id:nid,movedFrom:l.id,...(origApproval?{approvalId:origApproval}:{}),...(origAdjusts?{adjusts:newId.get(origAdjusts)??origAdjusts}:{}),folio:plan.to}); // the new line keeps its own approval (a discount's approver stays the discount's); the move's approver is on the reversal
-    done.push(`${l.label} ${money(l.amount)}`);
+    done.push(wasFree?`${l.label} kept free${plan.choice==='free'?' for the company':''} (memo ${money(l.memo!)})`:`${l.label} ${money(l.amount)}`);
   }
   x.version++;
   return `${x.id} · ${done.join(' + ')} moved from folio ${plan.from} to folio ${plan.to} (reversal + identical line, approval ${approvalId})`;
@@ -221,21 +241,21 @@ const SF_LINE_MOVE:Handler=k=>{
   req('billing');const x=b();open(); // the stay's status is checked by sfMoveCheck (typed reasons)
   const also=Array.isArray(cmd.alsoMove)?(cmd.alsoMove as unknown[]).map(v=>String(v)):[];
   const ids=[String(cmd.lineId??''),...also];
-  const plan=sfMoveCheck(k,x,ids,cmd.toFolio,cmd.reason);
+  const plan=sfMoveCheck(k,x,ids,cmd.toFolio,cmd.reason,cmd.compChoice);
   const first=plan.lines[0];
-  const amount=plan.lines.reduce((a,l)=>a+Math.abs(l.amount),0);
+  const amount=plan.lines.reduce((a,l)=>a+Math.abs(l.amount)+(isCompNight(x,l)?l.memo!:0),0); // DEC-328 / F6-5: a free night's approval carries its memo value (the server's srv1 rule), a charged night the amount charged (= the memo)
   const pendingTwin=s.approvals.some(a=>a.booking===x.id&&a.kind==='line-move'&&a.status==='Pending'&&!folioApprovalExpired(s,a)&&(a.target===first.id||((a.meta as Record<string,unknown>|undefined)?.alsoMove as string[]|undefined)?.includes(first.id)));
   assert(!pendingTwin,'A move of this charge is already waiting for approval.','INVALID_TRANSITION');
   const aid=id('APR');
   const base={id:aid,booking:x.id,amount,reason:plan.reason,actor:uid,version:x.version,kind:'line-move',target:first.id,
-    meta:{command:'APPROVAL',folio:plan.from,toFolio:plan.to,...(also.length?{alsoMove:also}:{})}};
+    meta:{command:'APPROVAL',folio:plan.from,toFolio:plan.to,...(also.length?{alsoMove:also}:{}),...(plan.choice?{compChoice:plan.choice}:{})}};
   if(user.role==='Owner'||user.role==='Manager'){
     // A Manager / Owner who requests the move approves it in the same step: the approval record is written already Executed.
     s.approvals.push({...base,status:'Executed',approver:uid,decidedAt:s.clock});
-    return sfMoveRun(k,x,ids,plan.to,plan.reason,aid);
+    return sfMoveRun(k,x,ids,plan.to,plan.reason,aid,plan.choice);
   }
   s.approvals.push({...base,status:'Pending',expiresAt:folioExpiresAt(s.clock)});
-  return `${x.id} · move of ${first.label} ${money(first.amount)} from folio ${plan.from} to folio ${plan.to} requested · ${aid} · a Manager or the Owner approves it`;
+  return `${x.id} · move of ${first.label} ${money(first.amount)} from folio ${plan.from} to folio ${plan.to} requested${plan.choice?(plan.choice==='charge'?` (the company is charged ${money(amount)} + GST)`:' (the night stays free)'):''} · ${aid} · a Manager or the Owner approves it`;
 };
 // /SF2B-MOVE
 

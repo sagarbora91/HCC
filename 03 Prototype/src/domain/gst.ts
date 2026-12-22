@@ -214,7 +214,7 @@ export function gstLineRemaining(v:Booking,l:Line):{net:number;tax:number}{
   // so it reduces this line's cap too. KNOWN DIFFERENCE (stage-2 audit finding 4, SF-CONTRACT §6): the server stores each credit's per-line share when the credit is issued; the prototype
   // rebuilds the share now, by what each line has left today. The two agree until a named credit comes in after an unnamed one; then the prototype is more lenient on one line and
   // stricter on another. The folio-level cap holds on both sides.
-  const unnamed=v.lines.filter(x=>x.kind==='adjustment'&&!x.adjusts&&!x.reversalOf&&!x.correctionOf&&x.amount<0&&!v.lines.some(r=>r.reversalOf===x.id)).reduce((a,x)=>a-x.amount,0);
+  const unnamed=v.lines.filter(x=>x.kind==='adjustment'&&!x.roundOff&&!x.adjusts&&!x.reversalOf&&!x.correctionOf&&x.amount<0&&!v.lines.some(r=>r.reversalOf===x.id)).reduce((a,x)=>a-x.amount,0);
   if(unnamed<=0||mine.net<=0)return mine;
   const w=v.lines.filter(x=>gstAdjustableLine(v,x.id)).reduce((a,x)=>a+Math.max(0,own(x).net),0);
   if(w<=0)return mine;

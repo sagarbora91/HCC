@@ -89,7 +89,7 @@ public sealed record FolioReceiptView(long ReceiptId, string Kind, string Tender
     string? CorrectedFrom = null); // SF3-B1 (RPQ-3): when the payment type was corrected, Tender is the CURRENT method and CorrectedFrom the method the receipt was entered with
 
 public sealed record ApprovalView(long ApprovalId, string Action, string TargetKind, long TargetId, long AmountPaise, string Status, string Reason,
-    int RequestedBy, int? DecidedBy, DateTime ExpiresUtc, long? ResultId, string Version, string? ToFolioLetter = null); // ToFolioLetter: the target folio of a 'line-move' approval (SF2B-MOVE)
+    int RequestedBy, int? DecidedBy, DateTime ExpiresUtc, long? ResultId, string Version, string? ToFolioLetter = null, string? CompChoice = null); // ToFolioLetter: the target folio of a 'line-move' approval (SF2B-MOVE); CompChoice (DEC-328): 'free' | 'charge' for a complimentary night moved to a company folio
 
 public sealed record FolioTotalsView(long NetPaise, long TaxPaise, long TotalPaise, long PaidPaise, long DepositPaise, long CompanyCreditPaise,
     long BalancePaise);

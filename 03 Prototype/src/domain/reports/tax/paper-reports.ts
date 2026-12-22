@@ -20,7 +20,7 @@ export const PAPER_REG_COLS:RptColumn[]=[col('no','Paper invoice no','text'),col
 export const paperRegister=registerReport({
   id:'rpt.tax.paper-register',title:'Paper invoice register (manual bill book)',area:'tax',priority:'P1',status:'built',moneyFlag:true,moneyGate:'PERM-ACC-013',viewPerms:['PERM-ACC-013'],dateClass:'D-B',
   params:[...rangeParams('D-B'),{key:'status',label:'Status',type:'enum',options:STATUS_OPTIONS,default:'all'}],columns:PAPER_REG_COLS,
-  dateBasis:'Paper invoices of the manual series (HPE/2627/M) by the date written on the paper, range up to 366 days. Figures are the paper\'s own as typed; the HCC folio total is shown beside them (they agree to the paisa). Pending invoices are listed with their status and count in no register or return until a Manager or the Owner confirms them.',
+  dateBasis:'Paper invoices of the manual series (HPE/2627/M) by the date written on the paper, range up to 366 days. Figures are the paper\'s own as typed; the HCC folio total is shown beside them (the paper total is HCC\'s folio total rounded to the nearest rupee: at most 0.50 apart either way). Pending invoices are listed with their status and count in no register or return until a Manager or the Owner confirms them.',
   formats:['screen','xlsx','pdf','csv'],phone:'no',
   select:(s,_uid,p)=>{
     range(p);
@@ -38,7 +38,7 @@ export const PAPER_ROUND_COLS:RptColumn[]=[col('no','Paper invoice no','text'),c
 export const paperRounding=registerReport({
   id:'rpt.tax.paper-rounding',title:'Paper invoice rounding report',area:'tax',priority:'P1',status:'built',moneyFlag:true,moneyGate:'PERM-ACC-013',viewPerms:['PERM-ACC-013'],dateClass:'D-B',
   params:[...rangeParams('D-B'),{key:'status',label:'Status',type:'enum',options:STATUS_OPTIONS,default:'all'}],columns:PAPER_ROUND_COLS,
-  dateBasis:'One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC\'s own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The totals agree to the paisa; slab differences stay inside the 5-paise band unless the Owner accepted a reason.',
+  dateBasis:'One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC\'s own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The paper total is HCC\'s folio total rounded to the nearest rupee (at most 0.50 apart either way); slab differences stay inside the 5-paise band unless the Owner accepted a reason.',
   formats:['screen','xlsx','pdf','csv'],phone:'no',
   select:(s,_uid,p)=>{
     range(p);
@@ -69,7 +69,8 @@ export const paperReentry=registerReport({
       const label=`CC-01 Sr. ${o.serial} · ${o.status}`;
       const log=ppOutageLog(s,o);
       rows.push(rowOf('row',{outage:label,type:'Outage',no:o.firstInvoiceNo??null,date:o.startDate,who:o.cause,amount:null,status:o.status}));
-      for(const r of log.rows.filter(x=>x.type!=='shift'))rows.push(rowOf('row',{outage:label,type:r.type==='invoice'?'Invoice':r.type==='receipt'?'Receipt':'Cancelled number',no:r.no,date:r.date||null,who:r.who,amount:r.type==='cancelled'?null:r.amount,status:r.status}));
+      for(const r of log.rows)rows.push(rowOf('row',{outage:label,type:r.type==='invoice'?'Invoice':r.type==='receipt'?'Receipt':r.type==='shift'?'Shift':'Cancelled number', // F4-6: the paper shift sheets (FO-10) are listed as on the page and on the server (number PSH-n)
+        no:r.no,date:r.date||null,who:r.who,amount:r.type==='cancelled'?null:r.amount,status:r.status}));
       for(const g of ppGapList(s,o))rows.push(rowOf('row',{outage:label,type:'Gap',no:g,date:null,who:'neither entered nor marked cancelled',amount:null,status:'Open item'}));
     }
     return {params:p,columns:PAPER_REENTRY_COLS,rows};

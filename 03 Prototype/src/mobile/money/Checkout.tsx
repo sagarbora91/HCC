@@ -11,7 +11,7 @@ import {mmCheckoutChecklist,mmCheckoutCommand} from './logic';
 import {IssueInvoiceAction} from '../../features/folio/modals';
 import {CompanyCreditPanel} from '../../features/groups/credit';
 import {ApplyDepositPanel,useOtaCredit} from '../../features/folio/deposit'; // ACC-2
-import {usePaperCheckout} from '../../features/folio/PaperCheckout'; // PAP fix 4 · D29-1
+import {usePaperCheckout,checkoutCommand} from '../../features/folio/PaperCheckout'; // PAP fix 4 · D29-1
 // F8-SF-UI
 import {folioLineDesc} from '../../domain/reports/documents/folio'; // D27-2
 import {sfIsSplit,sfView} from '../../services/mock';
@@ -27,7 +27,7 @@ export function MmCheckout({id}:{id?:string}){
   if(!b)return <Empty title="This record is unavailable"/>;
   const split=sfIsSplit(b); // F8-SF-UI: a split stay settles every folio on one sheet
   const sh=split?sfSettleSheet(s,b):undefined;
-  const t=totals(b),c=split?{items:[{id:'nights',label:'All folios settled',ok:sh!.rows.every(r=>r.status==='settled'||r.status==='company-credit'||r.status==='guest-credit'),detail:`${sh!.rows.length} folios · outstanding ${money(sh!.balance)}`},{id:'deposit',label:'Deposit returned',ok:sh!.deposit===0,detail:sh!.deposit===0?'No deposit held':'Deposit still held — return it first'},{id:'blockers',label:'Nothing else blocking',ok:sh!.clear,detail:sh!.blockers[0]??'Clear'}],clear:sh!.clear,blockers:sh!.blockers}:mmCheckoutChecklist(s,b);
+  const t=totals(b),c=split?{items:[{id:'nights',label:'All folios settled',ok:sh!.rows.every(r=>r.status==='settled'||r.status==='company-credit'||r.status==='guest-credit'),detail:`${sh!.rows.length} folios · outstanding ${money(sh!.balance)}`},{id:'deposit',label:'Deposit returned',ok:sh!.deposit===0,detail:sh!.deposit===0?'No deposit held':'Deposit still held — return it first'},{id:'blockers',label:'Nothing else blocking',ok:sh!.clear,detail:sh!.blockers[0]??'Clear'}],clear:sh!.clear,blockers:sh!.blockers}:mmCheckoutChecklist(s,b,paperBox.on);
   const canCheckout=permission('checkout');
   return <><div className="modal-heading"><div className="eyebrow">{bookingRef(b)} · ROOM {b.room}</div><h2>Checkout</h2><p>Review {b.guest}’s folio before releasing Room {b.room}.</p></div>
     <section className="mm-card mm-checklist" aria-label="Checkout checklist">
@@ -54,7 +54,7 @@ export function MmCheckout({id}:{id?:string}){
       <button type="button" className="btn" onClick={()=>open(sfOpen(b,'invoice','A'))}><Printer size={18}/>Invoice preview</button>
     </div>
     <div className="modal-actions"><button className="btn" onClick={()=>booking(b.id)}>Folio</button>
-      <button className="btn primary mm-big" disabled={busy||!c.clear||!canCheckout} onClick={()=>run({...mmCheckoutCommand(b.id),...(ota.on&&!split?{otaCredit:true,key:'checkout:'+b.id+':ota'}:{}),...(paperBox.on?{paperNeeded:true,key:'checkout:'+b.id+':paper'}:{})},paperBox.on?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>open(sfOpen(b,'invoice','A'))})}>{paperBox.on?'Check out on paper':'Confirm checkout'} <ArrowRight size={18}/></button></div></>;
+      <button className="btn primary mm-big" disabled={busy||!c.clear||!canCheckout} onClick={()=>run({...mmCheckoutCommand(b.id),...checkoutCommand(b.id,{ota:ota.on,paper:paperBox.on,split})},paperBox.on?'Checkout completed. The stay waits for its paper invoice number (Paper re-entry › Invoices).':'Checkout completed. Housekeeping task created.',{after:()=>open(sfOpen(b,'invoice','A'))})}>{paperBox.on?'Check out on paper':'Confirm checkout'} <ArrowRight size={18}/></button></div></>;
 }
 
 export function MmInvoice({id}:{id?:string}){

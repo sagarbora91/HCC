@@ -80,4 +80,5 @@ public sealed record PaperOutageDayView(DateOnly Date, int InvoiceCount, long In
 /// <summary>One row of GET /api/v1/invoices/paper/outages: the outage, its FO-23 days, its number gaps and what still blocks closing it.</summary>
 public sealed record PaperOutageView(long OutageId, int Serial, DateOnly StartDate, string? StartTime, string Cause, string? FirstInvoiceNo, string? FirstReceiptNo, string? FirstGrcNo, int DeclaredBy,
     string Status, DateOnly? RestoredDate, string? RestoredTime, string? RestoreNote, string? CloseReason, int? ClosedBy, int? CountersignedBy, IReadOnlyList<PaperOutageDayView> Days,
-    IReadOnlyList<string> Gaps, IReadOnlyList<string> Blockers, string? DeadlineAt = null, bool Overdue = false);
+    IReadOnlyList<string> Gaps, IReadOnlyList<string> Blockers, string? DeadlineAt = null, bool Overdue = false,
+    IReadOnlyList<string>? Totals = null); // F6-8: the FO-23 day-total differences on their own (a subset of Blockers), so a client never has to tell them apart by their words

@@ -14,7 +14,8 @@ import {mnyMethod,mnyMethodFor,mnyIsDrawer,mnySameMethod} from '../../../domain/
 import {mstFail} from '../../../domain/streams/masters';
 import {recentEqualReceipt,folioDupMessage,FOLIO_DUP_REASON,FOLIO_MANAGER_CREDIT_LIMIT,folioExpiresAt,folioKind,folioApprovalExpired,folioRefundable,folioOutstandingRefunds,folioLineCorrectable} from '../../../domain/streams/folio';
 import {fdmAllocate} from '../../../domain/streams/frontdesk-master';
-import {ppEnterInCheckout,ppFail} from './paper-invoice'; // PAP lanes 1-2
+import {ppEnterInCheckout,ppFail,ppRoundOffAtCheckout} from './paper-invoice';
+import {ppCheckoutOpenOk,ppCheckoutOpenText} from '../../../domain/streams/paper-invoice'; // DEC-332 / DEC-334 // PAP lanes 1-2
 import {closingReopened} from '../../../domain/streams/closing';
 import {grpAccountOf,grpExposure,grpBookingExposure,grpCreditRefusal} from '../../../domain/streams/groups';
 
@@ -428,7 +429,7 @@ const APPROVAL:Handler=k=>{
       assert(user.role==='Owner'||user.role==='Manager','A move of a charge to another folio is approved by a Manager or the Owner.','FORBIDDEN');
       assert(x,'Booking not found.','NOT_FOUND');financial(x!);stale();
       const m=(a!.meta??{}) as Record<string,unknown>;
-      extra=' · '+sfMoveRun(k,x!,[String(a!.target),...(Array.isArray(m.alsoMove)?(m.alsoMove as unknown[]).map(String):[])],String(m.toFolio),a!.reason,a!.id);
+      extra=' · '+sfMoveRun(k,x!,[String(a!.target),...(Array.isArray(m.alsoMove)?(m.alsoMove as unknown[]).map(String):[])],String(m.toFolio),a!.reason,a!.id,m.compChoice);
       a!.status='Executed';
     }else if(kind==='credit-note'){
       assert(x&&x.status==='Departed','A credit note applies only to a departed stay.','INVALID_TRANSITION');stale();
@@ -544,8 +545,11 @@ const CHECKOUT:Handler=k=>{
     return x.id+' · departed; room dirty; housekeeping task created; invoices '+(issued.join(', ')||'none (no folio has a line)')+detail;
   }
   // F8-SF-DOMAIN end
+  ppRoundOffAtCheckout(k,x); // DEC-332: a guest who paid the paper total settles through the round-off line
+  // DEC-332: a stay checked out on paper before the bill is typed may leave up to the round-off limit open: the bill, when entered, clears it (ppPostRoundOff) or is refused
+  const paperOpen=!!cmd.paperNeeded&&totals(x).balance!==0&&ppCheckoutOpenOk(totals(x).total,totals(x).balance); // DEC-334: open only as the round-off of a legal paper total (received a whole rupee within 0.50 of HCC's figure)
   const bal=totals(x).balance;
-  if(bal>0){
+  if(bal>0&&!paperOpen){
     // Approved company credit for exactly this balance and folio version settles the folio to a receivable (AC-008).
     const credit=s.approvals.find(a=>a.booking===x.id&&a.kind==='company-credit'&&a.status==='Approved'&&!folioApprovalExpired(s,a)&&a.amount===bal&&a.version===x.version);
     if(credit){
@@ -565,7 +569,7 @@ const CHECKOUT:Handler=k=>{
   // LF-COUNTER · CHECKOUT 'guest-credit' receipt + Udhaar receivable (§7)
   detail+=gcrCheckout(k,x);
   // LF-COUNTER end
-  assert(totals(x).balance===0,'Settle the folio exactly before checkout. Refund any excess receipt.','INVALID_TRANSITION');
+  assert(totals(x).balance===0||paperOpen,cmd.paperNeeded&&totals(x).balance!==0?ppCheckoutOpenText(totals(x).total,totals(x).balance):'Settle the folio exactly before checkout. Refund any excess receipt.','INVALID_TRANSITION');
   assert(totals(x).deposit===0,'Return the refundable deposit before checkout.','INVALID_TRANSITION');
   const pending=s.approvals.filter(a=>a.booking===x.id&&a.status==='Pending'&&!folioApprovalExpired(s,a));
   assert(!pending.some(a=>folioKind(a)==='discount'),'Resolve the pending discount request before checkout.','INVALID_TRANSITION');

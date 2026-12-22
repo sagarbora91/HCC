@@ -93,7 +93,7 @@ public sealed class PaperRegisterReport(SqlPlatform platform) : IReportSelector
 
     public ReportDefinition Definition { get; } = new(Id, "Paper invoice register (manual bill book)", "tax", "P1", "built", true, "PERM-ACC-013", ["PERM-ACC-013"], [], "PERM-RPT-003", ReportDateClass.Business,
         [new("from", "From", "date", ReportDateClass.Business), new("to", "To", "date", ReportDateClass.Business), new("status", "Status", "enum", null, ["all", "Pending", "Confirmed"], "all")], Columns,
-        "Paper invoices of the manual series (HPE/2627/M) by the date written on the paper, range up to 366 days. Figures are the paper's own as typed; the HCC folio total is shown beside them (they agree to the paisa). Pending invoices are listed with their status and count in no register or return until a Manager or the Owner confirms them.",
+        "Paper invoices of the manual series (HPE/2627/M) by the date written on the paper, range up to 366 days. Figures are the paper's own as typed; the HCC folio total is shown beside them (the paper total is HCC's folio total rounded to the nearest rupee: at most 0.50 apart either way). Pending invoices are listed with their status and count in no register or return until a Manager or the Owner confirms them.",
         [ReportFormat.Screen, ReportFormat.Xlsx, ReportFormat.Pdf, ReportFormat.Csv], ReportPhone.No, false, []);
 
     public async Task<ReportResult> SelectAsync(Caller caller, BoundParams parameters, CancellationToken ct = default)
@@ -124,7 +124,7 @@ public sealed class PaperRoundingReport(SqlPlatform platform) : IReportSelector
 
     public ReportDefinition Definition { get; } = new(Id, "Paper invoice rounding report", "tax", "P1", "built", true, "PERM-ACC-013", ["PERM-ACC-013"], [], "PERM-RPT-003", ReportDateClass.Business,
         [new("from", "From", "date", ReportDateClass.Business), new("to", "To", "date", ReportDateClass.Business), new("status", "Status", "enum", null, ["all", "Pending", "Confirmed"], "all")], Columns,
-        "One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC's own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The totals agree to the paisa; slab differences stay inside the 5-paise band unless the Owner accepted a reason.",
+        "One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC's own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The paper total is HCC's folio total rounded to the nearest rupee (at most 0.50 apart either way); slab differences stay inside the 5-paise band unless the Owner accepted a reason.",
         [ReportFormat.Screen, ReportFormat.Xlsx, ReportFormat.Pdf, ReportFormat.Csv], ReportPhone.No, false, []);
 
     public async Task<ReportResult> SelectAsync(Caller caller, BoundParams parameters, CancellationToken ct = default)

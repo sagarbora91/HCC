@@ -168,6 +168,10 @@ public sealed class PaperReentrySqlTests
         var blockText = string.Join(" | ", (await Re(w).OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single().Blockers);
         Assert.Contains("2026-10-24: paper invoices 1 for 4,190.00, HCC 1 for 4,200.00", blockText, StringComparison.Ordinal);
         Assert.DoesNotContain("paise", blockText, StringComparison.OrdinalIgnoreCase);
+        // F6-8 / R7-7: the server sends the day-total differences APART (Totals), a subset of Blockers; the client no longer tells them apart by their words
+        var view = (await Re(w).OutagesAsync(w.H.PropertyId, w.H.Owner, Ct)).Single();
+        Assert.Equal(["2026-10-24: paper invoices 1 for 4,190.00, HCC 1 for 4,200.00"], view.Totals);
+        Assert.All(view.Totals!, x => Assert.Contains(x, view.Blockers));
         Assert.Equal("PAPER_OUTAGE_OPEN_ITEMS", await ReasonAsync(() => Re(w).CloseAsync(w.H.Ctx(w.H.Manager, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct)));
         Assert.Equal("PAPER_REASON", await ReasonAsync(() => Re(w).CloseAsync(w.H.Ctx(w.H.Owner, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, null), Ct)));
         await Re(w).CloseAsync(w.H.Ctx(w.H.Owner, PaperReentryService.OpClose), new ClosePaperOutageRequest(o.OutageId, "the paper summary was added up wrongly"), Ct);
@@ -467,5 +471,19 @@ public sealed class PaperReentrySqlTests
         Assert.Equal(0L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_id = {a.FolioId};", Ct));
         var checks = (await w.H.Closing.GetPreflightAsync(w.H.As(w.H.Owner), D24, Ct)).Checks;
         Assert.Contains(checks, c => c.Id == "paper" && c.Blocking);
+    }
+
+    /// <summary>FIX6 F4-2: a stay marked "checked out on paper" (Needed) reports the day recorded at check-out as its date, so the production entry form starts at the departure day, not at the planned one.</summary>
+    [Fact]
+    public async Task F4_2_a_Needed_stay_in_the_paper_list_carries_the_day_recorded_at_check_out()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var a = await w.DepartedStayAsync("105", ac006: false, ct: Ct);
+        await Inv(w).MarkNeededAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpNeeded), new FolioPaperRequest(a.FolioId), Ct);
+        var row = Assert.Single(await Re(w).StaysAsync(w.H.PropertyId, w.H.Owner, Ct));
+        Assert.Equal("Needed", row.Status);
+        var needed = await w.H.LongAsync($"SELECT CONVERT(BIGINT, FORMAT(needed_date, 'yyyyMMdd')) FROM ivc.paper_invoice WHERE folio_id = {a.FolioId};", Ct);
+        Assert.NotNull(row.PaperDate); // before: null, so the page fell back to the planned departure
+        Assert.Equal(needed, long.Parse(row.PaperDate!.Value.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture));
     }
 }

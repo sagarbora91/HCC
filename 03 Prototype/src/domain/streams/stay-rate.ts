@@ -10,6 +10,7 @@ import {rmsCapacity,rmsOccFor} from './roommasters';
 import {guestDuplicates} from './guests';
 import {mstMoneyOn} from './masters';
 import {resCapacity} from './reservations';
+import {isCompNight,csNightOn} from './comp-stay'; // DEC-329
 import {cfgValueOn} from './config'; // AF2-CTL01 threshold (called at run time only)
 
 export type {STRRateChange,STRState,GuestAgreedRate};
@@ -39,7 +40,9 @@ export function strEffectiveFrom(s:State,b:Booking,scope:STRScope):string{
 /** The posted room lines that re-post (reversal + new line) for the scope: live (not reversed, not a reversal) room lines on open nights from `effectiveFrom`. */
 export function strPlan(s:State,b:Booking,scope:STRScope):Line[]{
   const from=strEffectiveFrom(s,b,scope);
-  return b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!l.nightRestOf&&l.amount>0&&l.date>=from&&l.date<b.departure&&!strNightClosed(s,l.date)&&!b.lines.some(r=>r.reversalOf===l.id));
+  // DEC-331 (owner 22 Dec 2026): a night CHARGED TO THE COMPANY under DEC-328 (the line's own `companyCharged` mark, not the date or the record: a revoke does not change it) is never planned: it keeps the amount and GST it was charged at. A night a revoke itself turned into a charged night carries no mark and is re-priced as any normal night.
+  // DEC-329: a posted complimentary night (Rs 0 with a memo, covered by an in-force record) is planned too: the re-post keeps it free and updates its memo
+  return b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!l.nightRestOf&&((l.amount>0&&!l.companyCharged)||(isCompNight(b,l)&&csNightOn(b,l.date)))&&l.date>=from&&l.date<b.departure&&!strNightClosed(s,l.date)&&!b.lines.some(r=>r.reversalOf===l.id));
 }
 /** The tariff of the stay's room type on a date (rate card, DEC-198). */
 export function strTariff(s:State,b:Booking,date=s.date):number{const r=s.rooms.find(x=>x.id===b.room);return r?rateFor(s,r,date):b.rate;}

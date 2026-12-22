@@ -256,14 +256,19 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
     {
         await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = new Microsoft.Data.SqlClient.SqlCommand("""
-            SELECT r.approval_id, CHAR(64 + tf.folio_seq)
+            SELECT r.approval_id, CHAR(64 + tf.folio_seq), r.also_charge_ids
               FROM bill.charge_move_request r JOIN bill.approval a ON a.approval_id = r.approval_id JOIN bill.folio tf ON tf.folio_id = r.to_folio_id
              WHERE a.folio_id = @f;
             """, conn);
         cmd.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
         var map = new Dictionary<long, string>();
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await rd.ReadAsync(ct).ConfigureAwait(false)) map[rd.GetInt64(0)] = rd.GetString(1);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var choice = rd.GetString(2).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault(t => t is "free" or "charge"); // DEC-328: the choice rides in the list as a word
+            map[rd.GetInt64(0)] = choice is null ? rd.GetString(1) : rd.GetString(1) + "|" + choice;
+        }
+
         return map;
     }
 

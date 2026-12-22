@@ -259,7 +259,7 @@ export const moneySplit:SyncArea={
         const b=bookingOf(c.state,c.cmd.id);if(!b)throw new HccClientError('NOT_FOUND','Booking not found.');
         const l=b.lines.find(x=>x.id===c.cmd.lineId);if(!l)throw new HccClientError('NOT_FOUND','The posted line to move was not found.');
         const letter=sfLetter(b,c.cmd.toFolio,''),also=Array.isArray(c.cmd.alsoMove)?(c.cmd.alsoMove as unknown[]).map(v=>serverId(String(v),'Folio line')):[];
-        return {result:await c.api.command('MoveFolioCharge',{reservationId:serverId(b.id,'Booking'),chargeId:serverId(l.id,'Folio line'),toFolioSeq:sfSeq(letter),reason:text(c.cmd.reason),alsoMoveChargeIds:also})};
+        return {result:await c.api.command('MoveFolioCharge',{reservationId:serverId(b.id,'Booking'),chargeId:serverId(l.id,'Folio line'),toFolioSeq:sfSeq(letter),reason:text(c.cmd.reason),alsoMoveChargeIds:also,...(text(c.cmd.compChoice)?{compChoice:text(c.cmd.compChoice)}:{})})}; // DEC-328: free / charge of a complimentary night moved to a company folio
       }},
     // /SF2B-MOVE
   ],

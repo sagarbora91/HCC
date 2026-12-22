@@ -338,17 +338,19 @@ public sealed class PaperReentryService(ICommandRunner runner, IAccessPolicy pol
             DateTime? due = o.RestoredDate is { } rd ? Re.DueAt(rd, o.RestoredTime, earliest) : null; // PAP lane 5: the 24-hour / return-date deadline, red when past, never blocking
             IReadOnlyList<string> gaps = [];
             var blockers = new List<string>();
+            var totalsOnly = new List<string>();
             if (o.Status != "Closed")
             {
                 var (hard, totals, g) = await BlockersAsync(propertyId, o, bd, ct).ConfigureAwait(false);
                 gaps = g;
                 blockers.AddRange(hard);
                 blockers.AddRange(totals);
+                totalsOnly.AddRange(totals);
             }
 
             views.Add(new PaperOutageView(o.OutageId, o.Serial, o.StartDate, o.StartTime, o.Cause, o.FirstInvoiceNo, o.FirstReceiptNo, o.FirstGrcNo, o.DeclaredBy, o.Status, o.RestoredDate, o.RestoredTime, o.RestoreNote,
                 o.CloseReason, o.ClosedBy, o.CountersignedBy, dayRows.Select(d => new PaperOutageDayView(d.Date, d.InvoiceCount, d.InvoiceTotalPaise, d.CollectionsPaise)).ToList(), gaps, blockers,
-                due?.ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture), due is { } dd && o.Status != "Closed" && Now.AddHours(5.5) > dd));
+                due?.ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture), due is { } dd && o.Status != "Closed" && Now.AddHours(5.5) > dd, totalsOnly));
         }
 
         return views;
