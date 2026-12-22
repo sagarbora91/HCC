@@ -130,10 +130,10 @@ export {paperFromServer};
     assert.equal(sold(b),sold(bk(t0,id)),'no room, service or food revenue changed');
     assert.equal(tbSum(t),0,'the trial balance still balances');
   });
-  test(T+'DEC-332: rounded UP (paid Rs 0.60 more than the folio): a round-off line of +Rs 0.60 settles it',()=>{
-    const {s,id,hcc}=unpaid(40);const P=hcc.total-40+100;
+  test(T+'DEC-332: rounded UP (a folio of Rs ..60 paid at the next rupee): a round-off line of +Rs 0.40 settles it',()=>{
+    const {s,id,hcc}=unpaid(60);const P=hcc.total+40;
     const t=out(pay(s,id,P),id,'owner',hcc,P);const b=bk(t,id);
-    assert.deepEqual(roundLines(b).map(l=>l.amount),[60]);assert.equal(totals(b).balance,0);assert.equal(totals(b).total,P);assert.equal(tbSum(t),0);
+    assert.deepEqual(roundLines(b).map(l=>l.amount),[40]);assert.equal(totals(b).balance,0);assert.equal(totals(b).total,P);assert.equal(tbSum(t),0);
   });
   test(T+'DEC-332: a folio paid at HCC\'s exact figure gets no round-off line (the cash was HCC\'s figure); the paper total rounds alone',()=>{
     const {s,id,hcc}=unpaid(40);
@@ -145,13 +145,13 @@ export {paperFromServer};
     const t=pay(s,id,hcc.total-40+10);assert.match(msgOf(()=>out(t,id,'owner',hcc,hcc.total-40)),/Settle the folio exactly/);
   });
   test(T+'DEC-332: checked out on paper first (paperNeeded) after paying the rounded total: the bill entered later posts the line; a payment that does not fit is refused',()=>{
-    const {s,id,hcc}=unpaid(40);const P=hcc.total-40;
+    const {s,id,hcc}=unpaid(50);const P=hcc.total-50;
     const t0=execute(pay(s,id,P),'owner',{type:'CHECKOUT',id,paperNeeded:true});
-    assert.equal(bk(t0,id).status,'Departed');assert.equal(totals(bk(t0,id)).balance,40,'up to the round-off may stay open at a paper check-out');
-    // the wrong total: the money does not fit
-    assert.equal(reason(()=>execute(t0,'owner',{type:'PAPER_INVOICE_ENTER',id,...paperOf(hcc,hcc.total-40+100),date:t0.date})),'PAPER_ROUND_SETTLE');
+    assert.equal(bk(t0,id).status,'Departed');assert.equal(totals(bk(t0,id)).balance,50,'up to the round-off may stay open at a paper check-out');
+    // the paper total rounded the other way (exactly 0.50 may go either way): the money does not fit
+    assert.equal(reason(()=>execute(t0,'owner',{type:'PAPER_INVOICE_ENTER',id,...paperOf(hcc,hcc.total+50),date:t0.date})),'PAPER_ROUND_SETTLE');
     const t=execute(t0,'owner',{type:'PAPER_INVOICE_ENTER',id,...paperOf(hcc,P),date:t0.date});const b=bk(t,id);
-    assert.deepEqual(roundLines(b).map(l=>l.amount),[-40]);assert.equal(totals(b).balance,0);assert.equal(b.paperInvoice.status,'Confirmed');assert.equal(tbSum(t),0);
+    assert.deepEqual(roundLines(b).map(l=>l.amount),[-50]);assert.equal(totals(b).balance,0);assert.equal(b.paperInvoice.status,'Confirmed');assert.equal(tbSum(t),0);
     // more than the round-off open at check-out is still refused
     const far=pay(s,id,hcc.total-200);assert.match(msgOf(()=>execute(far,'owner',{type:'CHECKOUT',id,paperNeeded:true})),/Settle the folio exactly/);
   });

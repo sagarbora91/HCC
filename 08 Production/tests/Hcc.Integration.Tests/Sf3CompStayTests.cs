@@ -246,4 +246,81 @@ public sealed class Sf3CompStayTests
         // to the guest folio: free, no choice asked (a second night would be needed to move again, so only the rule is checked on the unmoved stay in the domain tests)
         _ = guest;
     }
+
+    /// <summary>
+    /// FIX7 DEC-331 (F6-1, owner 22 Dec 2026): a night charged to the company (DEC-328 "Charge the company") is a charged line: a later rate change re-posts it as a charged night at the new rate on the same folio,
+    /// never free again (before, the date still being covered by the complimentary record made it a Rs 0.00 night and the company's charge vanished).
+    /// </summary>
+    [Fact]
+    public async Task FIX7_DEC331_a_night_charged_to_the_company_stays_charged_when_the_rate_changes()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var (staff, booking, stay, company, _, view, memo) = await CompNightAsync(s, "Comp Rate Charge Guest (fictional)", "9800000307", "1307");
+        var night = Assert.Single(view.Lines, l => l.Kind == "room");
+        await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "charge"), Ct);
+        const long newRate = 450000;
+        Assert.NotEqual(newRate, memo);
+
+        await Wire.CommandAsync<StayRateChangeResult>(staff.Owner, "ChangeStayRate", new ChangeStayRateRequest(stay.StayId, newRate, null, null, "today-next", "Rate corrected (test)"), Ct);
+
+        var onB = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{company.FolioId}", Ct);
+        var live = onB.Lines.Where(l => l.Kind == "room" && l.AmountPaise > 0 && l.MemoPaise is null).ToList();
+        var charged = Assert.Single(live);                                         // charged at the new rate on folio B
+        Assert.Equal(newRate, charged.AmountPaise);
+        Assert.True(charged.TaxBps > 0 && charged.TaxPaise > 0);
+        Assert.DoesNotContain(onB.Lines, l => l.Kind == "room" && l.AmountPaise == 0 && l.MemoPaise is not null && l.ReversesChargeId is null && l.ChargeId != night.ChargeId && l.ServiceDate == night.ServiceDate);
+        // money: the stay's room money is the new rate once (nothing free, nothing lost)
+        Assert.Equal(newRate, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room'", Ct), CultureInfo.InvariantCulture));
+        const string liveSql = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";
+        Assert.Equal(0L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, liveSql, booking.ReservationId), Ct));   // no live memo row: a sold night, not a complimentary one
+    }
+
+    /// <summary>
+    /// FIX7 DEC-333 (F6-3, owner 22 Dec 2026): "Charge the company" on a company folio with a per-night cap follows the cap like any other night (SF2B cap rules, DEC-303): the company up to the cap, the rest on folio A,
+    /// both at the full night's GST slab, tax of the pair = tax of the night, one night counted.
+    /// </summary>
+    [Fact]
+    public async Task FIX7_DEC333_charge_the_company_follows_the_per_night_cap()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var (staff, booking, _, company, _, view, memo) = await CompNightAsync(s, "Comp Cap Guest (fictional)", "9800000308", "1308");
+        var night = Assert.Single(view.Lines, l => l.Kind == "room");
+        var cap = memo / 2 / 100 * 100;                                              // whole rupees, under the night
+        Assert.True(cap > 0 && cap < memo);
+        await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "SetFolioRouting", new SetFolioRoutingRequest(booking.ReservationId, company.Seq, ["room", "extras"], "Cap the room", cap), Ct);
+
+        await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "charge"), Ct);
+
+        var b = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{company.FolioId}", Ct);
+        var companyShare = Assert.Single(b.Lines, l => l.Kind == "room" && l.AmountPaise > 0);
+        Assert.Equal(cap, companyShare.AmountPaise);
+        Assert.Null(companyShare.MemoPaise);
+        var a = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{view.FolioId}", Ct);
+        var rest = Assert.Single(a.Lines, l => l.Kind == "room" && l.AmountPaise > 0 && l.NightRestOfChargeId == companyShare.ChargeId);   // the guest's share on folio A, linked to the company's
+        Assert.Equal(memo - cap, rest.AmountPaise);
+        Assert.Equal(companyShare.TaxBps, rest.TaxBps);
+        long Tax(long amount, int bps) => (amount * bps + (amount >= 0 ? 5000 : -5000)) / 10000;
+        Assert.Equal(Tax(memo, companyShare.TaxBps), companyShare.TaxPaise + rest.TaxPaise);   // tax of the pair = tax of the night
+        Assert.Equal(memo, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room'", Ct), CultureInfo.InvariantCulture));
+        // one night: the same two GST snapshots add up to the night's tax (CGST + SGST)
+        Assert.Equal(Tax(memo, companyShare.TaxBps), Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(g.tax_paise), 0) FROM tax.charge_gst g JOIN bill.charge c ON c.charge_id = g.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL", Ct), CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>FIX7 F6-4 / F6-5: the audit and the request text of a complimentary move say rupees, never raw paise; the approval of a kept-free move carries the memo value (as the prototype now does).</summary>
+    [Fact]
+    public async Task FIX7_F64_F65_audit_text_is_in_rupees_and_a_kept_free_approval_carries_the_memo()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var (staff, booking, _, company, _, view, memo) = await CompNightAsync(s, "Comp Text Guest (fictional)", "9800000309", "1309");
+        var night = Assert.Single(view.Lines, l => l.Kind == "room");
+        var rupees = new Hcc.Domain.Money.Paise(memo).ToString();
+        var req = await Wire.CommandAsync<MoveFolioChargeResult>(staff.Reception, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "free"), Ct);
+        var apr = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{view.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
+        Assert.Equal(memo, apr.AmountPaise);                                                           // F6-5: the memo value, as the prototype
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(apr.ApprovalId, true, "seen", apr.Version), Ct);
+        var audit = Convert.ToString(await s.ScalarAsync("SELECT TOP (1) detail FROM plat.audit_event WHERE action = 'CHARGE_MOVED' ORDER BY 1 DESC", Ct), CultureInfo.InvariantCulture)!;
+        Assert.Contains("kept free", audit, StringComparison.Ordinal);
+        Assert.Contains(rupees, audit, StringComparison.Ordinal);                                      // F6-4: "₹3,000" and not "memo 300000"
+        Assert.DoesNotContain($"memo {memo}", audit, StringComparison.Ordinal);
+    }
 }
