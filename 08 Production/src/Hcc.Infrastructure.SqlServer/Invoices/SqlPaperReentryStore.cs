@@ -191,6 +191,10 @@ public sealed class SqlPaperReentryStore(SqlConnectionFactory connections) : IPa
             + " UNION ALL SELECT 'Receipt', pr.paper_no, pr.paper_date, CAST(r.method AS NVARCHAR(200)), r.amount_paise, 'Entered' FROM ivc.paper_receipt pr JOIN pay.receipt r ON r.receipt_id = pr.receipt_id WHERE pr.property_id = @p AND pr.paper_date BETWEEN @f AND @t"
             + ScopeSql("pr.paper_date", "pr.entered_utc")
             + " UNION ALL SELECT 'Cancelled number', invoice_no, CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE), CAST(reason AS NVARCHAR(200)), NULL, 'Cancelled' FROM ivc.paper_cancelled WHERE property_id = @p AND cancelled_utc >= @own AND cancelled_utc < @next AND CAST(DATEADD(MINUTE, 330, cancelled_utc) AS DATE) BETWEEN @f AND @t"
+            // SRV1 gap B: the paper shift sheets (FO-10) are part of the log, as the prototype's ppOutageLog lists them (number PSH-n, "cashier · shift from-to", the counted cash, difference in the status)
+            + " UNION ALL SELECT 'Shift', 'PSH-' + CAST(paper_shift_id AS VARCHAR(20)), shift_date, CAST(ISNULL(cashier, N'') + N' · ' + shift_name + N' ' + ISNULL(from_time, '') + N'-' + ISNULL(to_time, '') AS NVARCHAR(200)), counted_paise,"
+            + " CASE WHEN difference_paise = 0 THEN 'Entered' ELSE 'Entered, difference ' + FORMAT(CAST(difference_paise AS DECIMAL(19, 2)) / 100, 'N2', 'en-US') END FROM ivc.paper_shift WHERE property_id = @p AND shift_date BETWEEN @f AND @t"
+            + ScopeSql("shift_date", "entered_utc")
             + " ORDER BY 3, 2;", async cmd =>
         {
             P(cmd, "@p", SqlDbType.Int, propertyId);

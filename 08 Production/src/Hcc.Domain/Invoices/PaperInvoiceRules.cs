@@ -202,18 +202,29 @@ public static partial class PaperInvoiceRules
         ArgumentNullException.ThrowIfNull(lines);
         ArgumentNullException.ThrowIfNull(hcc);
         if (lines.Count < 1 || lines.Count > MaxLines) throw Refuse(HccErrorCode.VALIDATION, Lines, LinesText);
-        foreach (var l in lines)
-            if (string.IsNullOrWhiteSpace(l.Desc) || l.Qty < 1 || l.Bps is < 0 or > 2800 || l.Gross is < 0 or > 100_000_000 || l.Taxable is < 0 or > 100_000_000 || l.Cgst is < 0 or > 100_000_000 || l.Sgst is < 0 or > 100_000_000)
-                throw Refuse(HccErrorCode.VALIDATION, Lines, LinesText);
+        // D29-2 twin: a refusal on a line names the line and the field in the words of the form (GST % is the form's percent; the wire carries basis points)
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            if (string.IsNullOrWhiteSpace(l.Desc)) throw LineRefusal(i, "Description", "type what the line is for.");
+            if (l.Qty < 1) throw LineRefusal(i, "Qty", "type a whole number, 1 or more.");
+            if (l.Bps is < 0 or > 2800) throw LineRefusal(i, "GST %", "type the rate as a percent between 0 and 28 (for example 5).");
+            if (l.Gross is < 0 or > MaxAmountPaise) throw LineRefusal(i, "Amount incl. GST", AmountWhy);
+            if (l.Taxable is < 0 or > MaxAmountPaise) throw LineRefusal(i, "Taxable", AmountWhy);
+            if (l.Cgst is < 0 or > MaxAmountPaise) throw LineRefusal(i, "CGST", AmountWhy);
+            if (l.Sgst is < 0 or > MaxAmountPaise) throw LineRefusal(i, "SGST", AmountWhy);
+        }
+
         var gross = lines.Sum(l => l.Gross);
         var taxable = lines.Sum(l => l.Taxable);
         var cgst = lines.Sum(l => l.Cgst);
         var sgst = lines.Sum(l => l.Sgst);
-        if (total < 0 || gross != total || taxable + cgst + sgst + roundOff != total)
+        if (total < 0) throw Refuse(HccErrorCode.VALIDATION, Arith, "Total on the paper: type the total of the bill in rupees.");
+        if (gross != total || taxable + cgst + sgst + roundOff != total)
             throw Refuse(HccErrorCode.VALIDATION, Arith, $"{ArithText} Lines {Money(gross)}, parts {Money(taxable + cgst + sgst)} + round-off {Money(roundOff)}, written total {Money(total)}.");
         var slabs = PaperSlabs(lines);
         if (Math.Abs(roundOff) > band * slabs.Count)
-            throw Refuse(HccErrorCode.VALIDATION, RoundOff, $"{RoundOffText} At most {band} paise per rate slab ({slabs.Count} slab{(slabs.Count == 1 ? string.Empty : "s")}).");
+            throw Refuse(HccErrorCode.VALIDATION, RoundOff, $"{RoundOffText} At most {Money(band)} per rate slab ({slabs.Count} slab{(slabs.Count == 1 ? string.Empty : "s")}).");
         if (hcc.Total != total)
             throw Refuse(HccErrorCode.VALIDATION, TotalMismatch, $"{TotalMismatchText} Paper {Money(total)}, folio {Money(hcc.Total)}, difference {Money(total - hcc.Total)}.",
                 new Dictionary<string, object?> { ["paper"] = total, ["folio"] = hcc.Total });
@@ -227,6 +238,13 @@ public static partial class PaperInvoiceRules
 
         return new Assessment(hcc, slabs, variance, over, taxable, cgst, sgst);
     }
+
+    private const long MaxAmountPaise = 100_000_000;
+
+    private const string AmountWhy = "type an amount in rupees, 0 or more, up to 10,00,000.";
+
+    private static HccException LineRefusal(int index, string field, string why)
+        => Refuse(HccErrorCode.VALIDATION, Lines, $"Line {index + 1}, {field}: {why}", new Dictionary<string, object?> { ["line"] = index + 1, ["field"] = field });
 
     /// <summary>"7,510.00" style words for refusals (rupees with the Indian grouping not needed: plain two decimals).</summary>
     public static string Money(long paise) => (paise / 100m).ToString("N2", CultureInfo.InvariantCulture);
