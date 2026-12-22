@@ -41,7 +41,7 @@ export {paperFromServer};
   const firstNight=(s,id)=>liveRoom(bk(s,id)).sort((a,b)=>a.date<b.date?-1:1)[0];
   const charge=(s,id,over={},who='owner')=>execute(s,who,{type:'SF_LINE_MOVE',id,lineId:firstNight(s,id).id,toFolio:'B',reason:'Company is the host',compChoice:'charge',...over});
 
-  test(T+'DEC-331 (F6-1): a night charged to the company keeps its charge when the rate changes: re-posted as a charged night at the new rate, never free again',()=>{
+  test(T+'DEC-331 (F6-1): a night charged to the company is NOT touched by a rate change: same line, same amount and GST, never free again',()=>{
     const {s:s0,id}=moveSetup(2);
     const s=charge(s0,id);
     const onB0=liveRoom(bk(s,id)).filter(l=>l.folio==='B');assert.equal(onB0.length,1);assert.equal(onB0[0].amount,300000);
@@ -49,9 +49,9 @@ export {paperFromServer};
     const t=execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:400000,scope:'today-next',reason:'Rate corrected'});
     const b=bk(t,id),onB=liveRoom(b).filter(l=>l.folio==='B');
     assert.equal(onB.length,1,'one live night on folio B');
-    assert.deepEqual([onB[0].amount,onB[0].taxBps,onB[0].memo],[400000,500,undefined],'charged at the new rate, 5 % slab, no memo: not free');
-    assert.equal(M.sfView(b,'B')&&totals(M.sfView(b,'B')).total,420000,'folio B holds Rs 4,000.00 + GST Rs 200.00');
-    assert.equal(totals(b).total>=420000,true,'the stay total did not fall to nothing');
+    assert.deepEqual([onB[0].id,onB[0].amount,onB[0].taxBps,onB[0].memo],[onB0[0].id,300000,500,undefined],'the very same line: Rs 3,000.00, 5 % slab, no memo: not re-posted, not free');
+    assert.equal(totals(M.sfView(b,'B')).total,315000,'folio B still holds Rs 3,000.00 + GST Rs 150.00');
+    assert.equal(b.lines.filter(l=>l.reversalOf&&/rate change/.test(l.label)&&l.reversalOf===onB0[0].id).length,0,'no reversal of the charged night');
     // a night that was free (not charged) still follows DEC-329
     for(const l of liveRoom(b).filter(x=>x.folio!=='B'))assert.deepEqual([l.amount,l.memo],[0,400000],'free nights stay free with the new memo');
   });
@@ -73,8 +73,8 @@ export {paperFromServer};
     // the rate change afterwards cuts by the cap in force (DEC-331 with DEC-303): the pair is re-posted
     const u=execute(t,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:400000,scope:'today-next',reason:'Rate corrected'});
     const b2=bk(u,id),cap2=liveRoom(b2).find(l=>l.folio==='B'&&l.date===old.date);
-    assert.deepEqual([cap2.amount,cap2.memo],[200000,undefined],'still the company share, charged');
-    assert.equal(b2.lines.find(l=>l.nightRestOf===cap2.id)?.amount,200000,'the guest share follows the new rate');
+    assert.deepEqual([cap2.id,cap2.amount,cap2.memo],[cap.id,200000,undefined],'DEC-331: the pair is not touched by a later rate change');
+    assert.equal(b2.lines.find(l=>l.nightRestOf===cap2.id)?.amount,100000,'the guest share keeps its amount');
   });
   test(T+'DEC-333: a night at or under the cap is one line on the company folio (no rest line)',()=>{
     const {s:s0,id}=moveSetup(2,350000);

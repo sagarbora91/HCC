@@ -252,7 +252,7 @@ public sealed class Sf3CompStayTests
     /// never free again (before, the date still being covered by the complimentary record made it a Rs 0.00 night and the company's charge vanished).
     /// </summary>
     [Fact]
-    public async Task FIX7_DEC331_a_night_charged_to_the_company_stays_charged_when_the_rate_changes()
+    public async Task FIX7_DEC331_a_night_charged_to_the_company_is_not_touched_when_the_rate_changes()
     {
         await using var s = await HccServer.StartAsync(Seed, Ct);
         var (staff, booking, stay, company, _, view, memo) = await CompNightAsync(s, "Comp Rate Charge Guest (fictional)", "9800000307", "1307");
@@ -265,12 +265,13 @@ public sealed class Sf3CompStayTests
 
         var onB = await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{company.FolioId}", Ct);
         var live = onB.Lines.Where(l => l.Kind == "room" && l.AmountPaise > 0 && l.MemoPaise is null && !l.Reversed).ToList();
-        var charged = Assert.Single(live);                                         // charged at the new rate on folio B
-        Assert.Equal(newRate, charged.AmountPaise);
+        var charged = Assert.Single(live);                                         // the same charged line on folio B: not re-posted, not free
+        Assert.Equal(memo, charged.AmountPaise);
+        Assert.False(onB.Lines.Any(l => l.Kind == "correction" && l.ReversesChargeId == charged.ChargeId));
         Assert.True(charged.TaxBps > 0 && charged.TaxPaise > 0);
         Assert.DoesNotContain(onB.Lines, l => l.Kind == "room" && l.AmountPaise == 0 && l.MemoPaise is not null && l.ReversesChargeId is null && l.ChargeId != night.ChargeId && l.ServiceDate == night.ServiceDate);
         // money: the stay's room money is the new rate once (nothing free, nothing lost)
-        Assert.Equal(newRate, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room' AND c.reversed_by_charge_id IS NULL", Ct), CultureInfo.InvariantCulture));
+        Assert.Equal(memo, Convert.ToInt64(await s.ScalarAsync($"SELECT ISNULL(SUM(c.amount_paise), 0) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId} AND c.kind = 'room' AND c.reversed_by_charge_id IS NULL", Ct), CultureInfo.InvariantCulture));
         const string liveSql = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";
         Assert.Equal(0L, await s.CountAsync(string.Format(CultureInfo.InvariantCulture, liveSql, booking.ReservationId), Ct));   // no live memo row: a sold night, not a complimentary one
     }

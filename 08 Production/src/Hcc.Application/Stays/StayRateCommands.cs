@@ -210,7 +210,10 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
             // DEC-329: a posted Rs 0.00 night covered by an in-force complimentary record is planned too (it re-posts free)
             var free = l.Amount.Value == 0 && complimentary is not null && !reversed.Contains(l.ChargeId)
                 && await complimentary.FreeNightRecordAsync(tx, s.ReservationId, l.ServiceDate, c).ConfigureAwait(false) is not null;
-            nights.Add(new StayRoomNight(l.ChargeId, l.ServiceDate, l.Amount, reversed.Contains(l.ChargeId), free));
+            // DEC-331 (owner 22 Dec 2026): a charged night on a date an in-force complimentary record covers (a night charged to the company under DEC-328) keeps the amount and GST it was charged at: not planned
+            var kept = l.Amount.Value > 0 && complimentary is not null && !reversed.Contains(l.ChargeId)
+                && await complimentary.FreeNightRecordAsync(tx, s.ReservationId, l.ServiceDate, c).ConfigureAwait(false) is not null;
+            nights.Add(new StayRoomNight(l.ChargeId, l.ServiceDate, l.Amount, reversed.Contains(l.ChargeId) || kept, free));
         }
 
         var from = StayRateRules.EffectiveFrom(input.Scope, bd, s.Arrival, s.Departure, Closed);

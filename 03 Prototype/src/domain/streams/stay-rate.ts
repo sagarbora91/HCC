@@ -40,8 +40,9 @@ export function strEffectiveFrom(s:State,b:Booking,scope:STRScope):string{
 /** The posted room lines that re-post (reversal + new line) for the scope: live (not reversed, not a reversal) room lines on open nights from `effectiveFrom`. */
 export function strPlan(s:State,b:Booking,scope:STRScope):Line[]{
   const from=strEffectiveFrom(s,b,scope);
+  // DEC-331 (owner 22 Dec 2026): a CHARGED night on a date the in-force complimentary record covers (a night charged to the company under DEC-328) is never planned: it keeps the amount and GST it was charged at.
   // DEC-329: a posted complimentary night (Rs 0 with a memo, covered by an in-force record) is planned too: the re-post keeps it free and updates its memo
-  return b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!l.nightRestOf&&(l.amount>0||(isCompNight(b,l)&&csNightOn(b,l.date)))&&l.date>=from&&l.date<b.departure&&!strNightClosed(s,l.date)&&!b.lines.some(r=>r.reversalOf===l.id));
+  return b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!l.nightRestOf&&((l.amount>0&&!csNightOn(b,l.date))||(isCompNight(b,l)&&csNightOn(b,l.date)))&&l.date>=from&&l.date<b.departure&&!strNightClosed(s,l.date)&&!b.lines.some(r=>r.reversalOf===l.id));
 }
 /** The tariff of the stay's room type on a date (rate card, DEC-198). */
 export function strTariff(s:State,b:Booking,date=s.date):number{const r=s.rooms.find(x=>x.id===b.room);return r?rateFor(s,r,date):b.rate;}
