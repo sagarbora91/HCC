@@ -1,6 +1,7 @@
 using Hcc.Application.Accounting;
 using Hcc.Application.Invoices;
 using Hcc.Closing.Tests.Harness;
+using Hcc.Contracts.Billing;
 using Hcc.Contracts.Invoices;
 using Hcc.Contracts.Stays;
 using Hcc.Contracts;
