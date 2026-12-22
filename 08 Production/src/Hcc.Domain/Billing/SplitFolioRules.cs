@@ -23,6 +23,7 @@ public static class SplitFolioRules
         MoveSameFolio = "SF_MOVE_SAME_FOLIO", MoveLine = "SF_MOVE_LINE", MoveInvoiced = "SF_MOVE_INVOICED", MoveReason = "SF_MOVE_REASON",
         MoveGroupRouted = "SF_MOVE_GROUP_ROUTED", MoveLockedPeriod = "SF_MOVE_LOCKED_PERIOD", MoveDiscountRate = "SF_MOVE_DISCOUNT_RATE", MoveLeavesDiscount = "SF_MOVE_LEAVES_DISCOUNT", MoveDiscountExceeds = "SF_MOVE_DISCOUNT_EXCEEDS",
         // SF2B-CAP (SFQ-2): the per-night cap of a company folio
+        MoveCompChoice = "SF_MOVE_COMP_CHOICE", // DEC-328
         CapNeedsRoom = "SF_CAP_NEEDS_ROOM", CapAmount = "SF_CAP_AMOUNT", MoveCapPair = "SF_MOVE_CAP_PAIR", CapBillCorrection = "SF_CAP_BILL_CORRECTION", CapTaxMismatch = "SF_CAP_TAX_MISMATCH";
 
     // SF2B-CAP · per-night cap (owner 2 Dec 2026, SFQ-2). Words are the prototype's (domain/streams/folio-cap.ts).
@@ -238,6 +239,30 @@ public static class SplitFolioRules
     public const string MoveDiscountExceedsText = "The discounts moved with this charge are more than the charge, so the target folio would go below zero. Move a smaller discount, or correct it first.";
 
     public const int MoveMinReason = 10;
+
+    /// <summary>DEC-328 (owner 22 Dec 2026): the two answers when a complimentary night moves to a company folio. Twin: the prototype's SF_COMP_CHOICES.</summary>
+    public const string CompFree = "free", CompCharge = "charge";
+
+    public const string MoveCompChoiceText = "This night is complimentary. Choose what the company folio gets: keep the night free, or charge the company the agreed rate.";
+
+    public const string MoveCompChoiceOnlyCompanyText = "Only a complimentary night moved to a company folio can be charged to the company.";
+
+    /// <summary>
+    /// DEC-328: the choice that applies to this move. A free night moved to a COMPANY folio needs "free" or "charge" (nothing chosen is refused); a move to any other folio keeps the night free and "charge" is refused;
+    /// with no free night in the move the answer is ignored (null). Returns the normalised choice or null.
+    /// </summary>
+    public static string? CompChoiceFor(string toPayerKind, bool anyFreeNight, string? raw)
+    {
+        var c = (raw ?? string.Empty).Trim().ToLowerInvariant();
+        if (anyFreeNight && toPayerKind == "company")
+        {
+            if (c is not (CompFree or CompCharge)) throw Refuse(HccErrorCode.VALIDATION, MoveCompChoice, MoveCompChoiceText);
+            return c;
+        }
+
+        if (c == CompCharge) throw Refuse(HccErrorCode.VALIDATION, MoveCompChoice, MoveCompChoiceOnlyCompanyText);
+        return null;
+    }
 
     /// <summary>
     /// Checks of MoveFolioCharge, in the order the owner's words give them. The stay is in house; no folio of it is invoiced; the reason has at least

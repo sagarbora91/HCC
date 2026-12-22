@@ -252,12 +252,13 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task InsertMoveRequestAsync(ICommandTransaction tx, long approvalId, long toFolioId, IReadOnlyList<long> alsoChargeIds, CancellationToken ct)
+    public async Task InsertMoveRequestAsync(ICommandTransaction tx, long approvalId, long toFolioId, IReadOnlyList<long> alsoChargeIds, string? compChoice, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("INSERT bill.charge_move_request(approval_id, to_folio_id, also_charge_ids) VALUES (@a, @t, @i);");
         P(cmd, "@a", SqlDbType.BigInt, approvalId);
         P(cmd, "@t", SqlDbType.BigInt, toFolioId);
-        P(cmd, "@i", SqlDbType.VarChar, string.Join(",", alsoChargeIds.Select(x => x.ToString(CultureInfo.InvariantCulture))), 400);
+        // DEC-328: the free / charge choice of a complimentary night moved to a company folio rides in the list as a word (no new column: the table is append-only and the list is parsed by token)
+        P(cmd, "@i", SqlDbType.VarChar, string.Join(",", alsoChargeIds.Select(x => x.ToString(CultureInfo.InvariantCulture)).Concat(compChoice is null ? [] : [compChoice])), 400);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
@@ -284,14 +285,25 @@ public sealed class SqlSplitFolioStore(SqlConnectionFactory connections, IBillin
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
     }
 
-    public async Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<long, long>> MemosOfAsync(ICommandTransaction tx, IReadOnlyList<long> chargeIds, CancellationToken ct)
+    {
+        var map = new Dictionary<long, long>();
+        if (chargeIds.Count == 0) return map;
+        await using var cmd = Sql(tx).Command("SELECT charge_id, memo_paise FROM bill.charge_memo WHERE charge_id IN (" + string.Join(",", chargeIds.Select(x => x.ToString(CultureInfo.InvariantCulture))) + ");");
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) map[rd.GetInt64(0)] = rd.GetInt64(1);
+        return map;
+    }
+
+    public async Task<(long ToFolioId, IReadOnlyList<long> AlsoChargeIds, string? CompChoice)?> MoveRequestAsync(ICommandTransaction tx, long approvalId, CancellationToken ct)
     {
         await using var cmd = Sql(tx).Command("SELECT to_folio_id, also_charge_ids FROM bill.charge_move_request WHERE approval_id = @a;");
         P(cmd, "@a", SqlDbType.BigInt, approvalId);
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await rd.ReadAsync(ct).ConfigureAwait(false)) return null;
-        var ids = rd.GetString(1).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => long.Parse(x, CultureInfo.InvariantCulture)).ToList();
-        return (rd.GetInt64(0), ids);
+        var tokens = rd.GetString(1).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var ids = tokens.Where(x => x is not ("free" or "charge")).Select(x => long.Parse(x, CultureInfo.InvariantCulture)).ToList();
+        return (rd.GetInt64(0), ids, tokens.FirstOrDefault(x => x is "free" or "charge"));
     }
     // /SF2B-MOVE
 
