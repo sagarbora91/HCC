@@ -239,7 +239,8 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
                 await tx.PublishAsync("ChargePosted", restFolio, new { folioId = restFolio, chargeId = restRevId, kind = "correction", serviceDate = bd, amountPaise = restRev.Amount.Value, taxPaise = restRev.Tax.Value }, c).ConfigureAwait(false);
             }
             // DEC-329 (owner 22 Dec 2026): a night covered by an in-force complimentary record stays free: Rs 0.00 on the folio that held it, the memo = the NEW rate, no GST, no cap cut.
-            if (complimentary is not null && await complimentary.FreeNightRecordAsync(tx, s.ReservationId, n.Night, c).ConfigureAwait(false) is { } compRecord)
+            // DEC-331 (owner 22 Dec 2026): decided by what the line IS (a free line: n.Free), never by whether the date is covered: a night charged to the company under DEC-328 re-posts as a charged night.
+            if (n.Free && complimentary is not null && await complimentary.FreeNightRecordAsync(tx, s.ReservationId, n.Night, c).ConfigureAwait(false) is { } compRecord)
             {
                 var (freeId, _) = await complimentary.PostAsync(tx, propertyId, s.ReservationId, n.Night, input.Rate, compRecord, approvalId, changedBy, now, c, nightFolio).ConfigureAwait(false);
                 await tx.PublishAsync("ChargePosted", nightFolio, new { folioId = nightFolio, chargeId = reversalId, kind = "correction", serviceDate = bd, amountPaise = reversal.Amount.Value, taxPaise = reversal.Tax.Value }, c).ConfigureAwait(false);

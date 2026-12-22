@@ -312,6 +312,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, stay.ReservationId, ct).ConfigureAwait(false);
         var moved = new List<ChargeMoved>();
         var chargedAny = false;
+        long touchedRest = 0;
         var chargedText = new List<string>();
         var freeText = new List<string>();
         var newIdOf = new Dictionary<long, long>(); // SF2B-MEALS20: old charge id → its new line, so a moved discount keeps naming the charge it reduces
@@ -325,17 +326,28 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             long memoPaise = 0;
             var charged = plan.CompChoice == SplitFolioRules.CompCharge && l.Amount.Value == 0 && plan.Memos.TryGetValue(l.ChargeId, out memoPaise);
             Hcc.Domain.Tax.GstRate? slab = null;
+            NewCharge? guestRest = null;
             var copy = new NewCharge(plan.To.FolioId, l.Kind, l.ServiceDate, l.Label, l.Amount, l.TaxBps, l.Tax, null, ownApproval, requestedBy, now, ExplicitFolio: true,
                 AdjustsChargeId: l.AdjustsChargeId is { } named ? newIdOf.GetValueOrDefault(named, named) : null); // the reversal never carries the link
             if (charged)
             {
                 var rate = new Paise(memoPaise);
                 slab = await (gstRates ?? throw new InvalidOperationException("Charging a free night to a company needs the GST rate resolver.")).RoomNightAsync(tx, propertyId, l.ServiceDate, rate, ct).ConfigureAwait(false);
-                copy = copy with { Label = Clip(l.Label.Replace(" · Complimentary", string.Empty, StringComparison.Ordinal)), Amount = rate, TaxBps = slab.Bps, Tax = GstMath.LineTax(rate, slab.Bps) };
+                var nightLabel = l.Label.Replace(" · Complimentary", string.Empty, StringComparison.Ordinal);
+                copy = copy with { Label = Clip(nightLabel), Amount = rate, TaxBps = slab.Bps, Tax = GstMath.LineTax(rate, slab.Bps) };
+                // DEC-333 (owner 22 Dec 2026): a company folio with a per-night cap: the night follows the cap like any other night (SF2B-CAP, DEC-303): the company up to the cap, the rest to folio A, both at the full night's slab.
+                var nightCap = await split.NightCapAsync(tx, stay.ReservationId, ct).ConfigureAwait(false);
+                if (nightCap is { } nc && nc.CapFolioId == plan.To.FolioId
+                    && SplitFolioRules.CutNight(rate.Value, nc.CapPaise, slab.Bps, (a, bps) => GstMath.LineTax(new Paise(a), bps).Value) is { } cutN)
+                {
+                    copy = copy with { Label = Clip(nightLabel + " · company share"), Amount = new Paise(cutN.CapAmount), Tax = GstMath.LineTax(new Paise(cutN.CapAmount), slab.Bps) };
+                    guestRest = new NewCharge(nc.PrimaryFolioId, l.Kind, l.ServiceDate, Clip(nightLabel + " · guest share"), new Paise(cutN.Remainder), slab.Bps, GstMath.LineTax(new Paise(cutN.Remainder), slab.Bps), null, ownApproval, requestedBy, now, ExplicitFolio: true);
+                }
                 chargedAny = true;
-                chargedText.Add($"{copy.Label} charged to the company {copy.Amount} + GST {copy.Tax} (was free, memo {memoPaise})");
+                chargedText.Add($"{copy.Label} charged to the company {new Paise(memoPaise)} + GST {GstMath.LineTax(rate, slab.Bps)}"
+                    + (guestRest is null ? string.Empty : $" (company {copy.Amount}, guest {guestRest.Amount} on folio A)") + $" (was free, memo {new Paise(memoPaise)})");
             }
-            else if (plan.IsFree((l, from))) freeText.Add($"{l.Label} kept free (memo {plan.Memos[l.ChargeId]})");
+            else if (plan.IsFree((l, from))) freeText.Add($"{l.Label} kept free (memo {new Paise(plan.Memos[l.ChargeId])})");
             var newId = await billing.InsertChargeAsync(tx, copy, ct).ConfigureAwait(false);
             newIdOf[l.ChargeId] = newId;
             await split.CopyChargeCatalogueAsync(tx, l.ChargeId, newId, ct).ConfigureAwait(false); // the extra item / meal plan / quantity of the original
@@ -344,6 +356,17 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             {
                 var sp = GstMath.Split(copy.Tax);
                 await gstSnapshots.RecordAsync(tx, new Hcc.Application.Tax.GstChargeSnapshot(newId, slab.Category, slab.Bps, slab.Itc, copy.Tax, sp.Cgst, sp.Sgst, slab.Rule), ct).ConfigureAwait(false);
+            }
+            if (guestRest is not null)
+            {
+                var restId = await billing.InsertChargeAsync(tx, guestRest with { NightRestOfChargeId = newId }, ct).ConfigureAwait(false);
+                if (gstSnapshots is not null && slab is not null)
+                {
+                    var rs = GstMath.Split(guestRest.Tax);
+                    await gstSnapshots.RecordAsync(tx, new Hcc.Application.Tax.GstChargeSnapshot(restId, slab.Category, slab.Bps, slab.Itc, guestRest.Tax, rs.Cgst, rs.Sgst, slab.Rule), ct).ConfigureAwait(false);
+                }
+                await tx.PublishAsync("ChargePosted", guestRest.FolioId, new { folioId = guestRest.FolioId, chargeId = restId, kind = BillingCodes.Code(l.Kind), serviceDate = l.ServiceDate, amountPaise = guestRest.Amount.Value, taxPaise = guestRest.Tax.Value }, ct).ConfigureAwait(false);
+                touchedRest = guestRest.FolioId;
             }
 
             if (gstSnapshots is not null)
@@ -363,7 +386,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             moved.Add(new ChargeMoved(l.ChargeId, reversalId, newId, from.Seq, plan.To.Seq));
         }
 
-        foreach (var fid in plan.Lines.Select(x => x.Folio.FolioId).Append(plan.To.FolioId).Distinct()) await billing.TouchFolioAsync(tx, fid, ct).ConfigureAwait(false);
+        foreach (var fid in plan.Lines.Select(x => x.Folio.FolioId).Append(plan.To.FolioId).Append(touchedRest).Where(f => f != 0).Distinct()) await billing.TouchFolioAsync(tx, fid, ct).ConfigureAwait(false);
         if (!chargedAny) await CompanyFolioPostingGuard.AfterAsync(split, tx, propertyId, d7, ct).ConfigureAwait(false); // D7: a move onto a company folio over its limit is refused, no override; DEC-328: a free night charged to the company is a night posting, which the limit never refuses (the high balance shows red, the credit is judged at check-out)
         await tx.AuditAsync("CHARGE_MOVED", "reservation-" + N(stay.ReservationId),
             $"{string.Join(" + ", plan.Lines.Select(x => $"{x.Line.Label} {x.Line.Amount}"))} · folio {plan.From.Letter} → {plan.To.Letter} · approval {N(approvalId)} · requested by {requestedBy}, approved by {approvedBy} · {plan.Reason}"
@@ -401,7 +424,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             if (!approves)
             {
                 await tx.AuditAsync("CHARGE_MOVE_REQUESTED", "approval-" + N(approvalId), $"{first.Label} {first.Amount} · folio {plan.From.Letter} → {plan.To.Letter} · {plan.Reason}"
-                    + (plan.CompChoice is null ? string.Empty : plan.CompChoice == SplitFolioRules.CompCharge ? $" · complimentary night: charge the company {amount.Value} + GST" : " · complimentary night: keep the night free"), c).ConfigureAwait(false);
+                    + (plan.CompChoice is null ? string.Empty : plan.CompChoice == SplitFolioRules.CompCharge ? $" · complimentary night: charge the company {amount} + GST" : " · complimentary night: keep the night free"), c).ConfigureAwait(false);
                 await tx.PublishAsync("ApprovalRequested", approvalId, new { approvalId, action = "line-move", folioId = plan.From.FolioId, amountPaise = amount.Value }, c).ConfigureAwait(false);
                 return new MoveFolioChargeResult("PendingApproval", approvalId, []);
             }

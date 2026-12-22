@@ -10,7 +10,7 @@ import {sfView,sfLineFolio,sfMoveRefusal,sfFolioEmpty,sfMoveLeavesDiscount,sfMov
 import {money} from '../../../domain/money'; // SF2B-MOVE
 import {isCompNight,CS_NIGHT_SUFFIX} from '../../../domain/streams/comp-stay'; // DEC-328
 import {gstForRoomNight,lineTax} from '../../../domain/gst'; // DEC-328
-import {sfCapAmountOk,SF_CAP_NEEDS_ROOM_TEXT,SF_CAP_AMOUNT_TEXT,SF_MOVE_CAP_PAIR_TEXT,sfIsPairLine} from '../../../domain/streams/folio-cap'; // SF2B-CAP
+import {sfNightLines,sfCapOn,sfCapAmountOk,SF_CAP_NEEDS_ROOM_TEXT,SF_CAP_AMOUNT_TEXT,SF_MOVE_CAP_PAIR_TEXT,sfIsPairLine} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {accLockOf} from '../../../domain/streams/accounting'; // SF2B-MOVE
 import {accMonthLocked} from '../../../domain/streams/accounting-gst'; // SF2B-MOVE
 import {accYearLockedOn,accFyOfDate} from '../../../domain/streams/accounting-year'; // SF2B-MOVE
@@ -222,8 +222,12 @@ export function sfMoveRun(k:Kit,x:Booking,ids:string[],to:string,reason:string,a
       // DEC-328 "Charge the company": the free line is reversed (above) and the night is posted on the company folio at the memo value (the agreed rate) with GST at the room slab OF THAT NIGHT, no memo on the new line:
       // from now on the night is a normal sold night for every report (revenue, GST, MEAS, digest), exactly once.
       const rate=l.memo!,bps=gstForRoomNight(s,l.date,rate).bps,{memo:_memo,...paid}=rest;void _memo;
-      x.lines.push({...paid,id:nid,label:l.label.split(CS_NIGHT_SUFFIX).join(''),amount:rate,taxBps:bps,movedFrom:l.id,...(origApproval?{approvalId:origApproval}:{}),folio:plan.to});
-      done.push(`${l.label} charged to the company at ${money(rate)} + GST ${money(lineTax({amount:rate,taxBps:bps}))} (was free, memo ${money(rate)})`);
+      // DEC-333 (owner 22 Dec 2026): on a company folio with a per-night cap the night follows the cap like any other night: the company is charged up to the cap, the rest goes to folio A, both at the full night's slab (SF2B-CAP, DEC-303).
+      const label=l.label.split(CS_NIGHT_SUFFIX).join(''),cap=sfCapOn(x,plan.to),restId=id('line');
+      const night=sfNightLines(s,{capId:nid,restId,label,date:l.date,rate,bps,folio:plan.to,cap});
+      night.forEach((n,i)=>x.lines.push({...paid,...n,...(i===0?{movedFrom:l.id}:{}),...(origApproval?{approvalId:origApproval}:{}),folio:n.folio??plan.to}));
+      const split=night.length>1?` (the company ${money(night[0].amount)}, the guest ${money(night[1].amount)} on folio ${SF_PRIMARY})`:'';
+      done.push(`${l.label} charged to the company at ${money(rate)} + GST ${money(lineTax({amount:rate,taxBps:bps}))}${split} (was free, memo ${money(rate)})`);
       continue;
     }
     x.lines.push({...rest,id:nid,movedFrom:l.id,...(origApproval?{approvalId:origApproval}:{}),...(origAdjusts?{adjusts:newId.get(origAdjusts)??origAdjusts}:{}),folio:plan.to}); // the new line keeps its own approval (a discount's approver stays the discount's); the move's approver is on the reversal
@@ -239,7 +243,7 @@ const SF_LINE_MOVE:Handler=k=>{
   const ids=[String(cmd.lineId??''),...also];
   const plan=sfMoveCheck(k,x,ids,cmd.toFolio,cmd.reason,cmd.compChoice);
   const first=plan.lines[0];
-  const amount=plan.lines.reduce((a,l)=>a+Math.abs(l.amount),0)+(plan.choice==='charge'?plan.lines.reduce((a,l)=>a+(isCompNight(x,l)?l.memo!:0),0):0); // DEC-328: a charged night's approval carries the amount charged
+  const amount=plan.lines.reduce((a,l)=>a+Math.abs(l.amount)+(isCompNight(x,l)?l.memo!:0),0); // DEC-328 / F6-5: a free night's approval carries its memo value (the server's srv1 rule), a charged night the amount charged (= the memo)
   const pendingTwin=s.approvals.some(a=>a.booking===x.id&&a.kind==='line-move'&&a.status==='Pending'&&!folioApprovalExpired(s,a)&&(a.target===first.id||((a.meta as Record<string,unknown>|undefined)?.alsoMove as string[]|undefined)?.includes(first.id)));
   assert(!pendingTwin,'A move of this charge is already waiting for approval.','INVALID_TRANSITION');
   const aid=id('APR');

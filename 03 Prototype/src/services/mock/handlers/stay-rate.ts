@@ -1,7 +1,7 @@
 // LF lane lf-money-rate · contract §2 (A1) STAY_RATE_CHANGE and §3 (B1) GUEST_RATE_SET / GUEST_RATE_CLEAR.
 // The `rate-change` approval branch lives in the LF-RATE block of handlers/folio.ts and calls `strApply` below.
 import {csFail} from './comp-stay'; // SF3-C1
-import {CS_TEXT,csNightOn,csNightLabel} from '../../../domain/streams/comp-stay'; // SF3-C1; DEC-329
+import {CS_TEXT,csNightOn,csNightLabel,isCompNight} from '../../../domain/streams/comp-stay'; // SF3-C1; DEC-329
 import type {Handler,Kit} from '../commands';
 import type {Approval,Booking,GuestAgreedRate,STRRateChange} from '../../../domain/types';
 import {money} from '../../../domain/money';
@@ -25,14 +25,16 @@ export function strApply(k:Kit,x:Booking,c:STRInput,approval?:Approval):STRRateC
   const reposted:STRRateChange['reposted']=[];
   if(c.rate!==old.rate){
     for(const l of strPlan(s,x,c.scope)){
+      const wasFree=isCompNight(x,l); // DEC-331: read BEFORE the reversal is pushed: what the line IS (a free line), not whether its date is covered
       const rev=id('reversal'),nl=id('line');
       x.lines.push({id:rev,label:`Reversal · ${l.label} · rate change`,amount:l.amount?-l.amount:0,date:s.date,kind:'adjustment',taxBps:l.taxBps,reversalOf:l.id,...(approval?{approvalId:approval.id}:{})});
       // SF2B-CAP (owner 2 Dec 2026, SFQ-2): a capped night is a pair: the guest's rest line is reversed with its cap line, and the night is re-posted at the new rate cut by the cap NOW in force on the folio that held the cap line (never each half at the full rate)
       const rest=x.lines.find(r=>r.nightRestOf===l.id&&!r.reversalOf&&!x.lines.some(v=>v.reversalOf===r.id));
       if(rest)x.lines.push({id:id('reversal'),label:`Reversal · ${rest.label} · rate change`,amount:-rest.amount,date:s.date,kind:'adjustment',taxBps:rest.taxBps,reversalOf:rest.id,...(approval?{approvalId:approval.id}:{})});
       const fol=x.folios?.length?sfLineFolio(x,l):undefined;
-      // DEC-329 (owner 22 Dec 2026, "keep the nights free"): a night covered by an in-force complimentary record is re-posted FREE: Rs 0.00, no GST, the memo = the NEW rate, on the folio that held it.
-      if(csNightOn(x,l.date)){
+      // DEC-331 (owner 22 Dec 2026): a night charged to the company under DEC-328 is a charged line: it is re-posted as a charged night at the new rate, never free again.
+      // DEC-329 (owner 22 Dec 2026, "keep the nights free"): a FREE night covered by an in-force complimentary record is re-posted FREE: Rs 0.00, no GST, the memo = the NEW rate, on the folio that held it.
+      if(wasFree&&csNightOn(x,l.date)){
         x.lines.push({id:nl,label:csNightLabel(l.date),amount:0,date:l.date,kind:'room',taxBps:0,memo:c.rate,folio:fol??SF_PRIMARY});
         reposted.push({reversal:rev,line:nl,night:l.date});
         continue;
