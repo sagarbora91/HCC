@@ -334,6 +334,17 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.deepEqual([X.csCoveredNights(bk(t,id)).nights,X.csCoveredNights(bk(t,id)).memo],[1,rate]);
     const tonight=live(bk(t,id)).find(l=>l.date===t.date);assert.ok(tonight&&tonight.amount===rate,'tonight is charged at the agreed rate');
   });
+  test(T+'D32-1 (value, two rates): tonight posted at the old rate, a new rate from tomorrow: the box value = the folio note after the approval (old + new), not nights x the new rate',()=>{
+    const {s:s0,id}=csStay({inHouse:true,postTonight:false});const old=bk(s0,id).rate,fresh=old+50000;
+    const s=execute(s0,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:fresh,scope:'next',reason:'Rate corrected'}); // tonight posts at the old rate, tomorrow on at the new
+    assert.ok(live(bk(s,id)).some(l=>l.date===s.date&&l.amount===old),'tonight is posted at the old rate');
+    const box=X.csSetPlanOf(s,bk(s,id),'today-next');
+    assert.equal(box.nights.length,2);assert.equal(box.memo,old+fresh,'4,500-style: 2,000 posted + 2,500 not posted, never 2 x 2,500');
+    const t=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,scope:'today-next'});
+    const note=X.csCoveredNights(bk(t,id));assert.deepEqual([note.nights,note.memo],[box.nights.length,box.memo]);
+    // stopping charges what the app charges: the agreed rate (the new one) for every night
+    const stop=X.csRevokePlanOf(t,bk(t,id),'today-next');assert.equal(stop.value,stop.nights.length*fresh);
+  });
   test(T+'D32-1: one meaning of the covered count (2, then 2 after the first night audit, then 2 when all are posted)',()=>{
     const {s,id}=csStay({inHouse:true,postTonight:false});
     const t=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,scope:'today-next'});   // tonight and tomorrow

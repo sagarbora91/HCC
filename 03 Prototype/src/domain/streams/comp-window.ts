@@ -13,9 +13,16 @@ export function csWindow(s:State,b:Booking,scope:STRScope):{from:string;nights:s
   for(let d=from>b.arrival?from:b.arrival;d<b.departure;d=addDays(d,1))if(!(inHouse&&strNightClosed(s,d)))nights.push(d);
   return {from:nights[0]??from,nights};
 }
-/** Making a stay complimentary: every night of the window turns free (posted ones are re-posted at Rs 0, the others post at Rs 0): its value not charged is the agreed rate a night. */
+/** Making a stay complimentary: every night of the window turns free. Its value not charged is what the night was charged (a posted night at its posted amount, with the rest line of a capped pair: the memo the folio note
+ *  shows afterwards and the server records), a night not posted yet at the agreed rate. (With two different rates, tonight at 2,000 and 2,500 from tomorrow, 4,500 and not 5,000.) */
 export function csSetPlanOf(s:State,b:Booking,scope:STRScope):{from:string;nights:string[];memo:number}{
-  const w=csWindow(s,b,scope);return {...w,memo:b.rate*w.nights.length};
+  const w=csWindow(s,b,scope);
+  const memo=w.nights.reduce((a,d)=>{
+    const live=b.lines.filter(l=>l.kind==='room'&&l.date===d&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id));
+    const posted=live.filter(l=>l.amount>0);
+    return a+(posted.length?posted.reduce((x,l)=>x+l.amount,0):b.rate);
+  },0);
+  return {...w,memo};
 }
 /** Stopping a complimentary stay: the nights of the window that are free now (a posted Rs 0 night, or a night the record still covers that has no charged line) are charged again at the agreed rate. */
 export function csRevokePlanOf(s:State,b:Booking,scope:STRScope):{from:string;nights:string[];value:number}{
