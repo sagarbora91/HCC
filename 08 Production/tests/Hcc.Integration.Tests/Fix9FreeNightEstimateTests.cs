@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using Hcc.Contracts;
 using Hcc.Contracts.Billing;
 using Hcc.Contracts.Catalogue;
@@ -99,5 +100,53 @@ public sealed class Fix9FreeNightEstimateTests
         // a laundry charge of Rs 500 + 18 % = Rs 590 on the company folio fits the Rs 1,000 limit (before the fix the free nights counted 9,450 and the charge was refused)
         await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostCharge", new PostChargeRequest(st.FolioB, "Laundry service", 50_000, "laundry", null, true), Ct);
         Assert.Equal(59_000L, await EstimateAsync(staff, st.Company));
+    }
+
+    // ── audit A (fix round 9): stopping a free stay is checked against the company limit ──
+    [Fact]
+    public async Task AuditA_stopping_a_free_stay_that_would_take_the_company_over_its_limit_is_refused_nothing_is_saved()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000711", ["room"], null, "separate", free: true, limit: 100_000);      // limit Rs 1,000, 3 free nights not posted: exposure 0, the folio opens
+        Assert.Equal(0L, await EstimateAsync(staff, st.Company));
+        var records = await s.CountAsync($"SELECT COUNT(*) FROM gst.stay_complimentary WHERE reservation_id = {st.ReservationId}", Ct);
+        var refused = await Wire.CommandFailsAsync(staff.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(st.ReservationId, "guest will pay from tonight"), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Contains("Credit limit exceeded for Deccan Agro", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(records, await s.CountAsync($"SELECT COUNT(*) FROM gst.stay_complimentary WHERE reservation_id = {st.ReservationId}", Ct));   // no record
+        Assert.Equal(0L, await EstimateAsync(staff, st.Company));
+    }
+
+    [Fact]
+    public async Task AuditA_the_same_with_a_free_night_already_posted_and_a_revoke_within_the_limit_passes()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000712", ["room"], null, "separate", free: true, limit: 100_000);
+        var stayId = await s.CountAsync($"SELECT stay_id FROM gst.stay WHERE reservation_id = {st.ReservationId}", Ct);
+        await Wire.CommandAsync<ChargeResult>(staff.Owner, "PostRoomNight", new PostRoomNightRequest(stayId, new DateOnly(2026, 10, 24)), Ct);   // one free night posted
+        var refused = await Wire.CommandFailsAsync(staff.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(st.ReservationId, "guest will pay from tonight"), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Contains("Credit limit exceeded", refused.Message, StringComparison.Ordinal);
+
+        await using var s2 = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff2 = await EndToEndTests.SignInStaffAsync(s2);
+        var ok = await OpenAsync(s2, staff2, "9800000713", ["room"], null, "separate", free: true, limit: 50_000_000);
+        var done = await Wire.CommandAsync<StayComplimentaryResult>(staff2.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(ok.ReservationId, "guest will pay from tonight"), Ct);
+        Assert.NotEqual(0L, done.ApprovalId);                                                                                // within the limit it goes through
+        Assert.Equal(945_000L, await EstimateAsync(staff2, ok.Company));
+    }
+
+    [Fact]
+    public async Task AuditA_a_revoke_through_an_approval_is_refused_when_the_Owner_decides_it_and_the_approval_stays_pending()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await OpenAsync(s, staff, "9800000714", ["room"], null, "separate", free: true, limit: 100_000);
+        var req = await Wire.CommandAsync<StayComplimentaryResult>(staff.Reception, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(st.ReservationId, "guest will pay from tonight"), Ct);   // Reception: a request
+        var apr = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
+        var refused = await Wire.CommandFailsAsync(staff.Owner, "DecideApproval", new DecideApprovalRequest(apr.ApprovalId, true, "seen", apr.Version), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Contains("Credit limit exceeded", refused.Message, StringComparison.Ordinal);
+        var again = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
+        Assert.Equal("Pending", again.Status);                                                                               // the approval is as it was
     }
 }

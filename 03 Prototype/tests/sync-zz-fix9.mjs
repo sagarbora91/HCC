@@ -190,6 +190,36 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.match(css,/@media \(pointer:coarse\)\{[^]*\.modal table td \.text-btn\{min-width:48px;min-height:48px[^]*\.fbk-sheet textarea\{min-height:48px/);
   });
 
+  // ───────────────────────── audit A · stopping a free stay is checked against the company limit ─────────────────────────
+  const REV=(id,over={})=>({type:'STAY_COMPLIMENTARY_REVOKE',id,reason:'guest will pay from tonight',...over});
+  test(T+'audit A: stopping a free stay that would take the company over its limit is refused (direct, no override); nothing is saved',()=>{
+    const {s,id}=expo({limit:100000,routes:['room']});          // limit Rs 1,000, 3 free nights at Rs 3,000 not posted: exposure 0, the folio opened
+    assert.equal(M.sfFolioExposure(s,bk(s,id),'B'),0);
+    for(const who of ['manager','owner']){
+      const m=(()=>{try{execute(s,who,REV(id));}catch(e){return e.message;}return 'none';})();
+      assert.match(m,/Credit limit exceeded for Deccan Agro/,who+': '+m);assert.match(m,/this split folio needs ₹9,450/);
+    }
+    assert.equal(bk(s,id).complimentaryLog.length,1,'no record was added by the refusal');
+  });
+  test(T+'audit A: the same with one free night already posted; a revoke within the limit passes',()=>{
+    const {s:s0,id}=expo({limit:100000,routes:['room']});const s=execute(s0,'owner',{type:'POST_NIGHTS',id});
+    assert.ok(live(bk(s,id)).some(l=>l.amount===0&&l.memo),'a free night is posted');
+    assert.match((()=>{try{execute(s,'manager',REV(id));}catch(e){return e.message;}return 'none';})(),/Credit limit exceeded/);
+    const {s:big,id:bid}=expo({limit:50000000,routes:['room']});const t=execute(big,'manager',REV(bid));
+    assert.equal(bk(t,bid).complimentaryLog.at(-1).kind,'revoke');
+  });
+  test(T+'audit A: a revoke through an approval is refused when the Manager approves it; the approval stays pending and nothing is saved',()=>{
+    const {s,id}=expo({limit:100000,routes:['room']});
+    const t=execute(s,'reception',REV(id));const apr=t.approvals.at(-1);assert.equal(apr.status,'Pending');
+    assert.match((()=>{try{execute(t,'manager',{type:'APPROVAL',id:apr.id,approve:true});}catch(e){return e.message;}return 'none';})(),/Credit limit exceeded/);
+    assert.equal(t.approvals.at(-1).status,'Pending','the state that was passed in is untouched');assert.equal(bk(t,id).complimentaryLog.length,1);
+  });
+  test(T+'audit A: a stay that is not split but belongs to a company: a revoke has no check, like a rate increase there (left as it is, reported)',()=>{
+    const {s:s0,id,co}=expo({limit:50000000,split:false});const s=execute(s0,'owner',{type:'GRP_LIMIT_SET',company:co,limit:100000}); // the limit drops after the booking
+    const t=execute(s,'manager',REV(id));assert.equal(bk(t,id).complimentaryLog.at(-1).kind,'revoke');
+    assert.equal(reason(()=>execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:900000,scope:'today-next',reason:'Rate corrected'})),'none','a rate increase on such a stay has no company check either');
+  });
+
   test(T+'D31-3: print the before/after table',()=>{
     if(TABLE)for(const [n,b,a] of rows)console.log('TABLE|'+n+'|'+b+'|'+a);
   });

@@ -229,6 +229,9 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
     private async Task<Applied> ApplyAsync(ICommandTransaction tx, int propertyId, Plan p, long approvalId, int requestedBy, DateTime requestedUtc, int approvedBy, CancellationToken c)
     {
         var now = Now;
+        // D7 (fix round 9, audit A): the company folio's exposure BEFORE the revoke record exists. Taken after the insert, "before" already counted the nights as charged (the record decides which nights are free), so
+        // before = after and a revoke could take a company over its limit without a refusal. A set (making a stay free) can only lower the exposure and needs no watch.
+        var d7 = p.Direction == Rules.Set ? null : await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
         var recordId = await store.InsertRecordAsync(tx, new NewCompRecord(propertyId, p.Res.StayId, p.Res.ReservationId, p.Direction, p.From, p.Reason, requestedBy, approvedBy, requestedUtc, now, approvalId,
             p.Direction == Rules.Set ? p.MemoPaise : null), c).ConfigureAwait(false);
         var touched = new HashSet<long>();
@@ -253,7 +256,6 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
         {
             var comp = await CompNightsAsync(tx, p.Res.ReservationId, c).ConfigureAwait(false);
             var capNow = split is null ? null : await split.NightCapAsync(tx, p.Res.ReservationId, c).ConfigureAwait(false);
-            var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
             var primary = await billing.FolioIdForReservationAsync(tx, p.Res.ReservationId, c).ConfigureAwait(false) ?? 0;
             foreach (var night in p.Nights)
             {
