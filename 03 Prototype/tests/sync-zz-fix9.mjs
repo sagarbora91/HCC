@@ -135,7 +135,7 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
     s=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY});
     s=execute(s,'owner',{type:'POST_NIGHTS',id});
-    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes:['room','extras'],reason:'Company pays',capPerNight:cap});
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes:['room','extras'],reason:'Company pays',...(cap?{capPerNight:cap}:{})});
     return {s,id};
   }
   const firstLive=(s,id)=>live(bk(s,id)).sort((a,b)=>a.date<b.date?-1:1)[0];
@@ -218,6 +218,40 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     const {s:s0,id,co}=expo({limit:50000000,split:false});const s=execute(s0,'owner',{type:'GRP_LIMIT_SET',company:co,limit:100000}); // the limit drops after the booking
     const t=execute(s,'manager',REV(id));assert.equal(bk(t,id).complimentaryLog.at(-1).kind,'revoke');
     assert.equal(reason(()=>execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:900000,scope:'today-next',reason:'Rate corrected'})),'none','a rate increase on such a stay has no company check either');
+  });
+
+  // ───────────────────────── audit B · the choice survives the execution of the move ─────────────────────────
+  test(T+'audit B: the wording of a free-night move while pending, after execution and after a rejection, both choices, with and without a cap',()=>{
+    for(const cap of [150000,0]){
+      for(const choice of ['free','charge']){
+        const {s,id}=capSetup(250000,cap||null);const l=firstLive(s,id);
+        const req=execute(s,'reception',{type:'SF_LINE_MOVE',id,lineId:l.id,toFolio:'B',reason:'Company is the host',compChoice:choice});
+        const apr=req.approvals.at(-1);
+        const wordsOf=(st,a)=>X.sfMoveRequestText(st,a);
+        const pending=wordsOf(req,apr);
+        const done=execute(req,'manager',{type:'APPROVAL',id:apr.id,approve:true}),exec=wordsOf(done,done.approvals.find(x=>x.id===apr.id));
+        const rej=execute(req,'manager',{type:'APPROVAL',id:apr.id,approve:false}),rejected=wordsOf(rej,rej.approvals.find(x=>x.id===apr.id));
+        const label=`${choice}/${cap?'cap':'no cap'}`;
+        assert.ok(pending.choice&&exec.choice&&rejected.choice,label+': the choice shows in every state');
+        assert.equal(exec.choice,pending.choice,label+': executed = pending words');assert.equal(rejected.choice,pending.choice,label+': rejected = pending words');
+        assert.equal(exec.amount,pending.amount,label);
+        if(choice==='free'){assert.match(exec.choice,/^Keep the night free · value not charged ₹2,500$/);assert.equal(exec.amount,'value not charged ₹2,500');}
+        else{assert.match(exec.choice,cap?/^Charge the company · ₹1,500 \+ GST ₹75 on folio B, ₹1,000 \+ GST ₹50 on folio A/:/^Charge the company · ₹2,500 \+ GST ₹125 on folio B \(GST/);}
+        // the executed move really posted what the words say
+        if(choice==='charge'){const b=bk(done,id),cl=live(b).find(x=>x.folio==='B'&&x.movedFrom===l.id);assert.equal(cl.amount,cap?150000:250000);}
+      }
+    }
+  });
+  test(T+'audit B: an executed "charge" keeps the words of what was posted when the cap changes later; no booking loaded: the choice still shows',()=>{
+    const {s,id}=capSetup(250000,150000);const l=firstLive(s,id);
+    let t=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:l.id,toFolio:'B',reason:'Company is the host',compChoice:'charge'});
+    const apr=t.approvals.at(-1);const before=X.sfMoveRequestText(t,apr).choice;
+    t=execute(t,'owner',{type:'SF_ROUTE_SET',id,folio:'B',routes:['room','extras'],reason:'Cap lowered',capPerNight:100000});
+    assert.equal(X.sfMoveRequestText(t,apr).choice,before,'the cap changed to Rs 1,000; the posted split is still Rs 1,500 / Rs 1,000');
+    const bare=X.sfMoveRequestText(seed(),{booking:'none',target:'x',amount:250000,kind:'line-move',meta:{toFolio:'B',compChoice:'free'}});
+    assert.equal(bare.choice,'Keep the night free · value not charged ₹2,500');
+    const bareCharge=X.sfMoveRequestText(seed(),{booking:'none',target:'x',amount:250000,kind:'line-move',meta:{toFolio:'B',compChoice:'charge'}});
+    assert.match(bareCharge.choice,/^Charge the company · ₹2,500 \+ GST on folio B$/);
   });
 
   test(T+'D31-3: print the before/after table',()=>{
