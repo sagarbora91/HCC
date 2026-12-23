@@ -119,4 +119,13 @@ Through the lock, temp on E:, pushed before the runs (the full `npm test` was no
 2. **Value in the Make complimentary box with different rates:** `comp-window.ts` `csSetPlanOf` now values a posted night at its posted amount (with the rest line of a capped pair) and the others at the agreed rate (tonight posted at 2,000, new rate 2,500 from tomorrow: 4,500, as the folio note and the server memo say; it said 5,000). The Stop box keeps what the app really charges (the agreed rate for every night). Nothing posted is changed; `csCheck` still records `rate x nights` as before. Test with two rates (box = note after approval, stop = nights x the new rate).
 
 ### Checks (re-check corrections)
-RECHECK_TABLE
+Through the lock, temp on E:, pushed before the runs (no full `npm test`, as agreed):
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` / `npm run build` | clean / OK (5,284 KB) |
+| prototype test files touched or near them (fix9, fix8 paper, sf3-compstay x2, sf2b move / cap / meals20 / twoco, f8e-r8, company-credit, fit-folios-appr) | 183/183 |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings |
+| Stays | 116/116 |
+| Billing StayComplimentary | 23/23 |
+| Integration: Fix9FreeNight (8, incl. 2 new for the unsplit stay), Sf3CompStay 9 | 17/17 |
