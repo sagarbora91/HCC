@@ -83,23 +83,26 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
           LEFT JOIN bill.folio cfo ON cfo.folio_id = s.folio_id
          -- F8-INT: on a split stay a night already posted on ANY folio (e.g. on A before room was routed to the company folio) is not an
          -- unposted night of the company folio (no double count; single-folio stays unchanged: folio_id NULL).
-         WHERE s.folio_id IS NULL
+         WHERE (s.folio_id IS NULL
             OR NOT EXISTS (SELECT 1 FROM bill.charge x JOIN bill.folio xf ON xf.folio_id = x.folio_id
                             WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night
-                              AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id))
+                              AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id)))
+           -- D31-3 (fix round 9): a night that will post FREE (the LAST complimentary record whose from-date has come is 'set': the rule of the night posting, InForceRecordAsync) adds no room money to any folio
+           AND ISNULL((SELECT TOP (1) cs.kind FROM gst.stay_complimentary cs WHERE cs.reservation_id = n.reservation_id AND cs.from_date <= n.night ORDER BY cs.record_id DESC), '') <> 'set'
          ORDER BY n.reservation_id, n.night;
         -- F8-SF-DOMAIN end
         -- SF2B-ESTIMATE (meals20 audit finding 3): the meal-plan line of every night not yet posted, for THIS company folio only: a SEPARATE plan (MAP, AP) while the folio holds `extras`,
         -- a BUNDLED plan (CP) while it holds `room` (routes = highest seq, as above). Nights with a live room line on any folio, or with a plan line already posted (bill.meal_plan_night), are
         -- not unposted. TN2 (inventory note 4): a single-folio company stay (folio_id NULL, the whole stay counts) takes the plan lines of every unposted night too, wherever the routes point. The price is the dated one (PostMealPlanNights); guests = max(1, adults + children). The GST is taken by the application layer (food rate / room slab of rate + add-on).
         SELECT n.reservation_id, n.night, ISNULL(pp.amount_paise, 0), CASE WHEN r.adults + r.children < 1 THEN 1 ELSE r.adults + r.children END,
-               CASE WHEN m.gst_treatment = 'bundled' THEN 1 ELSE 0 END, n.rate_paise
+               CASE WHEN m.gst_treatment = 'bundled' AND fz.is_free = 0 THEN 1 ELSE 0 END, n.rate_paise -- D31-3: on a FREE night even a bundled plan posts as its own food line (the restaurant slab), on the extras route
           FROM @s s
           JOIN inv.reservation r ON r.reservation_id = s.reservation_id
           JOIN inv.reservation_night n ON n.reservation_id = s.reservation_id
           JOIN bill.reservation_meal_plan rm ON rm.reservation_id = s.reservation_id
           JOIN bill.meal_plan m ON m.meal_plan_id = rm.meal_plan_id
           CROSS APPLY (SELECT TOP (1) p.amount_paise FROM bill.meal_plan_price p WHERE p.meal_plan_id = m.meal_plan_id AND p.effective_from <= n.night ORDER BY p.effective_from DESC) pp
+          CROSS APPLY (SELECT CASE WHEN ISNULL((SELECT TOP (1) cs.kind FROM gst.stay_complimentary cs WHERE cs.reservation_id = n.reservation_id AND cs.from_date <= n.night ORDER BY cs.record_id DESC), '') = 'set' THEN 1 ELSE 0 END AS is_free) fz
          WHERE r.status <> 'Departed' AND pp.amount_paise > 0
            AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night mn WHERE mn.reservation_id = n.reservation_id AND mn.service_date = n.night)
            AND (
@@ -107,7 +110,7 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
                 (NOT EXISTS (SELECT 1 FROM bill.charge x JOIN bill.folio xf ON xf.folio_id = x.folio_id
                               WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night
                                 AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id))
-                 AND (s.folio_id IS NULL OR (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = CASE WHEN m.gst_treatment = 'bundled' THEN 'room' ELSE 'extras' END
+                 AND (s.folio_id IS NULL OR (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = CASE WHEN m.gst_treatment = 'bundled' AND fz.is_free = 0 THEN 'room' ELSE 'extras' END
                        ORDER BY fr.seq DESC) = s.folio_id))
                 -- (b) a night POSTED but not yet given its plan line (by hand with PostRoomNight, or a close interrupted between the night step and the plan step): exactly what
                 -- PlanNightCandidatesAsync will still post (in house, the business date, first room row of the date not before the plan was chosen). A separate plan lands on the
@@ -117,8 +120,8 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
                                  WHERE cf.reservation_id = n.reservation_id AND c.kind = 'room' AND c.service_date = n.night AND c.reverses_charge_id IS NULL
                                    AND c.posted_utc >= rm.updated_utc AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = c.charge_id)
                                    AND (s.folio_id IS NULL
-                                        OR (m.gst_treatment = 'bundled' AND cf.folio_id = s.folio_id)
-                                        OR (m.gst_treatment <> 'bundled' AND (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = 'extras'
+                                        OR (m.gst_treatment = 'bundled' AND fz.is_free = 0 AND cf.folio_id = s.folio_id)
+                                        OR ((m.gst_treatment <> 'bundled' OR fz.is_free = 1) AND (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = 'extras'
                                                                                ORDER BY fr.seq DESC) = s.folio_id)))
                     AND NOT EXISTS (SELECT 1 FROM bill.charge e JOIN bill.folio ef ON ef.folio_id = e.folio_id
                                      WHERE ef.reservation_id = n.reservation_id AND e.kind = 'room' AND e.service_date = n.night AND e.reverses_charge_id IS NULL AND e.posted_utc < rm.updated_utc)))

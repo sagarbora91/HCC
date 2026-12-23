@@ -9,6 +9,7 @@ import {useHcc} from '../../app/context';
 import {Pill,Empty,shortDate,clockTime} from '../../components/ui';
 import {FitPage,FitTabs,useFitTab,ScrollPanel,FitNote,SplitView} from '../../components/fit';
 import {GuardedButton,StatusPill,Tabs,firstName} from './parts';
+import {sfMoveRequestText} from '../../domain/streams/folio-move-text'; // D31-7
 
 const PAGE=50;
 const TABS=[{id:'approvals',label:'Approvals'},{id:'expenses',label:'Pending expenses'},{id:'audit',label:'Audit log'}] as const;
@@ -52,19 +53,19 @@ const targetText=(s:ReturnType<typeof useHcc>['s'],r:AdminInboxRow)=>{const a=r.
 const expiryText=(clock:string,exp?:string)=>{if(!exp)return 'No expiry';const m=Math.round((Date.parse(exp)-Date.parse(clock))/60000);
   if(Number.isNaN(m))return shortDate(exp.slice(0,10))+' '+clockTime(exp);if(m<=0)return 'Expired';return m<60?`in ${m} min`:m<2880?`in ${Math.floor(m/60)} h`:`in ${Math.floor(m/1440)} d`;};
 function InboxListRow({r,on,pick}:{r:AdminInboxRow;on:boolean;pick:()=>void}){
-  const {s}=useHcc();const a=r.a;
-  return <tr className={on?'fol-row-on':undefined}><td className="adm-wrap"><button className="guest-link" aria-current={on?'true':undefined} onClick={pick}><span><strong>{targetText(s,r)}</strong><small>{a.id} · {a.reason}</small></span></button></td>
-    <td>{r.kind}</td><td>{r.requester}</td><td className="number">{a.amount?money(a.amount):'—'}</td><td>{expiryText(s.clock,a.expiresAt)}</td><td><StatusPill status={r.status}/></td></tr>;
+  const {s}=useHcc();const a=r.a,mv=sfMoveRequestText(s,a);
+  return <tr className={on?'fol-row-on':undefined}><td className="adm-wrap"><button className="guest-link" aria-current={on?'true':undefined} onClick={pick}><span><strong>{targetText(s,r)}</strong><small>{a.id} · {mv?`${mv.name}${mv.choice?` · ${mv.choice}`:''} · `:''}{a.reason}</small></span></button></td>
+    <td>{mv?mv.name:r.kind}</td><td>{r.requester}</td><td className="number">{mv?mv.amount:a.amount?money(a.amount):'—'}</td><td>{expiryText(s.clock,a.expiresAt)}</td><td><StatusPill status={r.status}/></td></tr>;
 }
 function InboxDetail({r}:{r:AdminInboxRow}){
-  const {s,uid,run,busy}=useHcc();const a=r.a;
+  const {s,uid,run,busy}=useHcc();const a=r.a,mv=sfMoveRequestText(s,a);
   const block=adminDecideBlock(s,uid,r);
   const decide=(approve:boolean)=>run({type:r.command,id:a.id,approve,key:'approval:'+a.id},approve?'Request approved':'Request rejected');
   const live=a.status==='Pending';
   const approveBlock=block||(r.status==='Expired'?'Expired — reject it and ask for a new request.':r.status==='Invalidated'?(r.derived||'Target changed')+' — reject it and request again.':undefined);
   return <div className="apr-detail"><div className="apr-detail-body">
     <h2>{targetText(s,r)}</h2>
-    <dl className="apr-dl"><dt>Request</dt><dd>{a.id} · v{a.version}</dd><dt>Kind</dt><dd>{r.kind}</dd><dt>Amount</dt><dd>{a.amount?money(a.amount):'—'}</dd><dt>Requested by</dt><dd>{r.requester}</dd>
+    <dl className="apr-dl"><dt>Request</dt><dd>{a.id} · v{a.version}</dd><dt>Kind</dt><dd>{mv?mv.name:r.kind}</dd>{mv&&<><dt>Charge</dt><dd className="adm-wrap">{mv.where}</dd>{mv.choice&&<><dt>Choice</dt><dd className="adm-wrap">{mv.choice}</dd></>}</>}<dt>Amount</dt><dd className="adm-wrap">{mv?mv.amount:a.amount?money(a.amount):'—'}</dd><dt>Requested by</dt><dd>{r.requester}</dd>
       <dt>Reason</dt><dd className="adm-wrap">{a.reason}{r.kind==='policy'&&<small>{String(a.meta?.before||'')} → {String(a.meta?.after||'')}</small>}</dd>
       <dt>Expires</dt><dd>{a.expiresAt?<>{shortDate(a.expiresAt.slice(0,10))} {clockTime(a.expiresAt)} IST</>:'No expiry'}</dd>
       <dt>Status</dt><dd><StatusPill status={r.status}/>{r.derived&&<small className="adm-wrap">{r.derived}</small>}</dd>
