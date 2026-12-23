@@ -2,6 +2,10 @@
 
 Branch `claude/apk32`. Stage 1: section B run on the **v31** APK (below). Stage 2: v32 (versionCode 33, versionName "32") built from `606ce647`; sections A, C, R run on it.
 
+## Result, stage 2 (v32)
+
+Sections A and C run on the emulators, section R not run. FAIL: D31-5, D31-7 on the phone, D32-9 (split bill rows 22 px; also C13) and D32-10 (company-block member can exceed the company limit when a free stay is stopped). The full gate has not passed on `606ce647`. Details and totals at the end.
+
 ## Result, stage 1 (section B, run on v31)
 
 **21 rows: 18 PASS, 3 FAIL, 0 NOT RUN.** A row run on both devices fails if either fails. Emulators only; the real tablet was not touched.
@@ -97,3 +101,54 @@ Smoke: install over v31 data kept the data (33 / 32); after clearing data the ap
 **D31-7 (S3) stays open on the phone.** The phone Approvals page is a separate component (`mobile/admin/Approvals.tsx`) that the fix did not touch. A Manager on a phone cannot tell whether the company will be charged. Read, not checked on screen: the "Approval requests" pane of the desktop Expenses page also lists such a request as kind and amount only (`features/expenses/Expenses.tsx`).
 
 **D32-9 (S4, introduced by fix round 9).** Phone, Split bill, saved folio row: "Room" / "Extras" boxes 16 x 16, row 22 px high (`ph-v32-a1-saved.png`).
+
+## C. v32 checks
+
+Money rows ran first (C2 to C8, C12, then the limit rows). Data was prepared with the app's own commands where a row does not test the button; said below where it matters. All names and amounts are the demo fixtures.
+
+| # | Check | Where | Result | Notes |
+|---|---|---|---|---|
+| C1 | Upgrade install keeps data, then a clean start | Ph, Tab | PASS | see Smoke |
+| C2 | Free night: note, ₹0 line, stop box | Ph | PASS | HCC-1045: 2 nights ₹4,000 before and after posting; balance ₹100 unchanged |
+| C3 | Move a free night, keep it free | Ph | PASS | hints in order (reason first, then "Choose whether..."), button off until chosen; ₹0 on folio B; request line carries the choice and value |
+| C4 | Move and charge the company | Ph | PASS | HCC-1046 ₹4,500 + ₹225 on B, HCC-1048 ₹2,000 + ₹100; note and stop box 1 night |
+| C5 | Cap below and above the room rate | Ph | PASS | cap ₹1,500: ₹1,500 + ₹75 on B and ₹500 + ₹25 on A; cap ₹3,000: ₹2,000 + ₹100 on B only |
+| C6 | Rate change after a move and after a stop | Ph | PASS | the company's charged night keeps its amount; totals ₹9,450 / ₹4,200, and ₹14,700 / ₹6,825 after stop and raise |
+| C7 | Company exposure step by step | Ph | PASS | ₹9,450 / ₹3,150, then ₹0 when free, ₹4,725 / ₹1,575 after charging; the same with "Next day onward" |
+| C8 | Charges and stop against a company limit, split bill | Tab | PASS | ₹590 accepted, ₹500 more refused "needs ₹1,180"; stop refused "needs ₹10,040", lines unchanged |
+| C9 | Move request and approval | Tab | PASS | Approvals names choice and folio (seen with A7) |
+| C10 | Paper bill check-out: rounded, exact, short | Tab | PASS | 1041 ₹4,419 accepted (₹0.17 open, no system invoice); 1042 exact accepted; 1043 button off "collect ₹0.27 more" |
+| C11 | Paper bills entered and confirmed | Tab | PASS | 1041 gets the round-off line -₹0.17 and balance ₹0; 1042 has none |
+| C12 | Owner digest after day close | Ph | PASS | "Complimentary nights posted: 1 · memo value ₹4,500"; close used "Override and close" for two open restaurant checks (test set-up) |
+| C13 | 48 px and no sideways scroll: Approvals, move dialog, Split bill at 1.0 and 1.3 | Ph 412, Tab 1280 | **FAIL** | phone Split bill folio rows 22 to 24 px high (D32-9); everything else 48 px or more. The page never scrolls sideways; the phone Approvals filter chips scroll in their own strip. 360 wide and tablet portrait not swept |
+| C14 | Logcat | Ph, Tab | PASS | FATAL EXCEPTION 0, ANR 0 |
+
+### Company limit when a free stay is stopped
+
+| Case | How | Result | Notes |
+|---|---|---|---|
+| Split bill, over the limit | taps | PASS (refused) | limit ₹1,000 needs ₹9,450; limit ₹9,449 needs ₹9,450; nothing changed |
+| Split bill, through an approval | taps | PASS (refused) | Manager's Approve refused with the same words; nothing changed, request stays Pending |
+| Split bill, exactly at the limit (₹9,450) | taps | PASS (allowed) | company uses ₹9,450 |
+| No split bill, over the limit | taps | PASS (refused) | HCC-1045, CO-2: limit ₹89,000 and ₹92,299, "this booking needs ₹4,300"; nothing changed |
+| No split bill, exactly at the limit (₹92,300) | taps | PASS (allowed) | |
+| "Next day onward", and with posted free nights (split and not split) | app command | PASS (refused) | nothing changed. A first run reported "changed" because the harness read the data before it had settled; repeated with a wait |
+| Company-block member with no split bill | app command (same handler as the button) | **FAIL** | D32-10 |
+| No split bill, through an approval | | NOT RUN | |
+
+**D32-10 (S3).** Stopping a free stay is not refused for a member of a bill-to-company block with no split bill, and the company goes over its limit. Steps (phone, fresh demo): make HCC-1044 (block GB-1, company CO-1) complimentary, set the CO-1 limit to ₹67,000, stop "Tonight and later". It is accepted; Groups › Companies then shows Deccan Pharma "Used ₹70,600 of ₹67,000 · Over limit" (₹66,400 before). Likely cause, from reading the code: `handlers/comp-stay.ts` reads only the booking's own company account, which block members do not have. Screenshots `ph-v32-limit-block-before.png`, `ph-v32-limit-block-after.png`.
+
+## R. Real tablet
+
+NOT RUN: `adb devices` did not list `747db86e`.
+
+## Totals, stage 2 (v32)
+
+| Block | PASS | FAIL | NOT RUN |
+|---|---|---|---|
+| A (8 defects and D32-1) | 6 | 3 (A1, A5, A7 on the phone) | 0 |
+| C1 to C14 | 13 | 1 (C13) | 0 |
+| Company limit cases | 6 | 1 | 1 |
+| R (R1 to R8) | 0 | 0 | 8 |
+
+No wrong posted amount and no crash seen. Open after v32: D32-10 (S3), D31-7 on the phone (S3), D31-5 (S4), D32-9 (S4). D32-2 to D32-8 were not re-tested (not fixed in v32).
