@@ -1,6 +1,6 @@
 # APK v32 emulator report (23 Dec 2026)
 
-Branch `claude/apk32`. **Stage 1 only so far:** the rows the v31 run did not reach, run on the **v31** APK (`HCC-31-vc32-demo-debug.apk`, versionCode 32, versionName "31"). The v32 APK is not built yet: sections A (D31 retests), C (money and smoke set) and R (real tablet) wait for the fix commit.
+Branch `claude/apk32`. Stage 1: section B run on the **v31** APK (below). Stage 2: v32 (versionCode 33, versionName "32") built from `606ce647`; sections A, C, R run on it.
 
 ## Result, stage 1 (section B, run on v31)
 
@@ -69,6 +69,31 @@ Screens: `ph-d32-1-preview.png`, `ph-d32-1-folio.png`. Likely cause (read, not f
 - Some screens print ISO dates ("Room night · 2026-10-24", merge screen first / last stay).
 - Logcat: tablet FATAL EXCEPTION 0, ANR 0. Phone ANR 0, one FATAL EXCEPTION belonging to the `uiautomator dump` test tool (not the app). "Safe area CSS" lines seen on both (12 phone, 15 tablet).
 
-## Stage 2 (pending)
+## Stage 2: v32 build
 
-Sections A, C and R of `worktrees\_tools\apk32-plan.md`: build of v32 (versionCode 33) and its tests.
+Files in `E:\Projects\HCC\Builds\2026-12-23b\`: `HCC-32-vc33-demo-debug.apk` (sha256 `8be8066b8f7d2ba79adfaa1cfaacffde73d7fe7f130ac9beb0a281da8e92f5b0`), `HCC-32-vc33-server-debug.apk` (`baac1694e6a948c1807d6d3d758f41e445de23df7c9505053d36749a4461aaec`), throwaway test CA, `BUILDINFO.txt`, `SHA256SUMS.txt`. The server APK is built only, not installed.
+
+Tests on `606ce647`: server 5237/5237 passed. `npm test` ran twice while another project loaded the PC: 3954/3956 (speed tests HIST-B and HIST-C over their limit) and 3955/3956 (speed test SF3-YT, second calendar 159 ms). Each of the 3956 tests has passed in at least one of the two runs. **The full gate has not passed on this commit**; the gate step is to be repeated on a quiet PC. The orchestrating session released the build in spite of that.
+
+Smoke: install over v31 data kept the data (33 / 32); after clearing data the app starts and the main pages open; phone logcat FATAL EXCEPTION 0, ANR 0 (`ph-v32-c1-upgrade.png`, `ph-v32-smoke-home.png`).
+
+## A. v31 defects and D32-1 (run on v32)
+
+| # | Defect | Where | Result | Notes |
+|---|---|---|---|---|
+| A1 | D31-1 Split bill tick boxes | Ph 412, 360 at 1.3 | FAIL | boxes now level with their words (new folio rows 48 / 67 high); the saved folio's "Room" / "Extras" rows are 22 px high with 16 px boxes (D32-9) |
+| A2 | D31-2 charged night counted free | Ph | PASS | HCC-1046: note and stop box 1 night, ₹4,500; HCC-1048: 1 night, ₹2,000 |
+| A3 | D31-3 exposure counts free nights | Ph | PASS | "this folio" ₹0 before the move, ₹4,725 after "Charge the company"; the free 25 Oct adds nothing |
+| A4 | D31-4 move words ignore the cap | Ph | PASS | "₹1,500 + GST ₹75 on folio B, ₹1,000 + GST ₹50 on folio A", and posted so |
+| A5 | D31-5 field over the keyboard, sideways | Ph | **FAIL** | not fixed: field at 99-147 px, 127 px visible, as in v31; the form's scroll area is 12 px high so it cannot scroll into view (`ph-v32-a5-keyboard.png`) |
+| A6 | D31-6 back-test link at 1.3 | Ph 412, 360 | PASS | wraps (74 px high), no sideways scroll, opens Master configuration |
+| A7 | D31-7 Approvals names choice and folio | Tab | PASS | "Move a charge to folio B", choice and amount in row and executed row; posted amounts right |
+| A7 | same | Ph | **FAIL** | not fixed on the phone: "Line-Move", ₹4,500 / ₹2,000 and the reason only, no keep/charge and no folio (`ph-v32-a7-approvals.png`) |
+| A8 | D31-8 Move button and Comment box | Tab 1280, 800, high contrast | PASS | Move 55x48, Correct 68x48, Comment 48 high |
+| D32-1 | preview follows "Applies from" | Ph | PASS | Next day onward 1 / ₹2,000, others 2 / ₹4,000; note and posting agree; stop box 1 / ₹2,000 and 2 / ₹4,000; count unchanged by the night audit |
+
+**D31-5 (S4) stays open.** `keyboardFocus.ts` centres the field in its scroll area, but with the real keyboard that area is 12 px (app bar and tabs take the rest). The builder had checked it by simulation only.
+
+**D31-7 (S3) stays open on the phone.** The phone Approvals page is a separate component (`mobile/admin/Approvals.tsx`) that the fix did not touch. A Manager on a phone cannot tell whether the company will be charged. Read, not checked on screen: the "Approval requests" pane of the desktop Expenses page also lists such a request as kind and amount only (`features/expenses/Expenses.tsx`).
+
+**D32-9 (S4, introduced by fix round 9).** Phone, Split bill, saved folio row: "Room" / "Extras" boxes 16 x 16, row 22 px high (`ph-v32-a1-saved.png`).
