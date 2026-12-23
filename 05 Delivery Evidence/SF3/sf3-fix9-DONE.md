@@ -164,7 +164,27 @@ Through the lock, temp on E:, pushed before the runs (no full `npm test`, as agr
 **Changed (app):** `handlers/comp-stay.ts` finds the companies the way `grpExposure` counts the stay: every company for which `grpCompanyBookings` lists the booking (its own account AND the bill-to-company block it belongs to), minus a company that has its own company FOLIO on the stay (that one is checked by `sfAfterCommand`, so each company is checked once). So a split block member is covered too: folio A reaches the block's company and is checked here; a second company's folio is checked by its own limit in `sfAfterCommand`. `before` is taken ahead of the record, `after` read after, the subject is `sfStayExposureFor` (the same figure `grpExposure` uses): refused only when the stop raises that company's exposure beyond its limit, no override, nothing saved, an approval stays pending.
 **Tests (app, `sync-zz-fix9.mjs`, 4):** HCC-1044 with the figures (the stop raises the exposure before → after; a limit one rupee under it refuses for Manager and Owner, nothing saved); exactly at the limit passes; within passes; a block billed to the guests (no company) untouched; through an approval refused and pending; a split member with a second company (block company too small: refused naming it once; second company's folio too small: refused naming it; both fine: passes).
 **Server (checked, no code change):** the server's company exposure (`CompanyCredit` estimate) leaves a member of an OPEN group master out of the company's open stays and counts the group only through its MASTER (routed lines); the reservation's own `company_id` is empty for a member. Stopping the free stay re-posts the nights on the member's own folio and does not move the company's figure; the figure moves when those lines are routed to the master (`ApplyGroupRouting`), which the credit guard already refuses beyond the limit (`CompanyCreditSqlTests`). So on the server the exposure is the same before and after the stop (measured 0 → 0 on the Groups world with a ₹10 limit) and a refusal at the revoke would be wrong. I wrote a first version of a group-company check in `StayComplimentaryService` and removed it again when the measurement showed no change to check. **Difference to know:** the app counts an unrouted member stay in the company's exposure (so it checks at the stop), the server counts it at routing: older difference between the two models, not changed here.
-**Tests (server, `Fix9BlockMemberRevokeSqlTests`, 2):** the stop of a free block member passes at a ₹10 limit and the company figure is unchanged (documenting the model); through an approval it passes the same way and the approval executes; a group not billed to a company account is untouched.
+**Tests (server, `Fix9BlockMemberRevokeSqlTests`, 3):** the stop of a free block member passes at a ₹10 limit and the company figure is unchanged (documenting the model); through an approval it passes the same way and the approval executes; a group not billed to a company account is untouched.
 
 ### Checks (D32-10)
-CHECKS_TABLE
+Through the lock, temp on E:, pushed before the runs:
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` / `npm run build` | clean / OK (5,287 KB) |
+| prototype test files touched or near them (fix9 44, sf3-compstay x2, sf2b grpsplit / twoco, company-credit, mobile-admin, css-tokens a-c) | 160/160 |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings |
+| Groups `Fix9BlockMemberRevokeSqlTests` | 3/3 |
+
+### D32-10 follow-up (second request after the restart)
+1. **False refusal for a split block member (app).** `csApply` checked the exposure before `sfAfterCommand` stamped the folio on the re-posted night, so with `room` routed to the second company's folio B (no cap) the night counted on folio A for the block's company and was refused although the true figure did not rise. `comp-stay.ts` now stamps the folio on the new lines first with `sfNewLineFolio`, the function `sfAfterCommand` uses (only for a split stay with companies to check). Tests: room on B: not refused, block company's figure unchanged, re-posted nights on B (this test FAILS with the stamping line switched off: "limit ₹66,400, already used ₹66,300, this booking needs ₹4,300"); room on folio A and the limit at the current figure: refused.
+2. **Server test with routed charges.** `Server_with_routed_charges_...`: the member's posted night is routed to the master (baseline 4,200 above 0); the revoke leaves it unchanged; after the revoke a laundry line re-routed to the master at a limit equal to the baseline is refused and nothing is routed. No server code change.
+3. **Phone Approvals title** is shown as written (the `ma-cap` capitalising class applies only to the raw kind fallback).
+4. **`groups.ts` comment** corrected: the figure is the prototype's; the server does not count a block member's unposted nights before routing.
+
+### Difference to know
+The app counts the unposted nights of a member of an open group master in the company's exposure (`grpExposure`); the server counts such a member only through the master (lines routed to it). So the app checks a stop at the revoke; the server checks at routing.
+
+### Open (added)
+- The server does not count unposted nights of group members in the company's exposure (DEC-076), the app does: the owner decides which model is right.
+- With a capped folio B, the rest of an unposted night may not count for the block's company in the app (suspected, older, not checked).
