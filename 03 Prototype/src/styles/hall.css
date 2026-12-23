@@ -49,7 +49,7 @@
 .hall-m-slot>span{min-width:84px}
 /* phone sheets: every control 48 px */
 .m-sheet .hall-box .btn,.m-sheet .hall-add .btn,.m-sheet .inline .btn,.m-sheet .hall-versions button,.m-sheet .hall-cal .btn{min-height:48px}
-.m-sheet .hall-field input,.m-sheet .hall-field select,.m-sheet .inline input,.m-sheet .inline select,.m-sheet .hall-field textarea{min-height:48px}
+.m-sheet .hall-field input:not([type=checkbox]):not([type=radio]),.m-sheet .hall-field select,.m-sheet .inline input:not([type=checkbox]):not([type=radio]),.m-sheet .inline select,.m-sheet .hall-field textarea{min-height:48px} /* FIX9 D31-1: a tick box keeps its own size; its label is the 48 px tap area */
 .m-sheet .hall-qbody .icon-btn{min-width:48px;min-height:48px}
 /* prints */
 .hall-doc{background:var(--c-ffffff);color:var(--ink);padding:18px 20px;max-width:820px;margin:0 auto}

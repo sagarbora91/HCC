@@ -27,3 +27,15 @@
    The digest's check boxes are inside 48 px labels, so the label is the target and nothing changes there. */
 .m-shell .fit-page-toolbar select{min-height:48px;box-sizing:border-box}
 .m-shell .cfg-hublink,.modal.m-sheet .cfg-hublink{min-height:48px}
+
+/* FIX9 (APK v31 report) */
+/* D31-1: the Room / Extras tick boxes of Split bill sit inside a 48 px label (the tap area); the box itself is no taller than its words (hall.css no longer stretches checkboxes). */
+.m-sheet .inline label.checkbox-line,.m-sheet fieldset label.checkbox-line{min-height:48px;display:flex;align-items:center;gap:8px}
+.m-sheet .inline input[type=checkbox],.m-sheet .inline input[type=radio]{flex:none;width:24px;height:24px;margin:0;accent-color:var(--primary)}
+/* D31-6: "Rate settings are also in Master configuration" wraps inside the screen (text 1.3, 360 and 412 px) instead of running off the right edge */
+.cfg-hublink{white-space:normal;text-align:left;max-width:100%;overflow-wrap:anywhere}
+/* D31-8: touch screens: the line buttons of the folio table (Move, Correct) and the check-out feedback Comment box are 48 px */
+@media (pointer:coarse){
+  .modal table td>.text-btn,.modal table td .text-btn{min-width:48px;min-height:48px;padding:0 8px}
+  .fbk-sheet textarea{min-height:48px;box-sizing:border-box}
+}
