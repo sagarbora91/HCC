@@ -12,7 +12,8 @@ import {can,metrics} from '../../src/services/mock';
 import {SfMoveModal} from '../../src/features/folio/SplitMove';
 import {csCoveredNights} from '../../src/domain/streams/comp-stay';
 import {sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords} from '../../src/domain/streams/folio-move-text';
-export {csCoveredNights,sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords};
+import {shouldCentre,KEYBOARD_VISIBLE_LIMIT} from '../../src/app/keyboardFocus';
+export {csCoveredNights,sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords,shouldCentre,KEYBOARD_VISIBLE_LIMIT};
 function ctxOf(s:any,uid:string,mobile:boolean,modal:any){
   const noop=()=>{};const user=s.users.find((u:any)=>u.id===uid);
   return {s,uid,user,m:metrics(s),page:'folio',go:noop,modal,open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>false,toast:noop,
@@ -170,6 +171,23 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     for(const f of ['src/features/admin/ApprovalsAudit.tsx','src/features/folio/modals.tsx','src/features/folio/SplitMove.tsx'])assert.match(fs.readFileSync(f,'utf8'),/folio-move-text/,f);
     assert.match(fs.readFileSync('src/features/folio/SplitMove.tsx','utf8'),/sfCompChargeWords\(split,to\)/,'the dialog words the choice and the note with the shared function');
     assert.doesNotMatch(fs.readFileSync('src/features/folio/modals.tsx','utf8'),/' · Charge the company':' · Keep the night free'/,'the old inline wording is gone');
+  });
+
+  // ───────────────────────── D31-1 / 5 / 6 / 8 · the phone and tablet screens ─────────────────────────
+  test(T+'D31-1: tick boxes of the phone forms are 24 px inside a 48 px label; hall.css no longer stretches tick boxes',()=>{
+    const fs=process.getBuiltinModule('node:fs');const css=fs.readFileSync('src/styles/y-scrfix.css','utf8'),hall=fs.readFileSync('src/styles/hall.css','utf8');
+    assert.match(css,/m-sheet \.form label\.checkbox-line\{min-height:48px/);assert.match(css,/input\[type=checkbox\],:root \.modal\.m-sheet \.form label\.checkbox-line input\[type=radio\]\{[^}]*width:24px;height:24px;min-height:0/);
+    assert.match(hall,/\.m-sheet \.inline input:not\(\[type=checkbox\]\):not\(\[type=radio\]\)/,'the hall rule leaves tick boxes alone');
+    assert.doesNotMatch(css.slice(css.indexOf('FIX9')),/#[0-9a-fA-F]{3,8}\b/,'no hex colour in the new rules');
+  });
+  test(T+'D31-5: while the visible area is small (keyboard open) a focused field is centred; a normal screen is left alone',()=>{
+    assert.equal(X.shouldCentre(127),true);assert.equal(X.shouldCentre(X.KEYBOARD_VISIBLE_LIMIT),true);assert.equal(X.shouldCentre(X.KEYBOARD_VISIBLE_LIMIT+1),false);assert.equal(X.shouldCentre(740),false);
+    const fs=process.getBuiltinModule('node:fs');assert.match(fs.readFileSync('src/main.tsx','utf8'),/keepFocusVisible\(\)/);
+  });
+  test(T+'D31-6 / D31-8: the hub link wraps; touch screens get 48 px line buttons and a 48 px Comment box',()=>{
+    const fs=process.getBuiltinModule('node:fs');const css=fs.readFileSync('src/styles/y-scrfix.css','utf8');
+    assert.match(css,/\.cfg-hublink\{white-space:normal;text-align:left;max-width:100%;overflow-wrap:anywhere\}/);
+    assert.match(css,/@media \(pointer:coarse\)\{[^]*\.modal table td \.text-btn\{min-width:48px;min-height:48px[^]*\.fbk-sheet textarea\{min-height:48px/);
   });
 
   test(T+'D31-3: print the before/after table',()=>{
