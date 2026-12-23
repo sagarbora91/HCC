@@ -129,3 +129,62 @@ Through the lock, temp on E:, pushed before the runs (no full `npm test`, as agr
 | Stays | 116/116 |
 | Billing StayComplimentary | 23/23 |
 | Integration: Fix9FreeNight (8, incl. 2 new for the unsplit stay), Sf3CompStay 9 | 17/17 |
+
+---
+
+## Phone gaps found by the v32 emulator test (app only; `claude/fix9` fast-forwarded to `claude/sf3` 606ce647 first)
+
+### 1. D31-7 on the phone (S3)
+**Wrong:** the phone has its own Approvals page (`mobile/admin/Approvals.tsx`, `MaApprovals`); its card showed only the raw kind ("line-move"), the amount and the reason.
+**Changed:** `RequestCard` uses `sfMoveRequestText`: the title is the request's name ("Move a charge to folio B"), the right-hand figure is the words ("value not charged ₹2,500" / "charged ₹1,500 + GST to folio B"), and the card gets two rows, "Charge" (line and folios) and "Choice" (the choice with its meaning in money). `.ma-card-top .ma-amt` may wrap (it was `nowrap`).
+**Other lists of approvals, searched:** the phone folio's Requests tab and the phone Folios list already use the shared `FolioApprovalRow` (fixed in the first part of this round). Read-only lists that still show the raw kind capitalised ("Line-move"): the day-closing blockers and the assistant's pending list (`approvalKindLabel`, `closing.ts` line 205) and the Owner digest count ("line-move 1", `digest.ts`). None of them lets a person approve (they only name the request and link or count), so I did not touch them. Overview shows only a count.
+**Tests:** `renderPhoneApprovals` renders the real `MaApprovals` for a Reception request (free and charge, with a cap): the card names the move, the folio, the choice and the money, and no longer contains "line-move" (it did before).
+**Measured (browser, injected card with the real texts and CSS):** 360 px: amount 168 to 345 inside the card 0 to 360, two lines, no overflow; 412 px: 192 to 398 inside 0 to 413.
+
+### 2. D31-5 on the phone, real keyboard (S4)
+**Wrong:** sideways with the keyboard open (127 px visible) the paper page's own layout (FIX5 D30-2, `y-paper.css`) kept the app bar fixed and every panel at a fixed height: the form's scroll area was 12 px, so `scrollIntoView` had nothing to scroll.
+**Changed:** `y-paper.css` new block `@media (orientation:landscape) and (max-height:200px)`: the shell stops being one fixed screen, the app bar scrolls with the page, and the sub-screen rail, panel, form and its action bar take their natural height; the whole page scrolls and `keyboardFocus.ts` centres the focused field. `y-scrfix.css`: `@media (max-height:200px)` the sticky action bar of every phone sheet (`.modal.m-sheet .modal-actions`) and of fit forms is static, so it never covers the focused field.
+**Measured (browser, phone shell forced at 915 px, visible height 127 px):** Paper re-entry, Outage tab form (the same `fit-form` frame as the invoice entry): no inner scroller left, the document scrolls (506 px); all six fields end fully visible (40 to 88 or 79 to 127) when focused. Split bill sheet (a `.m-sheet`): the four fields end at 46 to 94, `elementFromPoint` at their centre is the field itself (before, the sticky action bar at top 54 covered them), action bar `position:static`.
+**Not measured:** the real "Number on the paper" entry form (it needs a stay checked out on paper, which I could not set up in the demo state without a long script) and a real keyboard; the page is the same frame as the Outage form.
+
+### 3. D31-1 follow-up: Room / Extras rows of a saved folio (S4)
+**Wrong:** `.sf-folio-edit .sf-routes label.checkbox-line` (folio.css) is `white-space:nowrap` with no height: 22 px.
+**Changed:** `y-scrfix.css`: on a phone sheet the row is a 48 px flex label with the 24 px tick box beside its words.
+**Measured (browser, 360 px, saved company folio created in the demo):** Room label 68 × 48, box 24 × 24 on the same row; Extras the same; no sideways scroll. 412 px not re-measured (same rule, no width dependence).
+**Tests:** source tests pin the rules (saved-folio rows, short-height frame, wrapping amount).
+
+### Checks (this part)
+`tsc` clean, `npm run build` OK, `themes --check` up to date; test files `sync-zz-fix9` (39), mobile-admin, mobile-money, paper fix4 / 6 / 8, fit-folios-appr and the three css-tokens, themes and sf3-themefix files: 185/185. No server change, no emulator started, nothing heavy outside the lock.
+
+---
+
+## D32-10: stopping a free stay of a block member (S3)
+
+**Wrong (app):** `csApply` took the company only from `x.company.account`; a member of a bill-to-company group block has none, so the stop of its free stay was never checked (HCC-1044, block GB-1, company CO-1, limit ₹67,000: ₹66,400 before, ₹70,600 after, accepted).
+**Changed (app):** `handlers/comp-stay.ts` finds the companies the way `grpExposure` counts the stay: every company for which `grpCompanyBookings` lists the booking (its own account AND the bill-to-company block it belongs to), minus a company that has its own company FOLIO on the stay (that one is checked by `sfAfterCommand`, so each company is checked once). So a split block member is covered too: folio A reaches the block's company and is checked here; a second company's folio is checked by its own limit in `sfAfterCommand`. `before` is taken ahead of the record, `after` read after, the subject is `sfStayExposureFor` (the same figure `grpExposure` uses): refused only when the stop raises that company's exposure beyond its limit, no override, nothing saved, an approval stays pending.
+**Tests (app, `sync-zz-fix9.mjs`, 4):** HCC-1044 with the figures (the stop raises the exposure before → after; a limit one rupee under it refuses for Manager and Owner, nothing saved); exactly at the limit passes; within passes; a block billed to the guests (no company) untouched; through an approval refused and pending; a split member with a second company (block company too small: refused naming it once; second company's folio too small: refused naming it; both fine: passes).
+**Server (checked, no code change):** the server's company exposure (`CompanyCredit` estimate) leaves a member of an OPEN group master out of the company's open stays and counts the group only through its MASTER (routed lines); the reservation's own `company_id` is empty for a member. Stopping the free stay re-posts the nights on the member's own folio and does not move the company's figure; the figure moves when those lines are routed to the master (`ApplyGroupRouting`), which the credit guard already refuses beyond the limit (`CompanyCreditSqlTests`). So on the server the exposure is the same before and after the stop (measured 0 → 0 on the Groups world with a ₹10 limit) and a refusal at the revoke would be wrong. I wrote a first version of a group-company check in `StayComplimentaryService` and removed it again when the measurement showed no change to check. **Difference to know:** the app counts an unrouted member stay in the company's exposure (so it checks at the stop), the server counts it at routing: older difference between the two models, not changed here.
+**Tests (server, `Fix9BlockMemberRevokeSqlTests`, 3):** the stop of a free block member passes at a ₹10 limit and the company figure is unchanged (documenting the model); through an approval it passes the same way and the approval executes; a group not billed to a company account is untouched.
+
+### Checks (D32-10)
+Through the lock, temp on E:, pushed before the runs:
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` / `npm run build` | clean / OK (5,287 KB) |
+| prototype test files touched or near them (fix9 44, sf3-compstay x2, sf2b grpsplit / twoco, company-credit, mobile-admin, css-tokens a-c) | 160/160 |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings |
+| Groups `Fix9BlockMemberRevokeSqlTests` | 3/3 |
+
+### D32-10 follow-up (second request after the restart)
+1. **False refusal for a split block member (app).** `csApply` checked the exposure before `sfAfterCommand` stamped the folio on the re-posted night, so with `room` routed to the second company's folio B (no cap) the night counted on folio A for the block's company and was refused although the true figure did not rise. `comp-stay.ts` now stamps the folio on the new lines first with `sfNewLineFolio`, the function `sfAfterCommand` uses (only for a split stay with companies to check). Tests: room on B: not refused, block company's figure unchanged, re-posted nights on B (this test FAILS with the stamping line switched off: "limit ₹66,400, already used ₹66,300, this booking needs ₹4,300"); room on folio A and the limit at the current figure: refused.
+2. **Server test with routed charges.** `Server_with_routed_charges_...`: the member's posted night is routed to the master (baseline 4,200 above 0); the revoke leaves it unchanged; after the revoke a laundry line re-routed to the master at a limit equal to the baseline is refused and nothing is routed. No server code change.
+3. **Phone Approvals title** is shown as written (the `ma-cap` capitalising class applies only to the raw kind fallback).
+4. **`groups.ts` comment** corrected: the figure is the prototype's; the server does not count a block member's unposted nights before routing.
+
+### Difference to know
+The app counts the unposted nights of a member of an open group master in the company's exposure (`grpExposure`); the server counts such a member only through the master (lines routed to it). So the app checks a stop at the revoke; the server checks at routing.
+
+### Open (added)
+- The server does not count unposted nights of group members in the company's exposure (DEC-076), the app does: the owner decides which model is right.
+- With a capped folio B, the rest of an unposted night may not count for the block's company in the app (suspected, older, not checked).

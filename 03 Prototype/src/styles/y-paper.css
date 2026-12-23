@@ -151,3 +151,17 @@
   .m-shell .paper-page .paper-line-grid .paper-f.s6{grid-column:span 6}
   .m-shell .paper-page .paper-line-grid .paper-f.wide{grid-column:1/-1}
 }
+
+/* FIX9 D31-5 (v32 test, real keyboard): sideways with the keyboard open only about 127 px of the screen are visible. The fixed app bar and the framed shell left the form's own scroll area 12 px, so a focused
+   field could not be scrolled into view. Below 200 px of visible height the whole page scrolls as one: the app bar scrolls away with it, and the sub-screen rail, the panel and the form take their natural height. */
+@media (orientation:landscape) and (max-height:200px){
+  .m-shell:has(.paper-page){height:auto;min-height:0;overflow:visible;display:block;padding-top:0;padding-bottom:0}
+  .m-shell:has(.paper-page) .m-appbar{position:static;left:auto;right:auto;width:auto}
+  .m-shell:has(.paper-page)>.m-content{display:block;flex:none;padding-top:4px}
+  .m-shell .paper-page,.m-shell .paper-page .fit-page-body,.m-shell .paper-page .fit-panel,.m-shell .paper-page .fit-panel-body,.m-shell .paper-page .paper-entry,.m-shell .paper-page .fit-form,
+  .m-shell .paper-page .fit-form-main,.m-shell .paper-page .fit-form-body,.m-shell .paper-page .fit-form-nav{display:block;flex:none;height:auto;max-height:none;min-height:0;overflow:visible}
+  .m-shell .paper-page .paper-seg{width:auto;flex-direction:row;flex-wrap:wrap;overflow:visible}
+  .m-shell .paper-page .fit-form-nav ul{flex-direction:row;flex-wrap:wrap}
+  .m-shell .paper-page .paper-outs .paper-lines{max-height:none;overflow:visible}
+  .m-shell .paper-page .fit-form-actions{position:static;display:flex}
+}

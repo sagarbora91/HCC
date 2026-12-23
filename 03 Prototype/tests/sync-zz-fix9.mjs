@@ -10,6 +10,7 @@ import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
 import {HccContext} from '../../src/app/context';
 import {can,metrics} from '../../src/services/mock';
 import {SfMoveModal} from '../../src/features/folio/SplitMove';
+import {MaApprovals} from '../../src/mobile/admin/Approvals';
 import {csSetPlanOf,csRevokePlanOf} from '../../src/domain/streams/comp-window';
 import {csCoveredNights} from '../../src/domain/streams/comp-stay';
 import {sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords} from '../../src/domain/streams/folio-move-text';
@@ -20,6 +21,7 @@ function ctxOf(s:any,uid:string,mobile:boolean,modal:any){
   return {s,uid,user,m:metrics(s),page:'folio',go:noop,modal,open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>false,toast:noop,
     permission:(p:any)=>can(s,uid,p),display:{isMobile:mobile,mode:mobile?'mobile':'desktop',setMode:noop},setDirty:noop};
 }
+export function renderPhoneApprovals(s:any,uid:string){return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,uid,true,null) as any}>{React.createElement(MaApprovals)}</HccContext.Provider>);}
 export function renderMove(s:any,uid:string,id:string,lineId:string){return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,uid,false,{type:'sf-move',id,room:lineId,key:'k2'}) as any}>{React.createElement(SfMoveModal,{id,room:lineId})}</HccContext.Provider>);}
 `);
   await build({entryPoints:['tests/.generated/fix9-entry.tsx'],jsx:'automatic',bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/fix9.mjs',logLevel:'error',
@@ -361,6 +363,95 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     const fs=process.getBuiltinModule('node:fs');const src=fs.readFileSync('src/features/folio/CompStay.tsx','utf8'),h=fs.readFileSync('src/services/mock/handlers/comp-stay.ts','utf8');
     assert.match(src,/csSetPlanOf\(s,b,sc\)/);assert.match(src,/csRevokePlanOf\(s,b,sc\)/);assert.doesNotMatch(src,/rest\*b\.rate/);assert.match(h,/csWindow\(s,x,scope\)/);
     assert.match(src,/Nights charged again: \$\{stopPlan\.nights\.length\} · \$\{money\(stopPlan\.value\)\} plus GST at the agreed rate/);
+  });
+
+  // ───────────────────────── phone gaps of the v32 test ─────────────────────────
+  test(T+'D31-7 (phone): the phone Approvals page words a charge move with the shared helper: name, folio, the choice with its meaning in money (never "line-move")',()=>{
+    const {s,id}=capSetup(250000,150000);const l=firstLive(s,id);
+    for(const [choice,want] of [['free',/Keep the night free · value not charged ₹2,500/],['charge',/Charge the company · ₹1,500 \+ GST ₹75 on folio B, ₹1,000 \+ GST ₹50 on folio A/]]){
+      const t=execute(s,'reception',{type:'SF_LINE_MOVE',id,lineId:l.id,toFolio:'B',reason:'Company is the host',compChoice:choice});
+      const html=text(X.renderPhoneApprovals(t,'owner'));
+      assert.match(html,/Move a charge to folio B/,choice);assert.match(html,want,choice);assert.match(html,/Choice/);
+      assert.doesNotMatch(html,/line-move/i,'the raw kind is gone: '+choice);
+      if(choice==='free')assert.match(html,/value not charged ₹2,500/);else assert.match(html,/charged ₹1,500 \+ GST to folio B/);
+    }
+  });
+  test(T+'D31-1 follow-up / D31-5 / D31-7: the CSS of the phone gaps (saved-folio rows 48 px, short-height frame, wrapping amount)',()=>{
+    const fs=process.getBuiltinModule('node:fs');const css=fs.readFileSync('src/styles/y-scrfix.css','utf8'),paper=fs.readFileSync('src/styles/y-paper.css','utf8');
+    assert.match(css,/\.m-sheet \.sf-folio-edit \.sf-routes label\.checkbox-line\{min-height:48px;display:flex;flex-direction:row;align-items:center/);
+    assert.match(css,/\.sf-routes label\.checkbox-line input\[type=checkbox\]\{flex:none;width:24px;height:24px/);
+    assert.match(css,/\.ma-card-top \.ma-amt\{white-space:normal/);
+    assert.match(css,/@media \(max-height:200px\)\{\s*\.modal\.m-sheet \.modal-actions,\.m-sheet \.fit-form-actions\{position:static\}/);
+    assert.match(paper,/@media \(orientation:landscape\) and \(max-height:200px\)\{[^]*\.m-appbar\{position:static[^]*\.fit-panel-body[^]*overflow:visible/);
+  });
+
+  // ───────────────────────── D32-10 · a member of a bill-to-company group block ─────────────────────────
+  const CO=s=>M.grpCompany(s,'CO-1'),EXP=s=>M.grpExposure(s,CO(s));
+  /** HCC-1044 (block GB-1, company CO-1, in house, not split) made complimentary from tonight, then CO-1's limit set to `limit` (paise). */
+  function member(limit){
+    let s=execute(seed(),'manager',{type:'STAY_COMPLIMENTARY',id:'HCC-1044',reason:WHY,scope:'today-next'});
+    if(limit!==undefined)s=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit});
+    return s;
+  }
+  const REV2=over=>({type:'STAY_COMPLIMENTARY_REVOKE',id:'HCC-1044',reason:'guest will pay from tonight',scope:'today-next',...over});
+  test(T+'D32-10: stopping a free stay of a block member is refused when it takes the block company over its limit; refused text names the company; nothing saved',()=>{
+    const free=member(),before=EXP(free);
+    const stopped=execute(free,'manager',REV2()),after=EXP(stopped);
+    assert.ok(after>before,'stopping the free stay raises the company\'s exposure ('+before+' → '+after+')');
+    const s=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after-100});   // one rupee under what the stop would use
+    for(const who of ['manager','owner']){const m=(()=>{try{execute(s,who,REV2());}catch(e){return e.message;}return 'none';})();assert.match(m,/Credit limit exceeded for /,who+': '+m);}
+    assert.equal(bk(s,'HCC-1044').complimentaryLog.length,1,'nothing saved');assert.equal(EXP(s),before);
+  });
+  test(T+'D32-10: exactly at the limit passes; within the limit passes; a group not billed to a company is untouched',()=>{
+    const free=member(),after=EXP(execute(free,'manager',REV2()));
+    const atLimit=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after});
+    assert.equal(bk(execute(atLimit,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke','exposure = limit is not over it');
+    const big=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after*3});assert.equal(bk(execute(big,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke');
+    // the block is billed to the guests, not to a company: no company is touched
+    let g=structuredClone(free);for(const b of g.groupsX.blocks)b.billTo='guest';
+    g=execute(g,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:100});
+    assert.equal(bk(execute(g,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke');
+  });
+  test(T+'D32-10: through an approval the stop is refused when the approver decides it, and the approval stays pending',()=>{
+    const free=member(),after=EXP(execute(free,'manager',REV2()));
+    const s=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after-100});
+    const t=execute(s,'reception',REV2());const apr=t.approvals.at(-1);assert.equal(apr.status,'Pending');
+    assert.match((()=>{try{execute(t,'manager',{type:'APPROVAL',id:apr.id,approve:true});}catch(e){return e.message;}return 'none';})(),/Credit limit exceeded/);
+    assert.equal(t.approvals.at(-1).status,'Pending');assert.equal(bk(t,'HCC-1044').complimentaryLog.length,1);
+  });
+  test(T+'D32-10: a split member: folio A reaches the block company (checked once, here); a second company folio is checked by its own limit, once',()=>{
+    let s=member();
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Second Co (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:50000000});
+    const co2=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:co2},routes:['extras'],reason:'Second company pays the extras'});
+    const after=EXP(execute(s,'manager',REV2()));
+    // block company too small: refused once, naming the block company
+    const tight=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after-100});
+    const m=(()=>{try{execute(tight,'manager',REV2());}catch(e){return e.message;}return 'none';})();
+    assert.match(m,new RegExp('Credit limit exceeded for '+CO(tight).name.replace(/[()]/g,'.')),m);
+    // block company fine, second company (company folio B holds the room) too small
+    let r=execute(s,'owner',{type:'SF_ROUTE_SET',id:'HCC-1044',folio:'B',routes:['room','extras'],reason:'Second company pays the room'});
+    r=execute(r,'owner',{type:'GRP_LIMIT_SET',company:co2,limit:100});
+    const m2=(()=>{try{execute(r,'manager',REV2());}catch(e){return e.message;}return 'none';})();
+    assert.notEqual(m2,'none','the second company\'s own limit refuses it');assert.match(m2,/Second Co/);
+    // both fine: passes
+    assert.equal(bk(execute(s,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke');
+  });
+
+  test(T+'D32-10 follow-up: split block member, tonight\'s free night posted: room routed to the second company folio B = no false refusal for the block company; room left on folio A, really over the limit = refused',()=>{
+    const base=()=>{let s=member();s=execute(s,'owner',{type:'POST_NIGHTS',id:'HCC-1044'});
+      s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Second Co (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:50000000});return s;};
+    const co2=s=>s.groupsX.companies.at(-1).id;
+    // room on B (no cap): the re-posted night is the second company's, the block company's figure does not rise
+    let r=base();r=execute(r,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:co2(r)},routes:['room'],reason:'Second company pays the room'});
+    const before=EXP(r);r=execute(r,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:before});
+    const done=execute(r,'manager',REV2());assert.equal(bk(done,'HCC-1044').complimentaryLog.at(-1).kind,'revoke','not refused');
+    assert.equal(EXP(done),before,'the true figure of the block company is unchanged');
+    assert.ok(live(bk(done,'HCC-1044')).filter(l=>l.amount>0&&l.date>=done.date).every(l=>l.folio==='B'),'the re-posted nights are on folio B: '+JSON.stringify(live(bk(done,'HCC-1044')).map(l=>[l.date,l.amount,l.folio])));
+    // room on folio A (extras on B): the block company really takes the nights: over the limit is refused
+    let a=base();a=execute(a,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:co2(a)},routes:['extras'],reason:'Second company pays the extras'});
+    const b4=EXP(a);a=execute(a,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:b4});
+    assert.match(msgOf2(()=>execute(a,'manager',REV2())),/Credit limit exceeded/);
   });
 
   test(T+'D31-3: print the before/after table',()=>{

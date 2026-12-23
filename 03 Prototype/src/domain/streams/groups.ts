@@ -221,9 +221,10 @@ export function grpReceivable(s:State,c:GRPCompany){
   return Math.max(0,c.openingOutstanding+credit-grpPaid(s,c));
 }
 /**
- * DEC-076 exposure (paise), as the server defines it: the receivable (opening outstanding + company credit − payments) plus every live
+ * DEC-076 exposure (paise), the prototype's figure: the receivable (opening outstanding + company credit − payments) plus every live
  * booking billed to the company (Held, Confirmed, In house: posted + agreed unposted nights + GST − what the guest paid; grpBookingExposure).
  * A departed stay counts only through the company credit it left.
+ * NOT the server's figure for a member of an open group master: the server counts such a member only through the master (lines routed to it), never its unposted nights; this model counts them (owner to decide, see sf3-fix9-DONE.md Open).
  */
 export function grpExposure(s:State,c:GRPCompany){
   return grpReceivable(s,c)+grpCompanyBookings(s,c).filter(b=>b.status!=='Departed').reduce((a,b)=>a+sfStayExposureFor(s,b,c.id),0); // F8-SF-DOMAIN: per company folio
