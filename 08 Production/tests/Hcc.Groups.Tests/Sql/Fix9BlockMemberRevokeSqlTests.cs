@@ -34,14 +34,16 @@ public sealed class Fix9BlockMemberRevokeSqlTests
     }
 
     /// <summary>The group billed to a company account (limit <paramref name="limit"/>), HCC-1044 made complimentary from tonight. Returns the company id and the service.</summary>
-    private static async Task<(long CompanyId, StayComplimentaryService Svc)> FreeMemberAsync(GroupWorld w, long limit)
+    private static async Task<(long CompanyId, StayComplimentaryService Svc)> FreeMemberAsync(GroupWorld w, long limit) => (await FreeMemberWithGroupAsync(w, limit)) is var r ? (r.CompanyId, r.Svc) : default;
+
+    private static async Task<(long CompanyId, StayComplimentaryService Svc, long GroupId)> FreeMemberWithGroupAsync(GroupWorld w, long limit)
     {
         var id = (await w.Companies.SaveAsync(w.Ctx("owner"), new SaveCompanyRequest(null, null, Co, CreditLimitPaise: 50_000_000))).Value.CompanyId;
-        await w.CreditGroups.CreateAsync(w.Ctx("reception"), new CreateGroupRequest("Deccan Pharma regional review", w.Gb1, "Rahul Joshi", Co, "Rahul Joshi", CompanyId: id));
+        var group = (await w.CreditGroups.CreateAsync(w.Ctx("reception"), new CreateGroupRequest("Deccan Pharma regional review", w.Gb1, "Rahul Joshi", Co, "Rahul Joshi", CompanyId: id))).Value;
         var svc = Svc(w);
         await svc.MarkAsync(w.Ctx("owner"), new MarkStayComplimentaryRequest(w.Res["HCC-1044"], "owner's guest"), TestContext.Current.CancellationToken);
         if (limit != 50_000_000) await w.Companies.SetLimitAsync(w.Ctx("owner"), new SetCompanyLimitRequest(id, limit));
-        return (id, svc);
+        return (id, svc, group.GroupId);
     }
 
     private static async Task<long> TotalAsync(GroupWorld w, long companyId) => (await w.Credit.ExposureAsync(null, w.PropertyId, companyId, TestContext.Current.CancellationToken)).Total.Value;
@@ -84,6 +86,28 @@ public sealed class Fix9BlockMemberRevokeSqlTests
         await svc2.MarkAsync(g.Ctx("owner"), new MarkStayComplimentaryRequest(g.Res["HCC-1044"], "owner's guest"), TestContext.Current.CancellationToken);
         await RevokeAsync(g, svc2);
         Assert.Equal(2L, await RecordsAsync(g));
+    }
+
+    [Fact]
+    public async Task Server_with_routed_charges_the_baseline_is_above_zero_a_revoke_leaves_it_unchanged_and_routing_new_lines_beyond_the_limit_after_the_revoke_is_refused()
+    {
+        await using var w = await GroupWorld.CreateAsync();
+        var (company, svc, group) = await FreeMemberWithGroupAsync(w, 50_000_000);
+        Assert.Equal(2, (await w.CreditGroups.ApplyRoutingAsync(w.Ctx("reception"), new ApplyGroupRoutingRequest(group))).Value.Routed);   // the posted 23 Oct night (room + its tax) → master
+        var baseline = await TotalAsync(w, company);
+        Assert.True(baseline > 0, $"routed charges count under the master ({baseline})");
+
+        await RevokeAsync(w, svc);                                                                              // the stop moves nothing: its nights are not posted and not routed
+        Assert.Equal(baseline, await TotalAsync(w, company));
+
+        // a laundry line after the revoke, then a limit at exactly the current figure: re-routing it to the master would go beyond it → refused, nothing routed
+        var laundry = (await w.CreditBilling.PostChargeAsync(w.Caller("reception"), Guid.NewGuid().ToString("N"), new PostChargeRequest(w.Folio["HCC-1044"], "Laundry · shirts", 50_000, "laundry"))).Value.ChargeId;
+        await w.Companies.SetLimitAsync(w.Ctx("owner"), new SetCompanyLimitRequest(company, baseline));
+        var routes = await w.LongAsync($"SELECT COUNT(*) FROM grp.line_route WHERE group_id = {group};");
+        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, async () => await w.CreditGroups.RerouteAsync(w.Ctx("reception"), new RerouteGroupChargeRequest(group, await w.VersionAsync(group), laundry, "master", "master", "Company pays laundry")));
+        Assert.Contains("Credit limit exceeded for " + Co, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(routes, await w.LongAsync($"SELECT COUNT(*) FROM grp.line_route WHERE group_id = {group};"));
+        Assert.Equal(baseline, await TotalAsync(w, company));
     }
 
     private static async Task Decide(GroupWorld w, StayComplimentaryService svc, long approvalId)

@@ -41,7 +41,7 @@ function RequestCard({r}:{r:AdminInboxRow}){
   const booking=s.bookings.find(b=>b.id===a.booking),mv=sfMoveRequestText(s,a);
   const target=r.kind==='policy'?String(a.meta?.summary||r.target):booking?`${booking.guest} · ${booking.id}`:r.target||'—';
   return <article className="ma-card" aria-label={`Request ${a.id}`}>
-    <div className="ma-card-top"><div><strong className="ma-cap">{mv?mv.name:r.kind}</strong><span>{target}</span></div>{mv?<strong className="ma-amt number">{mv.amount}</strong>:a.amount?<strong className="ma-amt number">{money(a.amount)}</strong>:null}</div>
+    <div className="ma-card-top"><div><strong className={mv?undefined:'ma-cap'}>{mv?mv.name:r.kind}</strong><span>{target}</span></div>{mv?<strong className="ma-amt number">{mv.amount}</strong>:a.amount?<strong className="ma-amt number">{money(a.amount)}</strong>:null}</div>
     <MaRows rows={[...(mv?[['Charge',mv.where]as [string,string],...(mv.choice?[['Choice',mv.choice]as [string,string]]:[])]:[]),['Requested by',r.requester+(act.own?' (you)':'')],['Reason',<>{a.reason||'—'}{r.kind==='policy'&&<small className="ma-sub">{String(a.meta?.before||'')} → {String(a.meta?.after||'')}</small>}</>],
       ['Expires',a.expiresAt?`${shortDate(a.expiresAt.slice(0,10))} · ${clockTime(a.expiresAt)} IST`:'No expiry'],['Status',<><MaTag tone={maTone(r.status)}>{r.status}</MaTag>{r.derived&&<small className="ma-sub">{r.derived}</small>}</>],
       ...(a.decidedAt?[['Decided',`${shortDate(a.decidedAt.slice(0,10))} ${clockTime(a.decidedAt)}${a.approver?' · '+(s.users.find(u=>u.id===a.approver)?.name.split(' · ')[0]||a.approver):''}`] as [string,string]]:[])]}/>

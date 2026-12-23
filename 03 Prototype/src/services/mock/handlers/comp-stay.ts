@@ -17,7 +17,7 @@ import {strEffectiveFrom,strNightClosed,STR_SCOPES,type STRScope} from '../../..
 import {gstForRoomNight} from '../../../domain/gst';
 import {csWindow} from '../../../domain/streams/comp-window'; // D32-1
 import {grpSlice,grpCompanyBookings,grpExposure,sfStayExposureFor,grpCreditRefusal} from '../../../domain/streams/groups'; // fix round 9: the company-credit check of a revoke
-import {sfCompanyFolio} from '../../../domain/streams/folio-split';
+import {sfCompanyFolio,sfIsSplit,sfNewLineFolio} from '../../../domain/streams/folio-split';
 import {CS_KIND,CS_MIN_REASON,CS_MAX_REASON,CS_TEXT,csLockedText,csMemoText,isCompNight,type CSReason} from '../../../domain/streams/comp-stay';
 
 export function csFail(code:ErrorCode,reason:CSReason,msg:string):never{throw Object.assign(new HccError(code,msg),{details:{reason}});}
@@ -87,6 +87,8 @@ function csApply(k:Kit,x:Booking,p:Plan,approvalId:string,requestedBy:string,app
     }
   }
   x.version++;
+  // D32-10 follow-up: the re-posted nights have no folio yet (sfAfterCommand stamps it later); stamp it now with the same function so a night routed to company folio B is not counted on folio A for the block's company
+  if(cos.length&&sfIsSplit(x))for(const l of x.lines)if(!l.folio)l.folio=sfNewLineFolio(x,l);
   for(const co of cos){const after=grpExposure(s,co);if(after>(beforeCo.get(co.id)??0)){const subject=sfStayExposureFor(s,x,co.id),refusal=grpCreditRefusal(co,after-subject,subject,'booking');if(refusal)k.fail('INVALID_TRANSITION',refusal);}}
   return `${x.id} · ${p.dir==='set'?'complimentary stay':'complimentary stay revoked'} from ${p.from} · ${csMemoText(p.nights.length,p.memo)} · ${done} posted night(s) re-posted · ${p.reason} (approval ${approvalId})`;
 }

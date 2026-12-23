@@ -438,6 +438,22 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.equal(bk(execute(s,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke');
   });
 
+  test(T+'D32-10 follow-up: split block member, tonight\'s free night posted: room routed to the second company folio B = no false refusal for the block company; room left on folio A, really over the limit = refused',()=>{
+    const base=()=>{let s=member();s=execute(s,'owner',{type:'POST_NIGHTS',id:'HCC-1044'});
+      s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Second Co (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:50000000});return s;};
+    const co2=s=>s.groupsX.companies.at(-1).id;
+    // room on B (no cap): the re-posted night is the second company's, the block company's figure does not rise
+    let r=base();r=execute(r,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:co2(r)},routes:['room'],reason:'Second company pays the room'});
+    const before=EXP(r);r=execute(r,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:before});
+    const done=execute(r,'manager',REV2());assert.equal(bk(done,'HCC-1044').complimentaryLog.at(-1).kind,'revoke','not refused');
+    assert.equal(EXP(done),before,'the true figure of the block company is unchanged');
+    assert.ok(live(bk(done,'HCC-1044')).filter(l=>l.amount>0&&l.date>=done.date).every(l=>l.folio==='B'),'the re-posted nights are on folio B: '+JSON.stringify(live(bk(done,'HCC-1044')).map(l=>[l.date,l.amount,l.folio])));
+    // room on folio A (extras on B): the block company really takes the nights: over the limit is refused
+    let a=base();a=execute(a,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:co2(a)},routes:['extras'],reason:'Second company pays the extras'});
+    const b4=EXP(a);a=execute(a,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:b4});
+    assert.match(msgOf2(()=>execute(a,'manager',REV2())),/Credit limit exceeded/);
+  });
+
   test(T+'D31-3: print the before/after table',()=>{
     if(TABLE)for(const [n,b,a] of rows)console.log('TABLE|'+n+'|'+b+'|'+a);
   });
