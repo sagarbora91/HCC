@@ -10,6 +10,7 @@ import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
 import {HccContext} from '../../src/app/context';
 import {can,metrics} from '../../src/services/mock';
 import {SfMoveModal} from '../../src/features/folio/SplitMove';
+import {MaApprovals} from '../../src/mobile/admin/Approvals';
 import {csSetPlanOf,csRevokePlanOf} from '../../src/domain/streams/comp-window';
 import {csCoveredNights} from '../../src/domain/streams/comp-stay';
 import {sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords} from '../../src/domain/streams/folio-move-text';
@@ -20,6 +21,7 @@ function ctxOf(s:any,uid:string,mobile:boolean,modal:any){
   return {s,uid,user,m:metrics(s),page:'folio',go:noop,modal,open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>false,toast:noop,
     permission:(p:any)=>can(s,uid,p),display:{isMobile:mobile,mode:mobile?'mobile':'desktop',setMode:noop},setDirty:noop};
 }
+export function renderPhoneApprovals(s:any,uid:string){return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,uid,true,null) as any}>{React.createElement(MaApprovals)}</HccContext.Provider>);}
 export function renderMove(s:any,uid:string,id:string,lineId:string){return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,uid,false,{type:'sf-move',id,room:lineId,key:'k2'}) as any}>{React.createElement(SfMoveModal,{id,room:lineId})}</HccContext.Provider>);}
 `);
   await build({entryPoints:['tests/.generated/fix9-entry.tsx'],jsx:'automatic',bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/fix9.mjs',logLevel:'error',
@@ -361,6 +363,26 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     const fs=process.getBuiltinModule('node:fs');const src=fs.readFileSync('src/features/folio/CompStay.tsx','utf8'),h=fs.readFileSync('src/services/mock/handlers/comp-stay.ts','utf8');
     assert.match(src,/csSetPlanOf\(s,b,sc\)/);assert.match(src,/csRevokePlanOf\(s,b,sc\)/);assert.doesNotMatch(src,/rest\*b\.rate/);assert.match(h,/csWindow\(s,x,scope\)/);
     assert.match(src,/Nights charged again: \$\{stopPlan\.nights\.length\} · \$\{money\(stopPlan\.value\)\} plus GST at the agreed rate/);
+  });
+
+  // ───────────────────────── phone gaps of the v32 test ─────────────────────────
+  test(T+'D31-7 (phone): the phone Approvals page words a charge move with the shared helper: name, folio, the choice with its meaning in money (never "line-move")',()=>{
+    const {s,id}=capSetup(250000,150000);const l=firstLive(s,id);
+    for(const [choice,want] of [['free',/Keep the night free · value not charged ₹2,500/],['charge',/Charge the company · ₹1,500 \+ GST ₹75 on folio B, ₹1,000 \+ GST ₹50 on folio A/]]){
+      const t=execute(s,'reception',{type:'SF_LINE_MOVE',id,lineId:l.id,toFolio:'B',reason:'Company is the host',compChoice:choice});
+      const html=text(X.renderPhoneApprovals(t,'owner'));
+      assert.match(html,/Move a charge to folio B/,choice);assert.match(html,want,choice);assert.match(html,/Choice/);
+      assert.doesNotMatch(html,/line-move/i,'the raw kind is gone: '+choice);
+      if(choice==='free')assert.match(html,/value not charged ₹2,500/);else assert.match(html,/charged ₹1,500 \+ GST to folio B/);
+    }
+  });
+  test(T+'D31-1 follow-up / D31-5 / D31-7: the CSS of the phone gaps (saved-folio rows 48 px, short-height frame, wrapping amount)',()=>{
+    const fs=process.getBuiltinModule('node:fs');const css=fs.readFileSync('src/styles/y-scrfix.css','utf8'),paper=fs.readFileSync('src/styles/y-paper.css','utf8');
+    assert.match(css,/\.m-sheet \.sf-folio-edit \.sf-routes label\.checkbox-line\{min-height:48px;display:flex;flex-direction:row;align-items:center/);
+    assert.match(css,/\.sf-routes label\.checkbox-line input\[type=checkbox\]\{flex:none;width:24px;height:24px/);
+    assert.match(css,/\.ma-card-top \.ma-amt\{white-space:normal/);
+    assert.match(css,/@media \(max-height:200px\)\{\s*\.modal\.m-sheet \.modal-actions,\.m-sheet \.fit-form-actions\{position:static\}/);
+    assert.match(paper,/@media \(orientation:landscape\) and \(max-height:200px\)\{[^]*\.m-appbar\{position:static[^]*\.fit-panel-body[^]*overflow:visible/);
   });
 
   test(T+'D31-3: print the before/after table',()=>{

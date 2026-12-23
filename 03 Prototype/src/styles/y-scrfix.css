@@ -39,3 +39,14 @@
   .modal table td>.text-btn,.modal table td .text-btn{min-width:48px;min-height:48px;padding:0 8px}
   .fbk-sheet textarea{min-height:48px;box-sizing:border-box}
 }
+
+/* FIX9 phone gaps (v32 test) */
+/* D31-7 (phone Approvals): the amount of a charge move is words ("value not charged ₹2,500"), so it wraps instead of running off the card */
+.ma-card-top .ma-amt{white-space:normal;text-align:right;max-width:55%;overflow-wrap:anywhere;font-size:16px}
+/* D31-1 follow-up: the Room / Extras rows of a SAVED folio (Split bill) are 48 px tap areas with the tick box beside its words */
+:root .m-sheet .sf-folio-edit .sf-routes label.checkbox-line{min-height:48px;display:flex;flex-direction:row;align-items:center;gap:8px;white-space:normal}
+:root .m-sheet .sf-folio-edit .sf-routes label.checkbox-line input[type=checkbox]{flex:none;width:24px;height:24px;min-height:0;padding:0;margin:0;accent-color:var(--primary)}
+/* D31-5: every phone sheet: with only a sliver of the screen visible (keyboard open sideways) the sticky action bar scrolls with the form, it never covers the focused field */
+@media (max-height:200px){
+  .modal.m-sheet .modal-actions,.m-sheet .fit-form-actions{position:static}
+}

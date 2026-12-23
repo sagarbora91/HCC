@@ -129,3 +129,29 @@ Through the lock, temp on E:, pushed before the runs (no full `npm test`, as agr
 | Stays | 116/116 |
 | Billing StayComplimentary | 23/23 |
 | Integration: Fix9FreeNight (8, incl. 2 new for the unsplit stay), Sf3CompStay 9 | 17/17 |
+
+---
+
+## Phone gaps found by the v32 emulator test (app only; `claude/fix9` fast-forwarded to `claude/sf3` 606ce647 first)
+
+### 1. D31-7 on the phone (S3)
+**Wrong:** the phone has its own Approvals page (`mobile/admin/Approvals.tsx`, `MaApprovals`); its card showed only the raw kind ("line-move"), the amount and the reason.
+**Changed:** `RequestCard` uses `sfMoveRequestText`: the title is the request's name ("Move a charge to folio B"), the right-hand figure is the words ("value not charged ₹2,500" / "charged ₹1,500 + GST to folio B"), and the card gets two rows, "Charge" (line and folios) and "Choice" (the choice with its meaning in money). `.ma-card-top .ma-amt` may wrap (it was `nowrap`).
+**Other lists of approvals, searched:** the phone folio's Requests tab and the phone Folios list already use the shared `FolioApprovalRow` (fixed in the first part of this round). Read-only lists that still show the raw kind capitalised ("Line-move"): the day-closing blockers and the assistant's pending list (`approvalKindLabel`, `closing.ts` line 205) and the Owner digest count ("line-move 1", `digest.ts`). None of them lets a person approve (they only name the request and link or count), so I did not touch them. Overview shows only a count.
+**Tests:** `renderPhoneApprovals` renders the real `MaApprovals` for a Reception request (free and charge, with a cap): the card names the move, the folio, the choice and the money, and no longer contains "line-move" (it did before).
+**Measured (browser, injected card with the real texts and CSS):** 360 px: amount 168 to 345 inside the card 0 to 360, two lines, no overflow; 412 px: 192 to 398 inside 0 to 413.
+
+### 2. D31-5 on the phone, real keyboard (S4)
+**Wrong:** sideways with the keyboard open (127 px visible) the paper page's own layout (FIX5 D30-2, `y-paper.css`) kept the app bar fixed and every panel at a fixed height: the form's scroll area was 12 px, so `scrollIntoView` had nothing to scroll.
+**Changed:** `y-paper.css` new block `@media (orientation:landscape) and (max-height:200px)`: the shell stops being one fixed screen, the app bar scrolls with the page, and the sub-screen rail, panel, form and its action bar take their natural height; the whole page scrolls and `keyboardFocus.ts` centres the focused field. `y-scrfix.css`: `@media (max-height:200px)` the sticky action bar of every phone sheet (`.modal.m-sheet .modal-actions`) and of fit forms is static, so it never covers the focused field.
+**Measured (browser, phone shell forced at 915 px, visible height 127 px):** Paper re-entry, Outage tab form (the same `fit-form` frame as the invoice entry): no inner scroller left, the document scrolls (506 px); all six fields end fully visible (40 to 88 or 79 to 127) when focused. Split bill sheet (a `.m-sheet`): the four fields end at 46 to 94, `elementFromPoint` at their centre is the field itself (before, the sticky action bar at top 54 covered them), action bar `position:static`.
+**Not measured:** the real "Number on the paper" entry form (it needs a stay checked out on paper, which I could not set up in the demo state without a long script) and a real keyboard; the page is the same frame as the Outage form.
+
+### 3. D31-1 follow-up: Room / Extras rows of a saved folio (S4)
+**Wrong:** `.sf-folio-edit .sf-routes label.checkbox-line` (folio.css) is `white-space:nowrap` with no height: 22 px.
+**Changed:** `y-scrfix.css`: on a phone sheet the row is a 48 px flex label with the 24 px tick box beside its words.
+**Measured (browser, 360 px, saved company folio created in the demo):** Room label 68 × 48, box 24 × 24 on the same row; Extras the same; no sideways scroll. 412 px not re-measured (same rule, no width dependence).
+**Tests:** source tests pin the rules (saved-folio rows, short-height frame, wrapping amount).
+
+### Checks (this part)
+`tsc` clean, `npm run build` OK, `themes --check` up to date; test files `sync-zz-fix9` (39), mobile-admin, mobile-money, paper fix4 / 6 / 8, fit-folios-appr and the three css-tokens, themes and sf3-themefix files: 185/185. No server change, no emulator started, nothing heavy outside the lock.
