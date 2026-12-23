@@ -279,6 +279,8 @@ export function sfAfterCommand(input:State,s:State,cmd:Command):void{
     const prev=input.bookings.find(x=>x.id===b.id);
     const known=new Set(prev?.lines.map(l=>l.id)??[]);
     for(const l of b.lines)if(!l.folio)l.folio=sfNewLineFolio(b,l);
+    // D7 (fix round 9, audit A): a complimentary REVOKE (direct or through its approval) turns free nights into charged ones: the exposure of the company folio rises with no line on it yet (the nights are unposted), so it is checked too
+    const revoked=b.complimentaryLog?.at(-1)?.kind==='revoke'&&(b.complimentaryLog?.length??0)>(prev?.complimentaryLog?.length??0);
     for(const r of b.receipts)if(!r.folio)r.folio=sfNewReceiptFolio(b,r);
     if(night)continue;
     // SF2B-TWOCO (SFQ-14): every company folio of the stay is guarded by its own company's limit (one company may be refused while the other passes)
@@ -286,7 +288,7 @@ export function sfAfterCommand(input:State,s:State,cmd:Command):void{
       if(!cf.payer.ref)continue;
       const reconfig=cmd.type==='SF_FOLIO_OPEN'||cmd.type==='SF_ROUTE_SET';
       // F8-INT (review M6): the late check-out half day posted inside CHECKOUT is never refused here (like a night): settlement decides (company credit refused → pay)
-      if(!reconfig&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)&&!(l.planCode&&!l.reversalOf&&!l.movedFrom)))continue; // SF2B-MEALS20 (SFQ-3): the plan line of a night is posted like the night itself (stage-2 fix 2: a plan line MOVED here (movedFrom) is a posting like any other and is guarded), never stopped by the limit (SF-CONTRACT §7.3); shown red, credit refused at check-out
+      if(!reconfig&&!revoked&&!b.lines.some(l=>l.folio===cf.id&&!known.has(l.id)&&!(cmd.type==='CHECKOUT'&&l.id===`late-half:${b.id}`)&&!(l.planCode&&!l.reversalOf&&!l.movedFrom)))continue; // SF2B-MEALS20 (SFQ-3): the plan line of a night is posted like the night itself (stage-2 fix 2: a plan line MOVED here (movedFrom) is a posting like any other and is guarded), never stopped by the limit (SF-CONTRACT §7.3); shown red, credit refused at check-out
       const after=sfFolioExposure(s,b,cf.id);
       const before=prev&&sfCompanyFolio(prev,cf.payer.ref)?.id===cf.id?sfFolioExposure(input,prev,cf.id):0;
       if(after<=before)continue;

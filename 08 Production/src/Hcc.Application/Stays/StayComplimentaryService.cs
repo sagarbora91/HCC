@@ -24,7 +24,7 @@ namespace Hcc.Application.Stays;
 /// <summary>MarkStayComplimentary, RevokeStayComplimentary and the decision of their 'stay-complimentary' approval.</summary>
 public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolicy policy, IBillingStore billing, IStayComplimentaryStore store, ComplimentaryNightPosting posting,
     IGstRateResolver gst, TimeProvider clock, IGstChargeSnapshots? gstSnapshots = null, IBusinessDayGuard? days = null, Hcc.Application.Accounting.IAccountingDayHooks? dayHooks = null,
-    Hcc.Application.Accounting.IYearLockGuard? years = null, ISplitFolioStore? split = null) : ILfApprovalHandler
+    Hcc.Application.Accounting.IYearLockGuard? years = null, ISplitFolioStore? split = null, Hcc.Application.Groups.ICompanyCreditGuard? credit = null) : ILfApprovalHandler
 {
     public const string OpMark = "MarkStayComplimentary", OpRevoke = "RevokeStayComplimentary";
 
@@ -229,6 +229,18 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
     private async Task<Applied> ApplyAsync(ICommandTransaction tx, int propertyId, Plan p, long approvalId, int requestedBy, DateTime requestedUtc, int approvedBy, CancellationToken c)
     {
         var now = Now;
+        // D7 (fix round 9, audit A): the company folio's exposure BEFORE the revoke record exists. Taken after the insert, "before" already counted the nights as charged (the record decides which nights are free), so
+        // before = after and a revoke could take a company over its limit without a refusal. A set (making a stay free) can only lower the exposure and needs no watch.
+        var d7 = p.Direction == Rules.Set ? null : await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
+        // The same for a booking billed to a company account WITHOUT a company folio (never both paths for one stay): the company-credit check that guards a company booking (ReservationService requote). Taken ahead of the record.
+        Hcc.Application.Groups.CompanyRow? account = null;
+        Hcc.Domain.Groups.CompanyExposure? beforeStay = null;
+        if (p.Direction != Rules.Set && d7 is null && credit is not null && p.Res.CompanyId is { } companyId)
+        {
+            account = await credit.LockAsync(tx, propertyId, companyId, c).ConfigureAwait(false);
+            beforeStay = await credit.ExposureAsync(tx, propertyId, companyId, c).ConfigureAwait(false);
+        }
+
         var recordId = await store.InsertRecordAsync(tx, new NewCompRecord(propertyId, p.Res.StayId, p.Res.ReservationId, p.Direction, p.From, p.Reason, requestedBy, approvedBy, requestedUtc, now, approvalId,
             p.Direction == Rules.Set ? p.MemoPaise : null), c).ConfigureAwait(false);
         var touched = new HashSet<long>();
@@ -253,7 +265,6 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
         {
             var comp = await CompNightsAsync(tx, p.Res.ReservationId, c).ConfigureAwait(false);
             var capNow = split is null ? null : await split.NightCapAsync(tx, p.Res.ReservationId, c).ConfigureAwait(false);
-            var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
             var primary = await billing.FolioIdForReservationAsync(tx, p.Res.ReservationId, c).ConfigureAwait(false) ?? 0;
             foreach (var night in p.Nights)
             {
@@ -288,6 +299,7 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
                 changed++;
             }
             await CompanyFolioPostingGuard.AfterAsync(split, tx, propertyId, d7, c).ConfigureAwait(false); // D7: revoking onto a company folio over its limit is refused, no override
+            if (account is not null && beforeStay is not null) await Hcc.Application.Groups.CompanyCreditCheck.ChangeAsync(credit!, tx, account, beforeStay, "stay", p.Res.ReservationId, "booking", c).ConfigureAwait(false); // refused only when the revoke raises the company's exposure beyond its limit
         }
 
         foreach (var fid in touched) await billing.TouchFolioAsync(tx, fid, c).ConfigureAwait(false);

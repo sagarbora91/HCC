@@ -15,6 +15,9 @@ import {folioApprovalExpired,folioExpiresAt} from '../../../domain/streams/folio
 import {sfNightCapFolio,sfNightLines} from '../../../domain/streams/folio-cap';
 import {strEffectiveFrom,strNightClosed,STR_SCOPES,type STRScope} from '../../../domain/streams/stay-rate';
 import {gstForRoomNight} from '../../../domain/gst';
+import {csWindow} from '../../../domain/streams/comp-window'; // D32-1
+import {grpCompany,grpExposure,grpBookingExposure,grpCreditRefusal} from '../../../domain/streams/groups'; // fix round 9: the company-credit check of a revoke
+import {sfCompanyFolios} from '../../../domain/streams/folio-split';
 import {CS_KIND,CS_MIN_REASON,CS_MAX_REASON,CS_TEXT,csLockedText,csMemoText,isCompNight,type CSReason} from '../../../domain/streams/comp-stay';
 
 export function csFail(code:ErrorCode,reason:CSReason,msg:string):never{throw Object.assign(new HccError(code,msg),{details:{reason}});}
@@ -39,11 +42,9 @@ function csCheck(k:Kit,x:Booking,dir:'set'|'revoke',reasonRaw:unknown,scopeRaw:u
   const what=(accLockOf(s,s.date)||accMonthLocked(s,s.date))?'accounting day or GST month':accYearLockedOn(s,s.date)?`financial year ${accFyOfDate(s.date)}`:'';
   if(what)csFail('INVALID_TRANSITION','COMP_LOCKED_PERIOD',csLockedText(s.date,what));
   const inHouse=x.status==='In house';
-  const from=inHouse?strEffectiveFrom(s,x,scope):x.arrival;
-  const nights:string[]=[];
-  for(let d=from>x.arrival?from:x.arrival;d<x.departure;d=addDays(d,1))if(!(inHouse&&strNightClosed(s,d)))nights.push(d);
+  const {from,nights}=csWindow(s,x,scope); // D32-1: the one calculation the dialog's note uses too
   if(inHouse&&!nights.length)csFail('INVALID_TRANSITION','COMP_NO_NIGHTS',CS_TEXT.COMP_NO_NIGHTS);
-  return {dir,reason,scope,from:nights[0]??from,nights,memo:x.rate*nights.length};
+  return {dir,reason,scope,from,nights,memo:x.rate*nights.length};
 }
 const liveRoom=(x:Booking,l:Line)=>l.kind==='room'&&!l.reversalOf&&!l.nightRestOf&&!x.lines.some(r=>r.reversalOf===l.id);
 /** Reverses `l` (and the rest line of a capped pair) on the business date, as the rate re-post does. Returns the total amount of the night. */
@@ -56,6 +57,9 @@ function csReverse(k:Kit,x:Booking,l:Line,why:string,approvalId:string):number{
 }
 function csApply(k:Kit,x:Booking,p:Plan,approvalId:string,requestedBy:string,approvedBy:string,requestedAt:string):string{
   const {s,id}=k;
+  // D31-3 follow-up (fix round 9): stopping a free stay raises the exposure of the company a booking is billed to; checked like any change to a company booking (reservations.ts creditCheck), with the
+  // 'before' taken ahead of the record. A stay with a company FOLIO is checked by sfAfterCommand instead (never twice).
+  const co=p.dir==='revoke'&&x.company?.account&&!sfCompanyFolios(x).length?grpCompany(s,x.company.account):undefined,beforeCo=co?grpExposure(s,co):0;
   // `next`: tonight keeps what it is — post tonight's night now (at the rate in force) before the record changes, as the stay-rate feature does.
   if(p.scope==='next'&&x.status==='In house'&&x.arrival<=s.date&&s.date<x.departure&&!strNightClosed(s,s.date))k.addNight(x,s.date);
   const rec={id:id('CMP'),kind:p.dir,from:p.from,reason:p.reason,requestedBy,approvedBy,requestedAt,approvedAt:s.clock,approvalId,memoPaise:p.memo};
@@ -81,6 +85,7 @@ function csApply(k:Kit,x:Booking,p:Plan,approvalId:string,requestedBy:string,app
     }
   }
   x.version++;
+  if(co){const after=grpExposure(s,co);if(after>beforeCo){const subject=grpBookingExposure(s,x),refusal=grpCreditRefusal(co,after-subject,subject,'booking');if(refusal)k.fail('INVALID_TRANSITION',refusal);}}
   return `${x.id} · ${p.dir==='set'?'complimentary stay':'complimentary stay revoked'} from ${p.from} · ${csMemoText(p.nights.length,p.memo)} · ${done} posted night(s) re-posted · ${p.reason} (approval ${approvalId})`;
 }
 /** APPROVAL branch (folio.ts): a Manager or the Owner decides; every rule is checked again against the stay as it stands now. */
