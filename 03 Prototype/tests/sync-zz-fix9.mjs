@@ -120,6 +120,15 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     s=chargeFirst(s,id);
     const c=X.csCoveredNights(bk(s,id));assert.equal(c.nights,n0-1);assert.equal(c.memo,(n0-1)*300000);
   });
+  test(T+'audit C: one night charged to the company and the later nights not posted yet: covered = the later nights only (before the fix every night was counted)',()=>{
+    let {s,id}=compMove(300000,3);s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    const first=live(bk(s,id)).sort((a,b)=>a.date<b.date?-1:1)[0];
+    s=chargeFirst(s,id);
+    s=structuredClone(s);const b=bk(s,id);b.lines=b.lines.filter(l=>!(l.kind==='room'&&l.date>first.date)); // the later nights are not posted yet
+    assert.ok(!b.lines.some(l=>l.kind==='room'&&l.date>first.date));
+    const c=X.csCoveredNights(b);
+    assert.deepEqual([c.posted,c.nights,c.memo],[false,2,600000],'2 later nights at the agreed rate; the charged night is not covered');
+  });
   test(T+'D31-2: before any night posts, a record that covers the whole stay still counts every night at the agreed rate',()=>{
     const {s,id}=compMove(300000,3);const b=structuredClone(bk(s,id));b.lines=b.lines.filter(l=>l.kind!=='room');
     const c=X.csCoveredNights(b);assert.deepEqual([c.nights,c.memo,c.posted],[3,900000,false]);

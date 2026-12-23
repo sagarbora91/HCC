@@ -290,4 +290,30 @@ public sealed class GroupsSqlTests : IAsyncLifetime
         var share = Assert.Single(shares); // the laundry line stays on the guest folio invoice
         Assert.Equal((_w.Night23["HCC-1044"], 210000L, true, true), (share.ChargeId, share.MasterPaise, share.NetToMaster, share.TaxToMaster));
     }
+
+    // ── FIX9 D31-3 (audit C): the member estimate of a group ledger leaves out the room money of a night that will post free ──
+    [Fact]
+    public async Task Member_estimate_counts_no_room_money_for_a_night_that_will_post_free()
+    {
+        var g = await _w.CreateGb1Async();
+        var before = await _w.StatementAsync(g.GroupId);
+        var member = before.Members.Single(m => m.Room == "201");
+        Assert.Equal(430_000L, member.EstimatePaise);                              // posted 2,100 + the unposted nights (the golden figure)
+        // the stay of room 201 is made complimentary from its arrival (an approved record; Rs 0 nights from then on)
+        var owner = _w.Users["owner"];
+        await _w.ExecAsync($"""
+            DECLARE @r BIGINT = (SELECT reservation_id FROM inv.reservation WHERE public_no = 'HCC-1044');
+            DECLARE @f BIGINT = (SELECT folio_id FROM bill.folio WHERE reservation_id = @r);
+            INSERT bill.approval(property_id, action, folio_id, target_kind, target_id, amount_paise, reason, status, requested_by, requested_utc, expires_utc, decided_by, decided_utc, executed_by, executed_utc)
+            VALUES ({_w.PropertyId}, 'stay-complimentary', @f, 'folio', @f, 300000, N'owner''s guest', 'Executed', {owner}, SYSUTCDATETIME(), DATEADD(DAY, 1, SYSUTCDATETIME()), NULL, NULL, {owner}, SYSUTCDATETIME());
+            INSERT gst.stay_complimentary(property_id, stay_id, reservation_id, kind, from_date, reason, requested_by, approved_by, requested_utc, approved_utc, approval_id, memo_paise)
+            SELECT s.property_id, s.stay_id, s.reservation_id, 'set', r.arrival, N'owner''s guest', {owner}, {owner}, SYSUTCDATETIME(), SYSUTCDATETIME(), SCOPE_IDENTITY(), 300000
+              FROM gst.stay s JOIN inv.reservation r ON r.reservation_id = s.reservation_id WHERE r.reservation_id = @r;
+            """);
+        var after = await _w.StatementAsync(g.GroupId);
+        var free = after.Members.Single(m => m.Room == "201");
+        Assert.True(free.EstimatePaise < member.EstimatePaise, $"{free.EstimatePaise} < {member.EstimatePaise}: the free nights add no room money");
+        Assert.Equal(member.NetPaise, free.NetPaise);                               // the posted lines are untouched
+        Assert.Equal(before.Members.Single(m => m.Room == "302").EstimatePaise, after.Members.Single(m => m.Room == "302").EstimatePaise);   // the other member keeps its figure to the paisa
+    }
 }
