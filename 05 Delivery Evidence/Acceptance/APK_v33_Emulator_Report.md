@@ -19,3 +19,21 @@ Method: AVDs `codex_api35_google` (412 and 360 wide) and `hcc_tablet_api35`; dat
 | e3 | D32-10: split member, room on folio B, tonight posted free | PASS | accepted with CO-1 limit ₹1,000; CO-1 stays at ₹66,400, the night is charged on folio B |
 | f | Refusal through an approval, no split bill | PASS | HCC-1045, CO-2 limit ₹89,000: Manager's Approve refused, nothing changed, request stays Pending |
 | g | Own company stay: make and stop free, move a posted night, check-out totals | PASS | totals ₹2,100 unchanged by make and stop; after the move A ₹100 and B ₹2,100 owed, ₹4,200 in all |
+
+Phone log: the first count after these rows found **1 `FATAL EXCEPTION`** line (0 ANR). The log was lost when the emulator was shut down before the entry was read. The device's crash store (`dumpsys dropbox`) held no app crash for the day. A repeat of the main pages, the paper form sideways with the keyboard and a change of width gave 0 `FATAL EXCEPTION`, 0 ANR. The cause of the one line is unknown.
+
+## Tablet
+
+| # | Check | Result | Notes |
+|---|---|---|---|
+| a | Smoke: install over v32, data kept, main pages | PASS | versionCode 33 to 34, first install time unchanged; 12 pages open |
+| b | D31-7: Approvals page | PASS | both requests name folio, choice and amount; approved by taps, posted lines agree (₹4,500 on B; ₹0 on B) |
+| | Logcat | PASS | 0 `FATAL EXCEPTION`, 0 ANR |
+
+## Real tablet (h)
+
+NOT RUN: `adb devices` did not list `747db86e`.
+
+## Totals
+
+11 rows PASS (9 phone, 2 tablet), 0 FAIL, real tablet not run. D31-7, D31-5, D32-9 and D32-10 are confirmed fixed on the emulators. D32-2 to D32-8 are known, not fixed and not re-tested.
