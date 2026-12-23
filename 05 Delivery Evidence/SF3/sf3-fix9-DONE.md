@@ -54,7 +54,7 @@ Run through the lock (label fix9), temp on E:, pushed before the long runs:
 |---|---|
 | `npx tsc --noEmit` | clean |
 | `npm run build` | OK (5,283 KB) |
-| `npm test` (8 processes) | **3937/3937** (+30 `[FIX9]`-era tests over the base; the file `sync-zz-fix9.mjs` holds 18) |
+| `npm test` (8 processes) | **3937/3937** (the new file `sync-zz-fix9.mjs` holds 18 of them) |
 | themes check / catalogue check | up to date / up to date (128 reports) |
 | `dotnet build Hcc.slnx -warnaserror` | 0 warnings, 0 errors |
 | `node tools/migrations-lock.mjs` | in step, 264 migrations (none added) |
