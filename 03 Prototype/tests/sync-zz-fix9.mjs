@@ -385,6 +385,59 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.match(paper,/@media \(orientation:landscape\) and \(max-height:200px\)\{[^]*\.m-appbar\{position:static[^]*\.fit-panel-body[^]*overflow:visible/);
   });
 
+  // ───────────────────────── D32-10 · a member of a bill-to-company group block ─────────────────────────
+  const CO=s=>M.grpCompany(s,'CO-1'),EXP=s=>M.grpExposure(s,CO(s));
+  /** HCC-1044 (block GB-1, company CO-1, in house, not split) made complimentary from tonight, then CO-1's limit set to `limit` (paise). */
+  function member(limit){
+    let s=execute(seed(),'manager',{type:'STAY_COMPLIMENTARY',id:'HCC-1044',reason:WHY,scope:'today-next'});
+    if(limit!==undefined)s=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit});
+    return s;
+  }
+  const REV2=over=>({type:'STAY_COMPLIMENTARY_REVOKE',id:'HCC-1044',reason:'guest will pay from tonight',scope:'today-next',...over});
+  test(T+'D32-10: stopping a free stay of a block member is refused when it takes the block company over its limit; refused text names the company; nothing saved',()=>{
+    const free=member(),before=EXP(free);
+    const stopped=execute(free,'manager',REV2()),after=EXP(stopped);
+    assert.ok(after>before,'stopping the free stay raises the company\'s exposure ('+before+' → '+after+')');
+    const s=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after-100});   // one rupee under what the stop would use
+    for(const who of ['manager','owner']){const m=(()=>{try{execute(s,who,REV2());}catch(e){return e.message;}return 'none';})();assert.match(m,/Credit limit exceeded for /,who+': '+m);}
+    assert.equal(bk(s,'HCC-1044').complimentaryLog.length,1,'nothing saved');assert.equal(EXP(s),before);
+  });
+  test(T+'D32-10: exactly at the limit passes; within the limit passes; a group not billed to a company is untouched',()=>{
+    const free=member(),after=EXP(execute(free,'manager',REV2()));
+    const atLimit=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after});
+    assert.equal(bk(execute(atLimit,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke','exposure = limit is not over it');
+    const big=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after*3});assert.equal(bk(execute(big,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke');
+    // the block is billed to the guests, not to a company: no company is touched
+    let g=structuredClone(free);for(const b of g.groupsX.blocks)b.billTo='guest';
+    g=execute(g,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:100});
+    assert.equal(bk(execute(g,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke');
+  });
+  test(T+'D32-10: through an approval the stop is refused when the approver decides it, and the approval stays pending',()=>{
+    const free=member(),after=EXP(execute(free,'manager',REV2()));
+    const s=execute(free,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after-100});
+    const t=execute(s,'reception',REV2());const apr=t.approvals.at(-1);assert.equal(apr.status,'Pending');
+    assert.match((()=>{try{execute(t,'manager',{type:'APPROVAL',id:apr.id,approve:true});}catch(e){return e.message;}return 'none';})(),/Credit limit exceeded/);
+    assert.equal(t.approvals.at(-1).status,'Pending');assert.equal(bk(t,'HCC-1044').complimentaryLog.length,1);
+  });
+  test(T+'D32-10: a split member: folio A reaches the block company (checked once, here); a second company folio is checked by its own limit, once',()=>{
+    let s=member();
+    s=execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Second Co (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:50000000});
+    const co2=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:co2},routes:['extras'],reason:'Second company pays the extras'});
+    const after=EXP(execute(s,'manager',REV2()));
+    // block company too small: refused once, naming the block company
+    const tight=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:after-100});
+    const m=(()=>{try{execute(tight,'manager',REV2());}catch(e){return e.message;}return 'none';})();
+    assert.match(m,new RegExp('Credit limit exceeded for '+CO(tight).name.replace(/[()]/g,'.')),m);
+    // block company fine, second company (company folio B holds the room) too small
+    let r=execute(s,'owner',{type:'SF_ROUTE_SET',id:'HCC-1044',folio:'B',routes:['room','extras'],reason:'Second company pays the room'});
+    r=execute(r,'owner',{type:'GRP_LIMIT_SET',company:co2,limit:100});
+    const m2=(()=>{try{execute(r,'manager',REV2());}catch(e){return e.message;}return 'none';})();
+    assert.notEqual(m2,'none','the second company\'s own limit refuses it');assert.match(m2,/Second Co/);
+    // both fine: passes
+    assert.equal(bk(execute(s,'manager',REV2()),'HCC-1044').complimentaryLog.at(-1).kind,'revoke');
+  });
+
   test(T+'D31-3: print the before/after table',()=>{
     if(TABLE)for(const [n,b,a] of rows)console.log('TABLE|'+n+'|'+b+'|'+a);
   });
