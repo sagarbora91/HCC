@@ -4,7 +4,7 @@ using Hcc.Contracts.Stays;
 namespace Hcc.Application.Stays;
 
 /// <summary>The reservation facts a complimentary change needs (status, dates, the booked rate, the stay once checked in).</summary>
-public sealed record CompReservationRow(int PropertyId, long ReservationId, string Status, DateOnly Arrival, DateOnly Departure, long? RatePaise, long? StayId);
+public sealed record CompReservationRow(int PropertyId, long ReservationId, string Status, DateOnly Arrival, DateOnly Departure, long? RatePaise, long? StayId, long? CompanyId = null); // CompanyId: the company account the booking is billed to (a revoke of a free stay is checked against its limit)
 
 /// <summary>One row of gst.stay_complimentary (append-only).</summary>
 public sealed record CompRecordRow(long RecordId, string Kind, DateOnly From, string Reason, int RequestedBy, int ApprovedBy, DateTime RequestedUtc, DateTime ApprovedUtc, long ApprovalId, long? MemoPaise, long? StayId);

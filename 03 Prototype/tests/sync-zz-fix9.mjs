@@ -224,10 +224,35 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.match((()=>{try{execute(t,'manager',{type:'APPROVAL',id:apr.id,approve:true});}catch(e){return e.message;}return 'none';})(),/Credit limit exceeded/);
     assert.equal(t.approvals.at(-1).status,'Pending','the state that was passed in is untouched');assert.equal(bk(t,id).complimentaryLog.length,1);
   });
-  test(T+'audit A: a stay that is not split but belongs to a company: a revoke has no check, like a rate increase there (left as it is, reported)',()=>{
-    const {s:s0,id,co}=expo({limit:50000000,split:false});const s=execute(s0,'owner',{type:'GRP_LIMIT_SET',company:co,limit:100000}); // the limit drops after the booking
-    const t=execute(s,'manager',REV(id));assert.equal(bk(t,id).complimentaryLog.at(-1).kind,'revoke');
-    assert.equal(reason(()=>execute(s,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:900000,scope:'today-next',reason:'Rate corrected'})),'none','a rate increase on such a stay has no company check either');
+  /** An unsplit stay: booked and checked in without a company, made complimentary (3 nights, none posted), THEN billed to the company (exposure 0 passes any limit): the gap D31-3 opened. */
+  function linked({limit=100000,company=true}={}){
+    let s=execute(seed(),'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro (fictional)',gstin:GSTIN,city:'Latur',creditLimit:limit});
+    const co=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'BOOK',guest:'Linked Guest (fictional)',room:'106',arrival:s.date,departure:addDays(s.date,3),people:1});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=300000;
+    s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY});
+    if(company)s=execute(s,'owner',{type:'BOOKING_COMPANY',id,account:co});
+    return {s,id,co};
+  }
+  const msgOf2=fn=>{try{fn();}catch(e){return e.message;}return 'none';};
+  test(T+'unsplit company stay: stopping the free stay is refused when it takes the company over its limit (direct), nothing saved',()=>{
+    const {s,id,co}=linked();
+    assert.equal(M.grpExposure(s,M.grpCompany(s,co)),0,'linking a free stay passes: exposure 0');
+    for(const who of ['manager','owner']){const m=msgOf2(()=>execute(s,who,REV(id)));assert.match(m,/Credit limit exceeded for Deccan Agro/,who+': '+m);assert.match(m,/booking needs ₹9,450/);}
+    assert.equal(bk(s,id).complimentaryLog.length,1,'the input state is untouched');
+  });
+  test(T+'unsplit company stay: through an approval it is refused and the approval stays pending; within the limit it passes; a stay without a company is untouched',()=>{
+    const {s,id}=linked();
+    const t=execute(s,'reception',REV(id));const apr=t.approvals.at(-1);assert.equal(apr.status,'Pending');
+    assert.match(msgOf2(()=>execute(t,'manager',{type:'APPROVAL',id:apr.id,approve:true})),/Credit limit exceeded/);
+    assert.equal(t.approvals.at(-1).status,'Pending');
+    const big=linked({limit:50000000});const ok=execute(big.s,'manager',REV(big.id));assert.equal(bk(ok,big.id).complimentaryLog.at(-1).kind,'revoke');
+    const none=linked({company:false});const free=execute(none.s,'manager',REV(none.id));assert.equal(bk(free,none.id).complimentaryLog.at(-1).kind,'revoke','no company: no check');
+  });
+  test(T+'in-house RATE INCREASE on an unsplit company stay is not checked on either side (older; goes to the owner)',()=>{
+    const {s0,id}=(()=>{const x=linked({limit:50000000});const s0=execute(x.s,'owner',{type:'GRP_LIMIT_SET',company:x.co,limit:100000});return {s0,id:x.id};})();
+    assert.equal(reason(()=>execute(s0,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:900000,scope:'today-next',reason:'Rate corrected'})),'none');
   });
 
   // ───────────────────────── audit B · the choice survives the execution of the move ─────────────────────────

@@ -26,7 +26,7 @@ public sealed class SqlStayComplimentaryStore(SqlConnectionFactory connections) 
     {
         await using var cmd = Sql(tx).Command("""
             SELECT r.property_id, r.reservation_id, r.status, r.arrival, r.departure, r.nightly_rate_paise,
-                   (SELECT s.stay_id FROM gst.stay s WHERE s.reservation_id = r.reservation_id)
+                   (SELECT s.stay_id FROM gst.stay s WHERE s.reservation_id = r.reservation_id), r.company_id
               FROM inv.reservation r WHERE r.reservation_id = @r AND r.property_id = @p;
             """);
         P(cmd, "@r", SqlDbType.BigInt, reservationId);
@@ -34,7 +34,7 @@ public sealed class SqlStayComplimentaryStore(SqlConnectionFactory connections) 
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await rd.ReadAsync(ct).ConfigureAwait(false)) return null;
         return new CompReservationRow(rd.GetInt32(0), rd.GetInt64(1), rd.GetString(2), DateOnly.FromDateTime(rd.GetDateTime(3)), DateOnly.FromDateTime(rd.GetDateTime(4)),
-            rd.IsDBNull(5) ? null : rd.GetInt64(5), rd.IsDBNull(6) ? null : rd.GetInt64(6));
+            rd.IsDBNull(5) ? null : rd.GetInt64(5), rd.IsDBNull(6) ? null : rd.GetInt64(6), rd.IsDBNull(7) ? null : rd.GetInt64(7));
     }
 
     private static CompRecordRow Row(SqlDataReader rd) => new(rd.GetInt64(0), rd.GetString(1), DateOnly.FromDateTime(rd.GetDateTime(2)), rd.GetString(3), rd.GetInt32(4), rd.GetInt32(5),

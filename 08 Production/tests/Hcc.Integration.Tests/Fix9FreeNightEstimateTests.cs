@@ -149,4 +149,52 @@ public sealed class Fix9FreeNightEstimateTests
         var again = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
         Assert.Equal("Pending", again.Status);                                                                               // the approval is as it was
     }
+
+    // ── audit A, unsplit company stay (fix round 9): a booking billed to a company account WITHOUT a company folio ──
+    private static async Task<(long ReservationId, long CompanyId, long FolioA)> LinkedFreeStayAsync(HccServer s, EndToEndTests.Staff staff, string phone, long limit, bool company = true)
+    {
+        var st = await OpenAsync(s, staff, phone, ["room"], null, "separate", free: true, limit: limit);          // free stay, company folio B opened ...
+        await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "RemoveFolio", new RemoveFolioRequest(st.ReservationId, st.SeqB), Ct);   // ... and removed again: an unsplit stay
+        var det = await Wire.GetAsync<ReservationDetails>(staff.Owner, $"/reservations/{st.ReservationId}", Ct);
+        if (company)
+            await Wire.CommandAsync<ReservationResult>(staff.Reception, "SetReservationCompany", new SetReservationCompanyRequest(st.ReservationId, det.Version, new CompanyInput("", null, st.Company)), Ct);
+        return (st.ReservationId, st.Company, st.FolioA);
+    }
+
+    [Fact]
+    public async Task AuditA_unsplit_company_stay_a_revoke_over_the_limit_is_refused_within_the_limit_passes_and_a_stay_without_a_company_is_untouched()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await LinkedFreeStayAsync(s, staff, "9800000721", 100_000);
+        Assert.Equal(0L, await EstimateAsync(staff, st.CompanyId));                                      // linking a free stay passes: exposure 0
+        var records = await s.CountAsync($"SELECT COUNT(*) FROM gst.stay_complimentary WHERE reservation_id = {st.ReservationId}", Ct);
+        var refused = await Wire.CommandFailsAsync(staff.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(st.ReservationId, "guest will pay from tonight"), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Contains("Credit limit exceeded for Deccan Agro", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(records, await s.CountAsync($"SELECT COUNT(*) FROM gst.stay_complimentary WHERE reservation_id = {st.ReservationId}", Ct));   // nothing saved
+
+        await using var s2 = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff2 = await EndToEndTests.SignInStaffAsync(s2);
+        var ok = await LinkedFreeStayAsync(s2, staff2, "9800000722", 50_000_000);
+        await Wire.CommandAsync<StayComplimentaryResult>(staff2.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(ok.ReservationId, "guest will pay from tonight"), Ct);   // within the limit
+        Assert.Equal(945_000L, await EstimateAsync(staff2, ok.CompanyId));
+
+        await using var s3 = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff3 = await EndToEndTests.SignInStaffAsync(s3);
+        var none = await LinkedFreeStayAsync(s3, staff3, "9800000723", 100_000, company: false);        // no company: no check
+        await Wire.CommandAsync<StayComplimentaryResult>(staff3.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(none.ReservationId, "guest will pay from tonight"), Ct);
+    }
+
+    [Fact]
+    public async Task AuditA_unsplit_company_stay_a_revoke_through_an_approval_is_refused_and_the_approval_stays_pending()
+    {
+        await using var s = await HccServer.StartAsync(SfGoldenTests.Seed, Ct);
+        using var staff = await EndToEndTests.SignInStaffAsync(s);
+        var st = await LinkedFreeStayAsync(s, staff, "9800000724", 100_000);
+        var req = await Wire.CommandAsync<StayComplimentaryResult>(staff.Reception, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(st.ReservationId, "guest will pay from tonight"), Ct);
+        var apr = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
+        var refused = await Wire.CommandFailsAsync(staff.Owner, "DecideApproval", new DecideApprovalRequest(apr.ApprovalId, true, "seen", apr.Version), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Contains("Credit limit exceeded", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("Pending", (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{st.FolioA}", Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId).Status);
+    }
 }
