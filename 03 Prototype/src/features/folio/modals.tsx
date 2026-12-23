@@ -24,6 +24,7 @@ import {pcMethodOf,pcCorrectedFrom} from '../../services/mock'; // SF3-B1
 import {folioLineDesc} from '../../domain/reports/documents/folio'; // D27-2: the one description of a line on every preview and print
 import {sfIsSplit,sfView,sfFolio,sfIssueInvoiceDue,sfMoveNote,sfMoveRefusal,sfRouteTarget} from '../../services/mock'; // SF2B-MEALS20: sfRouteTarget
 import type {Booking} from '../../domain/types'; // SF2B-INV
+import {sfMoveRequestText} from '../../domain/streams/folio-move-text'; // D31-7 / D31-4
 import {gstAdjustmentMixed} from '../../domain/gst'; // F8C
 import {DiscountLinePicker,CreditLinePicker,creditLinesOf} from './AdjustLines'; // SF2B-MEALS20 (SFQ-20)
 import {SfSwitcher,SfFolioBar,SfCheckoutSheet,SfInvoiceList,SfApplyDeposits} from './Split';
@@ -52,9 +53,10 @@ export function FolioApprovalRow({a,showGuest=false}:{a:Approval;showGuest?:bool
   const overLimit=kind==='company-credit'&&a.amount>FOLIO_MANAGER_CREDIT_LIMIT&&user.role!=='Owner'||aprLimit!==undefined&&a.amount>aprLimit||ownerOnly;
   const target=kind==='refund'?` · receipt ${a.target}`:kind==='correction'?` · line ${b?.lines.find(l=>l.id===a.target)?.label??a.target}`:kind==='credit-note'&&a.target?` · invoice ${a.target}`:kind==='payment-type'?` · receipt ${a.target} to ${String((a.meta as {method?:string}|undefined)?.method??'')}`:'';
   const okMsg:Record<string,string>={'stay-complimentary':'Complimentary stay approved — the open nights now post at ₹0','payment-type':'Payment type corrected — the books follow today','line-move':'Move approved — the charge is now on the other folio',discount:'Discount approved and posted',refund:'Refund approved — a cashier can now execute it','company-credit':'Company credit approved — it is applied at checkout',correction:'Correction approved — reversal line posted','credit-note':'Credit note approved and issued'};
+  const mv=sfMoveRequestText(s,a);
   return <div className="request folio-request">
-    <div><strong>{folioKindLabel[kind]??kind}{kind==='line-move'&&(a.meta as Record<string,unknown>|undefined)?.toFolio?` ${String((a.meta as Record<string,unknown>).toFolio)}`:''}{kind==='line-move'&&(a.meta as Record<string,unknown>|undefined)?.compChoice?(a.meta as Record<string,unknown>).compChoice==='charge'?' · Charge the company':' · Keep the night free':''} · {money(a.amount)}{showGuest&&b?` · ${b.guest}`:''}</strong>
-      <p>{a.id}{showGuest&&b?` · ${bookingRef(b)}`:''}{target} · {a.reason} · requested by {userName(s,a.actor)}{a.approver?` · decided by ${userName(s,a.approver)}`:''}{a.expiresAt&&status==='Pending'?` · expires ${shortDate(a.expiresAt.slice(0,10))} ${a.expiresAt.slice(11)}`:''}</p>
+    <div><strong>{mv?mv.name:folioKindLabel[kind]??kind} · {mv?mv.amount:money(a.amount)}{showGuest&&b?` · ${b.guest}`:''}</strong>{/* D31-7: the one shared wording (domain/streams/folio-move-text.ts) */}
+      <p>{a.id}{showGuest&&b?` · ${bookingRef(b)}`:''}{target}{mv?` · ${mv.where}${mv.choice?` · ${mv.choice}`:''}`:''} · {a.reason} · requested by {userName(s,a.actor)}{a.approver?` · decided by ${userName(s,a.approver)}`:''}{a.expiresAt&&status==='Pending'?` · expires ${shortDate(a.expiresAt.slice(0,10))} ${a.expiresAt.slice(11)}`:''}</p>
       {status==='Pending'&&own&&<p className="muted">Your own request — another authorised user must decide it.</p>}
       {canDecide&&!own&&overLimit&&<p className="muted">{ownerOnly?'Corrections and credit notes are approved by an Owner.':aprLimit!==undefined?`Above ${money(aprLimit)} — only an Owner can approve this discount.`:`Above ${money(FOLIO_MANAGER_CREDIT_LIMIT)} — only an Owner can approve this company credit.`}</p>}
     </div>

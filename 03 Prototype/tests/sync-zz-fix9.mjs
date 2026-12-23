@@ -4,11 +4,23 @@ import {build} from 'esbuild';
 import {writeFile,mkdir} from 'node:fs/promises';
 export async function register({test,M,assert}){
   await mkdir('tests/.generated',{recursive:true});
-  await writeFile('tests/.generated/fix9-entry.ts',`
+  await writeFile('tests/.generated/fix9-entry.tsx',`
+import '../../src/app/nav';
+import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
+import {HccContext} from '../../src/app/context';
+import {can,metrics} from '../../src/services/mock';
+import {SfMoveModal} from '../../src/features/folio/SplitMove';
 import {csCoveredNights} from '../../src/domain/streams/comp-stay';
-export {csCoveredNights};
+import {sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords} from '../../src/domain/streams/folio-move-text';
+export {csCoveredNights,sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords};
+function ctxOf(s:any,uid:string,mobile:boolean,modal:any){
+  const noop=()=>{};const user=s.users.find((u:any)=>u.id===uid);
+  return {s,uid,user,m:metrics(s),page:'folio',go:noop,modal,open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>false,toast:noop,
+    permission:(p:any)=>can(s,uid,p),display:{isMobile:mobile,mode:mobile?'mobile':'desktop',setMode:noop},setDirty:noop};
+}
+export function renderMove(s:any,uid:string,id:string,lineId:string){return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,uid,false,{type:'sf-move',id,room:lineId,key:'k2'}) as any}>{React.createElement(SfMoveModal,{id,room:lineId})}</HccContext.Provider>);}
 `);
-  await build({entryPoints:['tests/.generated/fix9-entry.ts'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/fix9.mjs',logLevel:'error',
+  await build({entryPoints:['tests/.generated/fix9-entry.tsx'],jsx:'automatic',bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/fix9.mjs',logLevel:'error',
     define:{'process.env.NODE_ENV':'"production"','process.env.HCC_BUILD':'"demo"'},loader:{'.css':'empty'},
     banner:{js:"import {createRequire as __papReq} from 'node:module';const require=__papReq(import.meta.url);"}});
   const X=await import('./.generated/fix9.mjs');
@@ -110,6 +122,54 @@ export {csCoveredNights};
   test(T+'D31-2: before any night posts, a record that covers the whole stay still counts every night at the agreed rate',()=>{
     const {s,id}=compMove(300000,3);const b=structuredClone(bk(s,id));b.lines=b.lines.filter(l=>l.kind!=='room');
     const c=X.csCoveredNights(b);assert.deepEqual([c.nights,c.memo,c.posted],[3,900000,false]);
+  });
+
+  // ───────────────────────── D31-7 / D31-4 · the one wording of a charge move ─────────────────────────
+  const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&#x27;|&#39;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ');
+  function capSetup(rate=250000,cap=150000){
+    let s=execute(seed(),'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro (fictional)',gstin:GSTIN,city:'Latur',creditLimit:50000000});
+    const co=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'BOOK',guest:'Cap Words Guest (fictional)',room:'106',arrival:s.date,departure:addDays(s.date,2),people:1});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=rate;
+    s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY});
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes:['room','extras'],reason:'Company pays',capPerNight:cap});
+    return {s,id};
+  }
+  const firstLive=(s,id)=>live(bk(s,id)).sort((a,b)=>a.date<b.date?-1:1)[0];
+  test(T+'D31-4: the dialog says what each folio gets on a capped company folio (Rs 1,500 on B, Rs 1,000 on A, each + GST at the slab of the full night)',()=>{
+    const {s,id}=capSetup();const l=firstLive(s,id);
+    const p=X.sfCompChargeSplit(s,bk(s,id),l,'B');
+    assert.deepEqual([p.company.net,p.company.tax,p.guest.net,p.guest.tax,p.bps],[150000,7500,100000,5000,500]);
+    assert.equal(X.sfCompChargeWords(p,'B'),'₹1,500 + GST ₹75 on folio B, ₹1,000 + GST ₹50 on folio A (GST at the 5 % slab of the full night)');
+    // the pair really posts what the words say (same functions): charge it and compare
+    const t=execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:l.id,toFolio:'B',reason:'Company is the host',compChoice:'charge'});
+    const b=bk(t,id),cap=live(b).find(x=>x.folio==='B'&&x.date===l.date),rest=b.lines.find(x=>x.nightRestOf===cap.id);
+    assert.deepEqual([cap.amount,rest.amount,rest.folio],[150000,100000,'A']);
+    // the dialog (desktop and phone share it) builds its choice and its note from the same two functions (checked in the next-but-one test: the source names them)
+  });
+  test(T+'D31-7: the Approvals wording of a free-night move: the request name, the folio, and the choice with its meaning in money',()=>{
+    const {s,id}=capSetup();const l=firstLive(s,id);
+    const ask=choice=>execute(s,'reception',{type:'SF_LINE_MOVE',id,lineId:l.id,toFolio:'B',reason:'Company is the host',compChoice:choice});
+    const free=ask('free').approvals.at(-1),chg=ask('charge').approvals.at(-1);
+    const f=X.sfMoveRequestText(ask('free'),free),c=X.sfMoveRequestText(ask('charge'),chg);
+    assert.equal(f.name,'Move a charge to folio B');assert.match(f.choice,/^Keep the night free · value not charged ₹2,500$/);assert.equal(f.amount,'value not charged ₹2,500','Rs 2,500 next to "Keep the night free" does not read as a charge');
+    assert.match(c.choice,/^Charge the company · ₹1,500 \+ GST ₹75 on folio B, ₹1,000 \+ GST ₹50 on folio A/);assert.match(c.amount,/^charged ₹1,500 \+ GST to folio B$/);
+    assert.match(f.where,/Room night/);assert.match(f.where,/to folio B/);
+    // an approval that comes from the server (target = the line, meta.toFolio / meta.compChoice only): the same text
+    const srv={booking:id,target:l.id,amount:250000,kind:'line-move',meta:{command:'APPROVAL',toFolio:'B',compChoice:'free'}};
+    assert.equal(X.sfMoveRequestText(s,srv).choice,f.choice);
+    // an ordinary line moves with its amount as before; another kind of approval is not worded here
+    const u=execute(s,'owner',{type:'CHARGE',id,label:'Laundry',amount:50000,gst:'laundry'});const lau=bk(u,id).lines.find(x=>x.label==='Laundry');
+    const o=execute(u,'reception',{type:'SF_LINE_MOVE',id,lineId:lau.id,toFolio:'A',reason:'Guest pays the laundry'}).approvals.at(-1);
+    assert.equal(X.sfMoveRequestText(u,o).amount,'₹500');assert.equal(X.sfMoveRequestText(u,{...o,kind:'refund'}),undefined);
+  });
+  test(T+'D31-7: the Approvals page and the folio list use the shared helper (no second wording)',()=>{
+    const fs=process.getBuiltinModule('node:fs');
+    for(const f of ['src/features/admin/ApprovalsAudit.tsx','src/features/folio/modals.tsx','src/features/folio/SplitMove.tsx'])assert.match(fs.readFileSync(f,'utf8'),/folio-move-text/,f);
+    assert.match(fs.readFileSync('src/features/folio/SplitMove.tsx','utf8'),/sfCompChargeWords\(split,to\)/,'the dialog words the choice and the note with the shared function');
+    assert.doesNotMatch(fs.readFileSync('src/features/folio/modals.tsx','utf8'),/' · Charge the company':' · Keep the night free'/,'the old inline wording is gone');
   });
 
   test(T+'D31-3: print the before/after table',()=>{
