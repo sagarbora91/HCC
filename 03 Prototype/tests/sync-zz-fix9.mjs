@@ -78,6 +78,40 @@ export {csCoveredNights};
     // a charge above the limit is still refused
     assert.notEqual(reason(()=>execute(s,'owner',{type:'CHARGE',id,label:'Laundry big',amount:200000,gst:'laundry'})),'none');
   });
+  // ───────────────────────── D31-2 · a night charged to the company is not covered ─────────────────────────
+  function compMove(rate,nights){
+    let s=execute(seed(),'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro (fictional)',gstin:GSTIN,city:'Latur',creditLimit:50000000});
+    const co=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'BOOK',guest:'Cover Guest (fictional)',room:'106',arrival:s.date,departure:addDays(s.date,nights),people:1});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=rate;
+    s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY});
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes:['extras'],reason:'Company pays the extras'});
+    return {s,id};
+  }
+  const live=b=>b.lines.filter(l=>l.kind==='room'&&!l.reversalOf&&!b.lines.some(r=>r.reversalOf===l.id));
+  const chargeFirst=(s,id)=>execute(s,'owner',{type:'SF_LINE_MOVE',id,lineId:live(bk(s,id)).sort((a,b)=>a.date<b.date?-1:1)[0].id,toFolio:'B',reason:'Company is the host',compChoice:'charge'});
+  test(T+'D31-2: a one-night stay whose only night was charged to the company covers 0 nights (HCC-1046 Rs 4,500, HCC-1048 Rs 3,000), not 1',()=>{
+    for(const rate of [450000,300000]){
+      let {s,id}=compMove(rate,1);s=execute(s,'owner',{type:'POST_NIGHTS',id});
+      const before=X.csCoveredNights(bk(s,id));assert.equal(before.nights,1,'posted free night: 1');
+      s=chargeFirst(s,id);
+      const c=X.csCoveredNights(bk(s,id));
+      assert.deepEqual([c.nights,c.memo],[0,0],'rate '+rate+': the charged night is not covered');
+    }
+  });
+  test(T+'D31-2: with another posted free night the count is the posted free nights (unchanged); a charged night never adds',()=>{
+    let {s,id}=compMove(300000,3);
+    s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    const free=X.csCoveredNights(bk(s,id));assert.equal(free.posted,true);const n0=free.nights;assert.ok(n0>=2);
+    s=chargeFirst(s,id);
+    const c=X.csCoveredNights(bk(s,id));assert.equal(c.nights,n0-1);assert.equal(c.memo,(n0-1)*300000);
+  });
+  test(T+'D31-2: before any night posts, a record that covers the whole stay still counts every night at the agreed rate',()=>{
+    const {s,id}=compMove(300000,3);const b=structuredClone(bk(s,id));b.lines=b.lines.filter(l=>l.kind!=='room');
+    const c=X.csCoveredNights(b);assert.deepEqual([c.nights,c.memo,c.posted],[3,900000,false]);
+  });
+
   test(T+'D31-3: print the before/after table',()=>{
     if(TABLE)for(const [n,b,a] of rows)console.log('TABLE|'+n+'|'+b+'|'+a);
   });

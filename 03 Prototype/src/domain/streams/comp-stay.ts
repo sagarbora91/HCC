@@ -78,7 +78,9 @@ export function csNightsOf(b:Booking):{nights:number;memo:number}{
  *  The note and the stop dialog use this so a fresh approval does not read "0 nights · Rs 0" (screens pass F1). */
 export function csCoveredNights(b:Booking):{nights:number;memo:number;posted:boolean}{
   const p=csNightsOf(b);if(p.nights>0)return {...p,posted:true};
-  let nights=0;for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(csNightOn(b,d))nights++;
+  // D31-2 (fix round 9): a night that already carries a live CHARGED room line (a free night charged to the company, DEC-328) is not covered: it is not free any more
+  const charged=(d:string)=>b.lines.some(l=>l.kind==='room'&&l.date===d&&!l.reversalOf&&!l.nightRestOf&&l.amount>0&&!b.lines.some(r=>r.reversalOf===l.id));
+  let nights=0;for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(csNightOn(b,d)&&!charged(d))nights++;
   return {nights,memo:nights*b.rate,posted:false};
 }
 
