@@ -15,6 +15,7 @@ import {folioApprovalExpired,folioExpiresAt} from '../../../domain/streams/folio
 import {sfNightCapFolio,sfNightLines} from '../../../domain/streams/folio-cap';
 import {strEffectiveFrom,strNightClosed,STR_SCOPES,type STRScope} from '../../../domain/streams/stay-rate';
 import {gstForRoomNight} from '../../../domain/gst';
+import {csWindow} from '../../../domain/streams/comp-window'; // D32-1
 import {CS_KIND,CS_MIN_REASON,CS_MAX_REASON,CS_TEXT,csLockedText,csMemoText,isCompNight,type CSReason} from '../../../domain/streams/comp-stay';
 
 export function csFail(code:ErrorCode,reason:CSReason,msg:string):never{throw Object.assign(new HccError(code,msg),{details:{reason}});}
@@ -39,11 +40,9 @@ function csCheck(k:Kit,x:Booking,dir:'set'|'revoke',reasonRaw:unknown,scopeRaw:u
   const what=(accLockOf(s,s.date)||accMonthLocked(s,s.date))?'accounting day or GST month':accYearLockedOn(s,s.date)?`financial year ${accFyOfDate(s.date)}`:'';
   if(what)csFail('INVALID_TRANSITION','COMP_LOCKED_PERIOD',csLockedText(s.date,what));
   const inHouse=x.status==='In house';
-  const from=inHouse?strEffectiveFrom(s,x,scope):x.arrival;
-  const nights:string[]=[];
-  for(let d=from>x.arrival?from:x.arrival;d<x.departure;d=addDays(d,1))if(!(inHouse&&strNightClosed(s,d)))nights.push(d);
+  const {from,nights}=csWindow(s,x,scope); // D32-1: the one calculation the dialog's note uses too
   if(inHouse&&!nights.length)csFail('INVALID_TRANSITION','COMP_NO_NIGHTS',CS_TEXT.COMP_NO_NIGHTS);
-  return {dir,reason,scope,from:nights[0]??from,nights,memo:x.rate*nights.length};
+  return {dir,reason,scope,from,nights,memo:x.rate*nights.length};
 }
 const liveRoom=(x:Booking,l:Line)=>l.kind==='room'&&!l.reversalOf&&!l.nightRestOf&&!x.lines.some(r=>r.reversalOf===l.id);
 /** Reverses `l` (and the rest line of a capped pair) on the business date, as the rate re-post does. Returns the total amount of the night. */

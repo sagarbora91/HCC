@@ -77,11 +77,17 @@ export function csNightsOf(b:Booking):{nights:number;memo:number}{
 /** The nights the record in force covers on screen: the posted free nights, or (before the night audit has posted any) every night of the stay the record covers, valued at the agreed rate.
  *  The note and the stop dialog use this so a fresh approval does not read "0 nights · Rs 0" (screens pass F1). */
 export function csCoveredNights(b:Booking):{nights:number;memo:number;posted:boolean}{
-  const p=csNightsOf(b);if(p.nights>0)return {...p,posted:true};
-  // D31-2 (fix round 9): a night that already carries a live CHARGED room line (a free night charged to the company, DEC-328) is not covered: it is not free any more
-  const charged=(d:string)=>b.lines.some(l=>l.kind==='room'&&l.date===d&&!l.reversalOf&&!l.nightRestOf&&l.amount>0&&!b.lines.some(r=>r.reversalOf===l.id));
-  let nights=0;for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(csNightOn(b,d)&&!charged(d))nights++;
-  return {nights,memo:nights*b.rate,posted:false};
+  // D32-1 (fix round 9): ONE meaning: every night the record covers that is not charged: a posted free night at its memo, a night not posted yet at the agreed rate. (Before, the count switched to "posted free nights only" as soon as
+  // one night was posted, so a stay with 2 free nights said 2, then 1 after the first night audit, then 2 again.) D31-2: a night with a live CHARGED room line (a free night charged to the company, DEC-328) is not covered.
+  let nights=0,memo=0,unposted=0;
+  for(let d=b.arrival;d<b.departure;d=addDays(d,1)){
+    const live=b.lines.filter(l=>l.kind==='room'&&l.date===d&&!l.reversalOf&&!l.nightRestOf&&!b.lines.some(r=>r.reversalOf===l.id));
+    const free=live.find(l=>isCompNight(b,l));
+    if(free){nights++;memo+=free.memo!;continue;}
+    if(live.some(l=>l.amount>0))continue;
+    if(csNightOn(b,d)){nights++;memo+=b.rate;unposted++;}
+  }
+  return {nights,memo,posted:unposted===0};
 }
 
 /** The one Rs 0 room line of a complimentary night: taxBps 0, memo = the agreed rate, on folio A whatever the room route says. */

@@ -10,10 +10,11 @@ import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
 import {HccContext} from '../../src/app/context';
 import {can,metrics} from '../../src/services/mock';
 import {SfMoveModal} from '../../src/features/folio/SplitMove';
+import {csSetPlanOf,csRevokePlanOf} from '../../src/domain/streams/comp-window';
 import {csCoveredNights} from '../../src/domain/streams/comp-stay';
 import {sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords} from '../../src/domain/streams/folio-move-text';
 import {shouldCentre,KEYBOARD_VISIBLE_LIMIT} from '../../src/app/keyboardFocus';
-export {csCoveredNights,sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords,shouldCentre,KEYBOARD_VISIBLE_LIMIT};
+export {csSetPlanOf,csRevokePlanOf,csCoveredNights,sfMoveRequestText,sfCompChargeSplit,sfCompChargeWords,shouldCentre,KEYBOARD_VISIBLE_LIMIT};
 function ctxOf(s:any,uid:string,mobile:boolean,modal:any){
   const noop=()=>{};const user=s.users.find((u:any)=>u.id===uid);
   return {s,uid,user,m:metrics(s),page:'folio',go:noop,modal,open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>false,toast:noop,
@@ -261,6 +262,69 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     assert.equal(bare.choice,'Keep the night free · value not charged ₹2,500');
     const bareCharge=X.sfMoveRequestText(seed(),{booking:'none',target:'x',amount:250000,kind:'line-move',meta:{toFolio:'B',compChoice:'charge'}});
     assert.match(bareCharge.choice,/^Charge the company · ₹2,500 \+ GST on folio B$/);
+  });
+
+  // ───────────────────────── D32-1 · the box shows what the approval will do ─────────────────────────
+  /** A 3-night stay (rate Rs 2,000) in house (tonight = night 2 of the stay, one night closed behind it) or not yet arrived; `postTonight` posts the night(s) up to tonight first. */
+  function csStay({inHouse=true,postTonight=false,nights=3}={}){
+    let s=seed();
+    if(inHouse){ // the fixture stay HCC-1047 (Tara Iyer, in house 23 to 26 Oct, tonight = 24 Oct): its first night is posted and closed
+      const id='HCC-1047';if(postTonight)s=execute(s,'owner',{type:'POST_NIGHTS',id});
+      return {s,id};
+    }
+    const arrival=addDays(s.date,2);
+    s=execute(s,'owner',{type:'BOOK',guest:'Box Guest (fictional)',room:'106',arrival,departure:addDays(arrival,nights),people:1});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=200000;
+    return {s,id};
+  }
+  const SCOPES=['next','today-next','all'];
+  for(const inHouse of [true,false])for(const postTonight of [false,true]){
+    if(!inHouse&&postTonight)continue;
+    test(T+`D32-1: "Make complimentary" box = the folio note after the approval, every "Applies from" (${inHouse?'in house':'not arrived'}, tonight ${postTonight?'posted':'not posted'})`,()=>{
+      for(const scope of SCOPES){
+        const {s,id}=csStay({inHouse,postTonight});
+        const box=X.csSetPlanOf(s,bk(s,id),scope);
+        const t=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,scope});
+        const note=X.csCoveredNights(bk(t,id));
+        assert.deepEqual([box.nights.length,box.memo],[note.nights,note.memo],`${scope}: box ${box.nights.length} · ${box.memo}, note ${note.nights} · ${note.memo}`);
+        assert.equal(box.memo,box.nights.length*bk(s,id).rate);
+      }
+    });
+    test(T+`D32-1: "Stop complimentary" announces exactly the nights charged again, every "Applies from" (${inHouse?'in house':'not arrived'}, tonight ${postTonight?'posted':'not posted'})`,()=>{
+      for(const scope of SCOPES){
+        const {s,id}=csStay({inHouse,postTonight});
+        const t0=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,scope:'all'});
+        const before=X.csCoveredNights(bk(t0,id)),stop=X.csRevokePlanOf(t0,bk(t0,id),scope);
+        const t=execute(t0,'manager',{type:'STAY_COMPLIMENTARY_REVOKE',id,reason:'guest will pay',scope});
+        const after=X.csCoveredNights(bk(t,id));
+        assert.equal(before.nights-after.nights,stop.nights.length,`${scope}: announced ${stop.nights.length}, charged again ${before.nights-after.nights}`);
+        assert.equal(stop.value,stop.nights.length*bk(s,id).rate);
+      }
+    });
+  }
+  test(T+'D32-1: HCC-1047 "Next day onward": the box says 1 night and its value, as the folio does after the approval (it counted every night from today)',()=>{
+    const {s,id}=csStay({inHouse:true,postTonight:false});const rate=bk(s,id).rate;
+    const box=X.csSetPlanOf(s,bk(s,id),'next');assert.deepEqual([box.nights.length,box.memo],[1,rate]);
+    const t=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,scope:'next'});
+    assert.deepEqual([X.csCoveredNights(bk(t,id)).nights,X.csCoveredNights(bk(t,id)).memo],[1,rate]);
+    const tonight=live(bk(t,id)).find(l=>l.date===t.date);assert.ok(tonight&&tonight.amount===rate,'tonight is charged at the agreed rate');
+  });
+  test(T+'D32-1: one meaning of the covered count (2, then 2 after the first night audit, then 2 when all are posted)',()=>{
+    const {s,id}=csStay({inHouse:true,postTonight:false});
+    const t=execute(s,'manager',{type:'STAY_COMPLIMENTARY',id,reason:WHY,scope:'today-next'});   // tonight and tomorrow
+    assert.equal(X.csCoveredNights(bk(t,id)).nights,2,'after the approval (nothing of the two posted)');
+    const posted=execute(t,'owner',{type:'POST_NIGHTS',id});                                           // tonight posts (free), tomorrow not yet
+    assert.equal(X.csCoveredNights(bk(posted,id)).nights,2,'after the first night audit: one posted + one to come');
+    assert.equal(X.csCoveredNights(bk(posted,id)).memo,2*bk(posted,id).rate);
+    // all posted (the last night's line added by hand as the night run would)
+    const all=structuredClone(posted);const b=bk(all,id);const last=addDays(b.departure,-1);
+    if(!b.lines.some(l=>l.kind==='room'&&l.date===last&&!l.reversalOf))b.lines.push({id:'night:'+id+':'+last,label:'Room night · '+last+' · Complimentary',amount:0,date:last,kind:'room',taxBps:0,memo:b.rate,folio:'A'});
+    assert.equal(X.csCoveredNights(b).nights,2,'all posted');
+  });
+  test(T+'D32-1: the dialog reads the shared window helper (no second calculation in the box)',()=>{
+    const fs=process.getBuiltinModule('node:fs');const src=fs.readFileSync('src/features/folio/CompStay.tsx','utf8'),h=fs.readFileSync('src/services/mock/handlers/comp-stay.ts','utf8');
+    assert.match(src,/csSetPlanOf\(s,b,sc\)/);assert.match(src,/csRevokePlanOf\(s,b,sc\)/);assert.doesNotMatch(src,/rest\*b\.rate/);assert.match(h,/csWindow\(s,x,scope\)/);
+    assert.match(src,/Nights charged again: \$\{stopPlan\.nights\.length\} · \$\{money\(stopPlan\.value\)\} plus GST at the agreed rate/);
   });
 
   test(T+'D31-3: print the before/after table',()=>{
