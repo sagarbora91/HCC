@@ -903,3 +903,10 @@ Still open: folio table scrolls sideways inside its panel at 1024 x text 1.3; ch
 - **Not verified:** fix rounds 5-8 and `ctl1` on an emulator or the tablet (the APK v31 run does that); the server APK has never been installed.
 - **Open for the owner:** DEC-334; R8-2 (a new free-stay record after a revoke frees a night the company was charged for: today yes); N1 (paper check-out when no outage was recorded); the DEC-328 defaults; the ledger for the round-off (4910 or its own: CA); T-12 (dark border of secondary buttons).
 - **Numbers:** migrations lock 264 (4990 added, highest 5016); next free decision DEC-335; latest APK v30 = versionCode 31.
+
+## Session 28 (23 Dec 2026) - fix round 9, gate PASS on `1c8401b2` (tag `wave/sf3e`), APK v32 and v33
+- **Fix round 9** (`claude/fix9`, Sonnet, Opus audits): D31-1...8, D32-1, then from the v32 test the phone gaps D31-7 / D31-5 / D32-9 and the company limit for a group member (D32-10). Report `05 Delivery Evidence/SF3/sf3-fix9-DONE.md`.
+- **Gates:** `606ce647` FAIL twice, speed tests only, on a busy PC (reports 1155, 1334); `b60bc51e` FAIL on the phone-file guard list only (2005); **`1c8401b2` PASS** (2129): npm 3963/3963, server 5240/5240, migrations lock, secret scan 0 findings.
+- **APK v32** (`Builds/2026-12-23b`, 606ce647): D31-7 phone, D31-5, D32-9, D32-10 failed. **APK v33** (`Builds/2026-12-23c`, versionCode 34, app source `1c8401b2`): 11 of 11 emulator rows PASS (`05 Delivery Evidence/Acceptance/APK_v33_Emulator_Report.md`). One `FATAL EXCEPTION` log line was lost unread and is unexplained; read the log before an emulator is shut down. Real tablet not run; server APK built only.
+- **Clean-up:** 69 merged worktrees removed (branches kept); extras in `worktrees/_tools/archive-20261223`. Seven kept for unsaved or unmerged work: af2-phone-digits, auditfix, fit, gate-main, guestid, integration, meas-rpt-revenue.
+- **Open:** D32-2...8; "Open" list of `sf3-fix9-DONE.md`; owner: count agreed nights of group members on the server too (recommended yes); go for `main`.
