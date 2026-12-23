@@ -3,12 +3,13 @@
 // rooming-list pickup, pickup report and a read-only master folio. See 02 Planning/modules/HCC_Module_14_Group_Corporate_Spec.md.
 import type {State,Booking} from '../types';
 import {available,availableRaw,registerRoomHold,totals} from '../selectors';
-import {gstForRoomNight,gstLineTax,gstSplit,gstStayTax} from '../gst';
+import {gstForRoomNight,gstForFood,gstLineTax,gstSplit,gstStayTax} from '../gst';
 import {addDays,nights,money} from '../money';
 import {rmsOffline} from './roomoffline';
 import {sfView,sfFolios,sfIsSplit,sfCompanyFolio,sfCompanyFolios,sfReceiptCompanyOf,sfRouteTarget,sfBlockCompanyOf,SF_PRIMARY} from './folio-split'; // SF2B-GRPSPLIT: sfReceiptCompanyOf, sfBlockCompanyOf, SF_PRIMARY // F8-SF-DOMAIN
 import {catPlanNightLine} from './catalogue'; // SF2B-MEALS20
 import {sfCapOn,sfCapShare} from './folio-cap'; // SF2B-CAP
+import {csNightOn} from './comp-stay'; // D31-3: the same test the night posting uses (commands.ts addNight)
 
 export type GRPCompany={id:string;name:string;
   /** GSTIN-format placeholder — always fictional in this prototype. */
@@ -153,6 +154,9 @@ export function grpBookingExposure(s:State,b:Booking,withPlan=true){
     // TN2 (inventory note 4): a single-folio stay counts the meal plan of every unposted night like a split company folio does (sfFolioExposure) and the server estimate does:
     // a separate plan = its own line at the food rate; a bundled plan rides with the night, both at the slab of (rate + add-on). `withPlan` false = the group ledger's member estimate, which never counted plans.
     const pl=withPlan?catPlanNightLine(s,b,d):undefined,bundled=!!pl?.planBundled;
+    // D31-3 (fix round 9): a night that will post FREE (csNightOn: scope and start date included, as addNight decides) adds no room money; its meal plan is still charged exactly as csPlanNight posts it
+    // (a bundled plan becomes its own food line at the restaurant slab, a separate plan is the line as it is)
+    if(csNightOn(b,d)){if(pl){net+=pl.amount;tax+=gstLineTax(pl.amount,bundled?gstForFood(s,d).bps:pl.taxBps);}continue;}
     net+=b.rate;tax+=gstLineTax(b.rate,bundled?pl!.taxBps:gstForRoomNight(s,d,b.rate).bps);
     if(pl){net+=pl.amount;tax+=gstLineTax(pl.amount,pl.taxBps);}
   }
@@ -165,7 +169,7 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
   if(!GRP_ACTIVE.includes(b.status))return 0;
   const v=sfView(b,folio),t=totals(v);let net=t.net,tax=t.tax;
   const f=sfFolios(b).find(x=>x.id===folio);
-  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'room')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){
+  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'room')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)&&!csNightOn(b,d)){ // D31-3: a night that will post free adds no room money to any folio (its plan is counted with the extras below)
     const pl=catPlanNightLine(s,b,d),bundled=!!pl?.planBundled; // SF2B-MEALS20 fix 1: a bundled plan's add-on rides with the night, both at the slab of (rate + add-on)
     // SF2B-CAP (owner 2 Dec 2026, SFQ-2): an unposted night puts min(rate, cap) on the capped company folio, GST at the slab of the FULL night; the guest's share is never company exposure
     const part=sfCapShare(sfCapOn(b,folio),b.rate);
@@ -174,7 +178,9 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
   }
   // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3): the agreed nights not yet posted bring their separately priced meal plan only to the folio `extras` is routed to (a plan is posted as its own line
   // and goes through the extras route); a folio that holds only `room` no longer counts it (it never counted add-ons of unposted nights before; the posted plan lines now sit on the extras folio)
-  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'extras')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){const pl=catPlanNightLine(s,b,d);if(pl&&!pl.planBundled){net+=pl.amount;tax+=gstLineTax(pl.amount,pl.taxBps);}}
+  if(b.status!=='Departed'&&f&&sfRouteTarget(b,'extras')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){const pl=catPlanNightLine(s,b,d),free=csNightOn(b,d);
+    // D31-3: on a free night even a bundled plan posts as its own food line (csPlanNight) at the restaurant slab, on the extras route
+    if(pl&&(!pl.planBundled||free)){net+=pl.amount;tax+=gstLineTax(pl.amount,pl.planBundled?gstForFood(s,d).bps:pl.taxBps);}}
   // /SF2B-MEALS20
   return Math.max(0,net+tax-t.paid);
 }

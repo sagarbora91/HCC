@@ -410,7 +410,9 @@ public sealed class SqlGroupStore(SqlConnectionFactory connections) : IGroupStor
                    reservation_id, folio_receipt_id, attrition_id, refund_of
               FROM grp.master_entry WHERE group_id = @g ORDER BY entry_id;
             SELECT {AttritionColumns} FROM grp.attrition_request WHERE group_id = @g ORDER BY attrition_id;
-            SELECT n.reservation_id, n.night, n.rate_paise, n.tax_bps FROM inv.reservation_night n JOIN @m m ON m.reservation_id = n.reservation_id ORDER BY n.reservation_id, n.night;
+            SELECT n.reservation_id, n.night, n.rate_paise, n.tax_bps FROM inv.reservation_night n JOIN @m m ON m.reservation_id = n.reservation_id
+             WHERE ISNULL((SELECT TOP (1) cs.kind FROM gst.stay_complimentary cs WHERE cs.reservation_id = n.reservation_id AND cs.from_date <= n.night ORDER BY cs.record_id DESC), '') <> 'set' -- D31-3: a night that will post free adds no room money to the member estimate
+             ORDER BY n.reservation_id, n.night;
             """, c => { P(c, "@g", SqlDbType.BigInt, groupId); P(c, "@p", SqlDbType.Int, propertyId); }, async c =>
         {
             await using var rd = await c.ExecuteReaderAsync(ct).ConfigureAwait(false);
