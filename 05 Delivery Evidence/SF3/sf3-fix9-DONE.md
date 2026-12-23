@@ -1,0 +1,70 @@
+# Fix round 9 (APK v31 defects D31-1 … D31-8): done
+
+Branch `claude/fix9`, cut from `claude/sf3` = `27b102eb` (APK v31 merged). Builder: Sonnet 5.5, 23 Dec 2026. Fictional data. **No migration, no new permission, no SCHEMA change.** Nothing merged; `claude/sf3` and `main` untouched. Temp files on E:. Source of the defects: `05 Delivery Evidence/Acceptance/APK_v31_Emulator_Report.md`.
+
+## Item 1 · D31-3 (money rule): a night that will post free adds no room money to the exposure
+
+**Wrong:** `grpBookingExposure` and `sfFolioExposure` (`03 Prototype/src/domain/streams/groups.ts`) added `b.rate` + GST for every night not yet posted, also for a night that will post free (Rs 0 on folio A). The figure feeds the company limit, so a free stay could get a valid charge refused (probe: limit Rs 1,000, free stay of 3 nights: "this split folio needs ₹9,450").
+
+**Changed (prototype):** `groups.ts` decides "is this night free" with `csNightOn(b,d)`, the very function `addNight` in `services/mock/commands.ts` uses (scope and from-date included). A free night adds no room money; its meal plan is still counted exactly as `csPlanNight` posts it: a bundled plan becomes its own food line at `gstForFood` (counted with the extras route), a separate plan is the line as it is. `grpBookingExposure(withPlan=false)` (the group ledger's member estimate) skips the room money too.
+**Changed (server):** `SqlCompanyCreditStore.cs` (unposted nights query: skip a night whose last complimentary record with `from_date <= night` is `set`, the rule of `InForceRecordAsync`; plan query: a bundled plan on a free night is counted as a separate (extras-route, food-rate) plan). `SqlGroupStore.cs` (group ledger nights: rate 0 for a free night, so the member estimate never falls back to the nightly rate). The server's single-stay and group estimates both went through these two queries, so both are covered. `GroupEstimate.Exposure` itself is unchanged.
+
+Exposure of the company folio / stay, prototype, rate Rs 3,000 a night, 3 nights (figures in rupees; **before = 27b102eb, after = this branch, same test run with the old `groups.ts`**):
+
+| Case | Before the fix | After the fix (before posting) | After the nights post |
+|---|---|---|---|
+| free, no plan, company folio B | 9,450.00 | 0.00 | 0.00 |
+| free, separate plan MAP | 11,812.50 | 2,362.50 | 2,362.50 |
+| free, bundled plan CP | 10,395.00 | 945.00 | 945.00 |
+| free, capped folio B (cap 2,000) | 6,300.00 | 0.00 | 0.00 |
+| free from night 2, folio B (tonight posted on A at check-in) | 6,300.00 | 0.00 | 0.00 |
+| free, single folio (account link) | 9,450.00 | 0.00 | 0.00 |
+| ordinary stay, folio B (control) | 9,450.00 | 9,450.00 | 9,450.00 |
+| ordinary, MAP / CP / capped (control) | 11,812.50 / 10,395.00 / 6,300.00 | same | same |
+
+(The two "free" rows with a plan: the plan money is the meals, charged on a free night, equal before and after posting.) Free from night 2 on a single folio: Rs 3,150 (tonight, posted), before = after. **Server** (`Fix9FreeNightEstimateTests`, over HTTP on SQL Server, stay of 3 × 3,000 + 5 %): ordinary 945,000 paise unchanged; free 0 (the old SQL counted 945,000); free with a separate plan on B `extras` 63,000; a bundled plan with only `room` on B 0 and with `extras` on B 63,000; capped free folio 0 and a Rs 590 laundry charge fits a Rs 1,000 limit. I did not run the server tests against the old SQL; the "before" for the server is the old query read as written.
+**Tests:** prototype `tests/sync-zz-fix9.mjs` (D31-3 block, 8 tests: the figure before posting equals the figure after, for each case, plus an ordinary stay to the paisa, plus "a charge that fits the limit is accepted" where the old code refused it); the 77 existing tests of meals20, cap, f8e-r8 and twoco still pass. Server: the three tests above.
+
+## Item 2 · D31-2 `csCoveredNights`
+
+**Wrong:** with no posted free night it fell back to every night the record covers, so a night already charged to the company was counted free (HCC-1046 "2 · ₹9,000", true 1 night).
+**Changed:** `comp-stay.ts` `csCoveredNights`: a night with a live charged room line (not reversed, not a rest line, amount above 0) is not covered. The folio note and the Stop dialog both read it. The server has no such count (grep of Groups, Billing, Reporting: none).
+**Tests:** the HCC-1046 (Rs 4,500) and HCC-1048 (Rs 3,000) cases (1 night, charged: 0 nights and ₹0, was 1), the case with another posted free night (count = posted free nights, a charged night never adds), and the whole-stay fallback before any night posts (3 nights, ₹9,000).
+
+## Items 3 and 4 · D31-7 and D31-4: one wording of a charge move
+
+**Wrong:** the Approvals page showed "line-move", the amount and the reason; Rs 3,000 next to "Keep the night free" read as a charge. The Move dialog said the whole memo goes to the company although a cap applies.
+**Changed:** new `src/domain/streams/folio-move-text.ts`: `sfCompChargeSplit` (company share = `sfCapShare(sfCapOn(...), rate)`, rest on folio A, tax by `gstLineTax` at the slab of the full night: the functions that post it, no new arithmetic), `sfCompChargeWords`, `sfKeepFreeWords`, `sfMoveRequestText`. Used by `features/admin/ApprovalsAudit.tsx` (row and detail: request name, charge and target folio, choice, amount), `features/folio/modals.tsx` (the folio's own list; the old inline wording is gone) and `features/folio/SplitMove.tsx` (the choice and the info note). A kept-free move shows "value not charged ₹3,000"; "Charge the company" shows "₹1,500 + GST ₹75 on folio B, ₹1,000 + GST ₹50 on folio A (GST at the 5 % slab of the full night)". Server approvals work too: the helper reads only `target`, `meta.toFolio`, `meta.compChoice` that `wire.ts` already maps.
+**Tests:** the cap case Rs 1,500 on B / Rs 1,000 on A with the real move posting the same amounts; free and charge approval texts; a server-shaped approval gives the same text; an ordinary line keeps its amount; a source test that all three screens use the helper.
+
+## Items 5 to 8 · phone and tablet screens
+
+- **D31-1:** `mobile.css:62` and `m-accounting2.css:55` gave every `.form input` (tick boxes too) 48 px of height; `hall.css:52` also did for `.inline`. `hall.css` now excludes checkboxes and radios; `y-scrfix.css` makes a tick box 24 px inside its `checkbox-line` label (the 48 px tap area). Measured in the browser at 360 px: boxes 24 × 24, labels 297 × 51 and 297 × 48, no sideways scroll. Hall sheets: their own rule is only narrowed to non-tick-box inputs (a hall tick box inside a `.form` is now 24 px in its label too, as Split bill's; I did not open the hall sheets).
+- **D31-5:** new `src/app/keyboardFocus.ts` (installed in `main.tsx`): while the visible area is 420 px or less, a focused field is centred (`scrollIntoView block:center`), once on focus and again when the visual viewport resizes. Browser check (simulated: a 127 px scroll area in a 412 px high window): the 48 px field ends at 40 to 88 inside 0 to 127, fully visible. Not run on a phone with a real keyboard.
+- **D31-6:** `.cfg-hublink` wraps (`white-space:normal`, `max-width:100%`). Measured at text 1.3: 360 px link 16 to 344, 74 px high (two lines); 412 px link 16 to 397; no sideways scroll. (Before: ends at 453 px of 412.)
+- **D31-8:** under `@media (pointer:coarse)`: `.modal table td .text-btn` 48 × 48 minimum, `.fbk-sheet textarea` 48 px. The browser here has no touch pointer, so the rule was injected without the media query: the Correct button in the folio modal measured 48 × 48 and the modal did not scroll sideways at 800 px; a Move button (split stay only) was not opened. The textarea was not measured.
+
+**Tests:** `sync-zz-fix9.mjs` source tests for the four rules (no hex colour in the new CSS) and the pure `shouldCentre`.
+
+## Checks
+
+Run through the lock (label fix9), temp on E:, pushed before the long runs:
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm run build` | OK (5,283 KB) |
+| `npm test` (8 processes) | **3937/3937** (+30 `[FIX9]`-era tests over the base; the file `sync-zz-fix9.mjs` holds 18) |
+| themes check / catalogue check | up to date / up to date (128 reports) |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings, 0 errors |
+| `node tools/migrations-lock.mjs` | in step, 264 migrations (none added) |
+| Integration: Fix9FreeNight 3, Sf2bEstimate 12, Sf3CompStay 9, F8Tests2Split 9, F8dSplitMoney 6 | 39/39 |
+| Groups (whole project; the SQL change reaches `SqlGroupStore`) | 59/59 |
+| `git diff --shortstat 27b102eb HEAD` and `--ignore-cr-at-eol` | equal |
+
+Server projects not run: Billing, Stays, Invoices, Reporting (no code of theirs changed).
+
+## Not verified / found, not fixed
+- No emulator or tablet. Screens measured in the browser at 360, 412 and 800 px (text 1.0 and 1.3 for the link only); 915 × 412 only for the keyboard simulation, not the paper entry itself.
+- Server D31-3: tests run only against the new SQL.
+- Found, not fixed: the server's `GroupEstimate.Exposure` counts nothing for plan money on free nights of group members (the member estimate never counted plans: unchanged); the hall sheets' tick boxes inside a `.form` were 48 px high like Split bill's and are now 24 px (not opened).
