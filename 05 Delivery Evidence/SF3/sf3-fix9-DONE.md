@@ -68,3 +68,47 @@ Server projects not run: Billing, Stays, Invoices, Reporting (no code of theirs 
 - No emulator or tablet. Screens measured in the browser at 360, 412 and 800 px (text 1.0 and 1.3 for the link only); 915 × 412 only for the keyboard simulation, not the paper entry itself.
 - Server D31-3: tests run only against the new SQL.
 - Found, not fixed: the server's `GroupEstimate.Exposure` counts nothing for plan money on free nights of group members (the member estimate never counted plans: unchanged); the hall sheets' tick boxes inside a `.form` were 48 px high like Split bill's and are now 24 px (not opened).
+
+---
+
+## Audit corrections A, B, C and D32-1 (second part of round 9)
+
+### A (HIGH): stopping a free stay is checked against the company limit
+**Wrong:** after D31-3 a free stay adds 0 to the company folio, so opening the folio passes; stopping the free stay then raised the exposure to the full rate with no refusal. Server: `StayComplimentaryService.ApplyAsync` took the guard's "before" figure after inserting the revoke record, so before = after. App: `sfAfterCommand` skipped the check because a revoke with no posted free night adds no line on B.
+**Changed:** server: `d7` (the guard's "before") is taken at the top of `ApplyAsync`, before `InsertRecordAsync`, for a revoke only (a set can only lower the exposure). App: `handlers/folio-split.ts` `sfAfterCommand` runs the company-limit check when the stay's complimentary log gained a `revoke` record (direct, or through its approval), `revoked` in the skip condition. Same rule as today: refused, no override, nothing saved (the transaction / the draft state is dropped), an approval stays pending, a change that does not raise the exposure passes.
+**Tests (both sides):** limit Rs 1,000, 3 free nights not posted: the revoke is refused by Manager and Owner with "this split folio needs ₹9,450", no record added; the same with one free night already posted; a revoke within the limit passes; a revoke through an approval is refused when the approver decides it and the approval stays Pending (server: status Pending, app: the state passed in is untouched). Server: `Fix9FreeNightEstimateTests.AuditA_*` (3, over HTTP on SQL Server).
+**Unsplit company stay, reported, not changed:** neither side checks a revoke on a stay that belongs to a company but has no company folio, and neither side checks a rate increase there either (`STAY_RATE_CHANGE` / `StayRateCommands` use only the split-folio guard), so by your instruction I did not invent a rule. A test documents it: with the limit dropped after booking, the revoke and a rate increase both pass.
+
+### B (MEDIUM): the choice survives the execution of the move
+**Wrong:** `sfMoveRequestText` needed `isCompNight`, but executing the move reverses that line, so an executed "Keep the night free" read "Move a charge to folio B · ₹2,500" with no choice.
+**Changed:** `folio-move-text.ts`: a free-night move is recognised by `meta.compChoice`, or by a Rs 0 line with a memo (a reversed line keeps its memo); the value comes from that memo, or from the approval's own amount when no line is loaded (a free night's approval carries its memo). An executed "charge" is worded from what was really posted (the line that names the original, plus its rest line), so a cap lowered later does not change the words; a pending or rejected one from the cap in force now. With no booking loaded the choice is still shown.
+**Tests:** both choices × with and without a cap × pending, executed, rejected (the same words in all three states, the executed charge matches the posted amounts); the cap lowered after execution leaves the words unchanged; no booking loaded.
+
+### C: two missing tests
+- Server group estimate (`SqlGroupStore`) with a free member night: `GroupsSqlTests.Member_estimate_counts_no_room_money_for_a_night_that_will_post_free` (an approved record inserted for HCC-1044's stay: its estimate falls, its posted net and the other member's estimate are unchanged to the paisa).
+- D31-2 with one night charged to the company and the later nights not posted yet: covered = the 2 later nights (₹6,000), the charged night not counted.
+
+### D32-1: the "Make complimentary" box and the stop dialog
+**Wrong:** the box counted every night from today to departure whatever "Applies from" said (HCC-1047, "Next day onward": box 2 nights / ₹4,000; after the approval the folio says 1 night). "Stop complimentary stay" showed the covered count and ignored "Applies from" too.
+**Changed:** new `domain/streams/comp-window.ts` (no import circle: it needs `stay-rate.ts`, which imports `comp-stay.ts`): `csWindow` (a stay that has not arrived starts at its arrival whatever the scope says; nights on a closed day do not count), `csSetPlanOf`, `csRevokePlanOf`. `csCheck` (`handlers/comp-stay.ts`, so the command and its approval) and the dialog (`features/folio/CompStay.tsx`) both call it. The stop dialog now says "Nights charged again: N · ₹X plus GST at the agreed rate": the nights of the chosen window that are free now (a posted Rs 0 night, or a night the record still covers that has no charged line). `csCoveredNights` has ONE meaning now: every night that is posted free (at its memo) or covered by the record and not posted yet (at the agreed rate), never a charged night; the old "posted free nights only once one is posted" switch is gone (it gave 2, 1, 2 across the first night audit). No existing test or decision wanted the posted-only count: the one test of it (`stream-sf3-compstay` screens F1) asserts the "nothing posted" case, which is unchanged. The note's suffix "posted by the night audit" now shows while any covered night is still unposted.
+**Tests:** for each of the three "Applies from" choices, in house (tonight posted and not posted; fixture stay HCC-1047) and not yet arrived: the box's number and value before saving equal the folio note after the approval; for stopping: the nights announced equal the drop in the covered count (the nights charged again); the HCC-1047 "Next day onward" case (1 night, tonight charged at the agreed rate); the 2, 2, 2 case; a source test that the dialog and the command use the shared helper. Not run: HCC-1046 on the real fixture with a company-charged night (covered by the D31-2 tests).
+
+### Checks (this part)
+Through the lock, temp on E:, pushed before the runs (the full `npm test` was not repeated, as agreed: the gate runs it):
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm run build` | OK (5,284 KB) |
+| prototype test files touched or near them (fix9, fix6-8 paper files, sf3-compstay x2, sf2b move / cap / meals20 / twoco / grpsplit, f8e-r8, fit-folios-appr, mobile-admin) | 220/220 |
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings |
+| `node tools/migrations-lock.mjs` | in step (no migration) |
+| Stays | 116/116 |
+| Billing | 181/181 (incl. StayComplimentary 23) |
+| Integration: Fix9FreeNight 6, Sf3CompStay 9, Sf2bEstimate 12, F8Tests2Split 9 | 36/36 |
+| Groups (whole project, 1 new) | 60/60 |
+
+### Open (listed, not changed, as asked)
+- A move with a discount shows the approver the sum of the absolute amounts (Rs 1,000 with Rs 100 off shows Rs 1,100; net is Rs 900). Older than this round.
+- "Charge the company" beyond the limit: the app refuses it, the server skips the check. Older than this round.
+- Unsplit company stay: no limit check on a revoke or a rate increase on either side (see A).
