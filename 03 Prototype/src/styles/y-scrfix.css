@@ -60,3 +60,5 @@
 }
 /* FIX10: paper form: the focus ring (3 px, 3 px out) no longer covers the bottom of the field's label */
 .paper-f{gap:8px}
+/* D32-5: a list footer with "Show more" AND a note: the note keeps room for its own "More" button (the row count text wraps instead) */
+@media screen and (max-width:899.98px){.app-shell .fit-panel-foot>.show-more{flex:0 1 auto;min-width:0}.app-shell .fit-panel-foot>.show-more~.fit-note{flex:1 0 120px}}
