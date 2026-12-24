@@ -46,10 +46,10 @@ internal static partial class P2A
     public static partial Regex FoodRx();
 
     /// <summary>Room-wise column of a charge: tariff / extra / other (meal plan lines, discounts, corrections) / null (food, laundry and other services are not room charges).</summary>
-    public static string? RoomColumn(string kind, string label)
+    public static string? RoomColumn(string kind, string label, bool roundOff = false)
     {
         if (kind == "room") return "tariff";
-        if (kind == "correction" && Hcc.Domain.Invoices.PaperInvoiceRules.IsRoundOffLabel(label)) return null; // DEC-332: the paper round-off line is no room charge of any column
+        if (roundOff) return null; // DEC-332: the paper round-off line is no room charge of any column
         if (kind is "discount" or "correction") return "other";
         if (ExtraRx().IsMatch(label)) return "extra";
         return MealRx().IsMatch(label) ? "other" : null;

@@ -195,7 +195,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
         }
         if (figures.Balance.Value == 0) return $" · folio settled at HCC's figure: no round-off line (paper differs by {Rules.Money(r)})";
         if (figures.Balance.Value != -r) throw Rules.Refuse(HccErrorCode.VALIDATION, Rules.RoundSettle, $"{Rules.RoundSettleText} Paper {Rules.Money(paperTotal)}, folio {Rules.Money(hccTotal)}, received {Rules.Money(hccTotal - figures.Balance.Value)}.");
-        var line = new NewCharge(folioId, ChargeKind.Correction, date, $"{Rules.RoundOffLabel} {no}", new Paise(r), 0, Paise.Zero, null, null, ctx.PrincipalId, Now, ExplicitFolio: true);
+        var line = new NewCharge(folioId, ChargeKind.Correction, date, $"{Rules.RoundOffLabel} {no}", new Paise(r), 0, Paise.Zero, null, null, ctx.PrincipalId, Now, ExplicitFolio: true, RoundOff: true);
         var id = await billing.InsertChargeAsync(tx, line, c).ConfigureAwait(false);
         await tx.PublishAsync("ChargePosted", folioId, new { folioId, chargeId = id, kind = "correction", serviceDate = date, amountPaise = r, taxPaise = 0L }, c).ConfigureAwait(false);
         return $" · round-off {Rules.Money(r)} posted on the folio (no GST)";
@@ -206,7 +206,7 @@ public sealed class PaperInvoiceService(ICommandRunner runner, IAccessPolicy pol
     {
         var lines = await billing.LinesAsync(tx, folioId, c).ConfigureAwait(false);
         var reversed = lines.Where(l => l.ReversesChargeId is not null).Select(l => l.ReversesChargeId!.Value).ToHashSet();
-        foreach (var l in lines.Where(l => l.ReversesChargeId is null && l.Label == $"{Rules.RoundOffLabel} {no}" && !reversed.Contains(l.ChargeId)))
+        foreach (var l in lines.Where(l => l.RoundOff && l.ReversesChargeId is null && l.Label == $"{Rules.RoundOffLabel} {no}" && !reversed.Contains(l.ChargeId)))
         {
             var rev = new NewCharge(folioId, ChargeKind.Correction, businessDate, $"Reversal · {l.Label}", -l.Amount, 0, Paise.Zero, l.ChargeId, null, ctx.PrincipalId, Now, ExplicitFolio: true);
             var id = await billing.InsertChargeAsync(tx, rev, c).ConfigureAwait(false);

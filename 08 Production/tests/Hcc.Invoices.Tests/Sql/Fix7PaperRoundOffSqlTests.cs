@@ -143,8 +143,52 @@ public sealed class Fix7PaperRoundOffSqlTests
             Assert.Equal(amount, src.Entries.Where(e => e.MapKey == "line:adjustment").Sum(e => e.CreditPaise - e.DebitPaise));
             Assert.DoesNotContain(src.Entries, e => e.MapKey is "line:room" or "line:service" or "line:food");
         }
-        Assert.True(PaperInvoiceRules.IsRoundOffLabel($"{PaperInvoiceRules.RoundOffLabel} {No12}"));
-        Assert.True(PaperInvoiceRules.IsRoundOffLabel($"Reversal · {PaperInvoiceRules.RoundOffLabel} {No12}"));
-        Assert.False(PaperInvoiceRules.IsRoundOffLabel("Laundry service"));
+    }
+
+    // ── LEFTOVERS2 (fix7 recheck R7-5): the round-off line is found by its own mark (bill.charge_round_off, 4991), not by its words ──
+
+    [Fact]
+    public async Task A_typed_charge_with_the_round_off_words_is_an_ordinary_charge_on_the_folio_and_on_the_tax_invoice()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var st = await w.DepartedStayAsync("105", ac006: false, checkout: false, ct: Ct);
+        await w.H.Billing.PostChargeAsync(w.H.As(w.H.Reception), Hotel.Key(), new PostChargeRequest(st.FolioId, $"Laundry {PaperInvoiceRules.RoundOffLabel}", 10_000), Ct);
+        await w.H.PayAsync(st.FolioId, 11_800, "UPI", ct: Ct);
+        var f = new Folio(st.StayId, st.FolioId, 10_000, 1_800, 431_800);
+        await CheckoutPaperAsync(w, f, paper: false);
+        Assert.DoesNotContain((await w.H.BillingQueries.GetFolioAsync(w.H.As(w.H.Owner), st.FolioId, Ct)).Lines, l => l.RoundOff);
+        await w.IssueAsync(st.FolioId, ct: Ct);
+        Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.invoice_line l JOIN ivc.invoice i ON i.invoice_id = l.invoice_id WHERE i.source_id = {st.FolioId} AND l.description LIKE '%{PaperInvoiceRules.RoundOffLabel}%';", Ct));
+        Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM ivc.invoice WHERE source_id = {st.FolioId} AND total_paise = 431800;", Ct));
+    }
+
+    [Fact]
+    public async Task The_round_off_line_and_its_reversal_carry_the_mark_and_4991_marks_only_the_real_line_of_rows_that_were_already_there()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var f = await StayWithFractionAsync(w, 40);
+        await PayAsync(w, f, f.Laundry + f.LaundryTax - 40);
+        await CheckoutPaperAsync(w, f);
+        await Svc(w).EnterAsync(w.H.Ctx(w.H.Reception, PaperInvoiceService.OpEnter), Req(f, f.Total - 40, -40), Ct);
+        await Svc(w).RejectAsync(w.H.Ctx(w.H.Manager, PaperInvoiceService.OpReject), new RejectPaperInvoiceRequest(f.FolioId, "Typed from the wrong copy"), Ct);
+
+        async Task MarkedAsync()
+        {
+            var lines = (await w.H.BillingQueries.GetFolioAsync(w.H.As(w.H.Owner), f.FolioId, Ct)).Lines;
+            Assert.Equal([-40L, 40L], lines.Where(l => l.RoundOff).Select(l => l.AmountPaise));   // the line, then its reversal
+            Assert.Equal(1L, await w.H.LongAsync("SELECT COUNT(*) FROM bill.charge_round_off;", Ct));   // only the original is marked
+        }
+
+        await MarkedAsync();
+
+        // a database that had the line before 4991: the script marks it (and only it: not the reversal, not the room or laundry lines), and running it again changes nothing
+        await w.H.ScalarAsync("DROP TABLE bill.charge_round_off;", Ct);
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "database", "migrations"))) dir = dir.Parent;
+        var text = await File.ReadAllTextAsync(Path.Combine(dir!.FullName, "database", "migrations", "4991_charge_round_off.sql"), Ct);
+        for (var run = 0; run < 2; run++)
+            foreach (var batch in System.Text.RegularExpressions.Regex.Split(text, @"^\s*GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline).Where(x => x.Trim().Length > 0))
+                await w.H.ScalarAsync(batch, Ct);
+        await MarkedAsync();
     }
 }
