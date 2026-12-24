@@ -75,6 +75,7 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
             // Inventory: nights before the business date stay in the old room, the rest move (release + re-add through the allocator).
             var current = await store.RoomNightsAsync(tx, s.ReservationId, c).ConfigureAwait(false);
             var desired = current.Where(n => n.Night < bd).Concat(Range(to.RoomId, to.RoomTypeId, bd, s.Departure)).ToList();
+            await LockRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false);
             await ReplanAsync(tx, ctx.PropertyId, s.ReservationId, current, desired, c).ConfigureAwait(false);
 
             var rises = await WatchRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false); // FIX10
@@ -126,6 +127,7 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
 
             var current = await store.RoomNightsAsync(tx, s.ReservationId, c).ConfigureAwait(false);
             var desired = current.Concat(Range(room.RoomId, room.RoomTypeId, s.Departure, newDeparture)).ToList();
+            await LockRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false);
             await ReplanAsync(tx, ctx.PropertyId, s.ReservationId, current, desired, c).ConfigureAwait(false);
 
             if (rate.Change)
@@ -295,6 +297,14 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
         => credit is not null && rate.Change && rate.NewRatePaise > agreed
             ? await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, ctx.PropertyId, s.ReservationId, null, c).ConfigureAwait(false)
             : [];
+
+    /// <summary>The companies of a rate increase are locked BEFORE any night is written: a booking locks the company first and writes nights after (deadlock otherwise).</summary>
+    private async Task LockRiseAsync(ICommandTransaction tx, CommandContext ctx, StayChangeContext s, RateChoice rate, long agreed, CancellationToken c)
+    {
+        if (credit is null || !rate.Change || rate.NewRatePaise <= agreed) return;
+        foreach (var b in await credit.BilledAsync(tx, ctx.PropertyId, s.ReservationId, c).ConfigureAwait(false))
+            await credit.LockAsync(tx, ctx.PropertyId, b.CompanyId, c).ConfigureAwait(false);
+    }
 
     private async Task EnsureRiseAsync(ICommandTransaction tx, IReadOnlyList<Hcc.Application.Groups.CompanyWatch> rises, CancellationToken c)
     {

@@ -227,31 +227,38 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
     // master or not: a member's own share counts there); and the company of every open group master it belongs to (the master share). Rows come in company-id order (the lock order);
     // a company may appear twice (folio and master) and WatchAsync judges it once. A company that is both the member's own and the master's is listed once, as "group".
     private const string BilledSql = """
-        DECLARE @g TABLE(group_id BIGINT NOT NULL, company_id BIGINT NOT NULL);
-        INSERT @g(group_id, company_id)
-          SELECT g.group_id, g.company_id FROM grp.group_account g JOIN inv.reservation r ON r.reservation_id = @r AND r.property_id = g.property_id
+        DECLARE @ids TABLE(reservation_id BIGINT PRIMARY KEY);
+        INSERT @ids(reservation_id) SELECT DISTINCT CAST(value AS BIGINT) FROM STRING_SPLIT(@r, ',');
+        DECLARE @g TABLE(reservation_id BIGINT NOT NULL, group_id BIGINT NOT NULL, company_id BIGINT NOT NULL);
+        INSERT @g(reservation_id, group_id, company_id)
+          SELECT r.reservation_id, g.group_id, g.company_id FROM @ids i JOIN inv.reservation r ON r.reservation_id = i.reservation_id
+            JOIN grp.group_account g ON g.property_id = r.property_id
            WHERE g.property_id = @p AND g.status = 'Open' AND g.company_id IS NOT NULL
              AND ((g.group_block_id IS NOT NULL AND g.group_block_id = r.group_block_id)
                   OR EXISTS (SELECT 1 FROM grp.member m WHERE m.group_id = g.group_id AND m.reservation_id = r.reservation_id));
         SELECT company_id, kind, subject_id FROM (
             SELECT f.payer_company_id AS company_id, 'stay' AS kind, f.reservation_id AS subject_id
-              FROM bill.folio f JOIN inv.reservation r ON r.reservation_id = f.reservation_id
-             WHERE r.reservation_id = @r AND r.property_id = @p AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL
+              FROM @ids i JOIN inv.reservation r ON r.reservation_id = i.reservation_id JOIN bill.folio f ON f.reservation_id = r.reservation_id
+             WHERE r.property_id = @p AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL
             UNION
-            SELECT r.company_id, 'stay', r.reservation_id FROM inv.reservation r
-             WHERE r.reservation_id = @r AND r.property_id = @p AND r.company_id IS NOT NULL
+            SELECT r.company_id, 'stay', r.reservation_id FROM @ids i JOIN inv.reservation r ON r.reservation_id = i.reservation_id
+             WHERE r.property_id = @p AND r.company_id IS NOT NULL
                AND NOT EXISTS (SELECT 1 FROM bill.folio o WHERE o.reservation_id = r.reservation_id AND o.payer_kind = 'company' AND o.removed_utc IS NULL)
-               AND NOT EXISTS (SELECT 1 FROM @g x WHERE x.company_id = r.company_id)
+               AND NOT EXISTS (SELECT 1 FROM @g x WHERE x.reservation_id = r.reservation_id AND x.company_id = r.company_id)
             UNION
             SELECT company_id, 'group', group_id FROM @g
-        ) t ORDER BY company_id, kind DESC;
+        ) t ORDER BY company_id, kind DESC, subject_id;
         """;
 
-    public async Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+    public Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+        => BilledManyAsync(tx, propertyId, [reservationId], ct);
+
+    public async Task<IReadOnlyList<BilledCompany>> BilledManyAsync(ICommandTransaction tx, int propertyId, IReadOnlyCollection<long> reservationIds, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(reservationIds);
         await using var cmd = Sql(tx).Command(BilledSql);
         P(cmd, "@p", SqlDbType.Int, propertyId);
-        P(cmd, "@r", SqlDbType.BigInt, reservationId);
+        P(cmd, "@r", SqlDbType.VarChar, string.Join(',', reservationIds));
         var rows = new List<BilledCompany>();
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await rd.ReadAsync(ct).ConfigureAwait(false)) rows.Add(new BilledCompany(rd.GetInt64(0), rd.GetString(1), rd.GetInt64(2)));

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.Data.SqlClient;
 using Hcc.Application.Stays;
 using Hcc.Contracts;
 using Hcc.Contracts.Billing;
@@ -64,21 +65,26 @@ public sealed class Dec335GroupRateTests
         => (await Wire.CommandAsync<CompanyResult>(staff.Owner, "SaveCompany", new SaveCompanyRequest(null, null, name, gstin, City: "Latur", CreditLimitPaise: 100_000_000), Ct)).CompanyId;
 
     /// <summary>Room 202, 24-26 Oct (two nights, none posted), a member of a company-billed group master, checked in, at Rs 3,000.</summary>
-    private static async Task<World> WorldAsync(HccServer s, string phone, bool ownCompany = false)
+    private static async Task<World> WorldAsync(HccServer s, string phone, bool ownCompany = false, bool billedToMaster = false, bool checkIn = true)
     {
         var staff = await EndToEndTests.SignInStaffAsync(s);
         var master = await CompanyAsync(staff, "Master Co (fictional)", "27AAFCD1234L1Z3");
-        long? own = ownCompany ? await CompanyAsync(staff, "Own Co (fictional)", "27AABCK5678M1Z9") : null;
+        long? own = ownCompany ? await CompanyAsync(staff, "Own Co (fictional)", "27AABCK5678M1Z9") : billedToMaster ? master : null;
         var room = await s.CountAsync("SELECT room_id FROM inv.room WHERE room_no = '202'", Ct);
         var quote = await Wire.CommandAsync<QuoteResult>(staff.Reception, "QuoteStay", new QuoteStayRequest("2026-10-24", "2026-10-26", 1, 0, room), Ct);
         var booking = await Wire.CommandAsync<ReservationResult>(staff.Reception, "CreateReservation",
             new CreateReservationRequest(quote.QuoteId, quote.Version, new GuestInput("Member Guest (fictional)", phone), room,
                 Company: own is null ? null : new CompanyInput("Own", null, own)), Ct);
-        var details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
-        await Wire.CommandAsync<RegisterGuestResult>(staff.Reception, "RegisterGuest", new RegisterGuestRequest(booking.ReservationId, details.Version,
-            new GuestDraftDto("Member Guest (fictional)", phone, Address: "8 Ganj Golai, Latur (fictional)", Nationality: "Indian", IdType: "Aadhaar", IdLast4: phone[^4..])), Ct);
-        details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
-        var stay = await Wire.CommandAsync<CheckInResult>(staff.Reception, "CheckIn", new CheckInRequest(booking.ReservationId, details.Version), Ct);
+        CheckInResult stay = null!;
+        if (checkIn)
+        {
+            var details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+            await Wire.CommandAsync<RegisterGuestResult>(staff.Reception, "RegisterGuest", new RegisterGuestRequest(booking.ReservationId, details.Version,
+                new GuestDraftDto("Member Guest (fictional)", phone, Address: "8 Ganj Golai, Latur (fictional)", Nationality: "Indian", IdType: "Aadhaar", IdLast4: phone[^4..])), Ct);
+            details = await Wire.GetAsync<ReservationDetails>(staff.Reception, $"/reservations/{booking.ReservationId}", Ct);
+            stay = await Wire.CommandAsync<CheckInResult>(staff.Reception, "CheckIn", new CheckInRequest(booking.ReservationId, details.Version), Ct);
+        }
+
         var group = await Wire.CommandAsync<GroupResult>(staff.Owner, "CreateGroup",
             new CreateGroupRequest("Marriage party (fictional)", null, "Organiser (fictional)", "Master Co (fictional)", "Accounts desk", CompanyId: master), Ct);
         var attached = await Wire.CommandAsync<GroupResult>(staff.Owner, "AttachGroupMember", new GroupMemberRequest(group.GroupId, group.Version, booking.ReservationId), Ct);
@@ -149,5 +155,69 @@ public sealed class Dec335GroupRateTests
         await w.LimitAsync(w.Master, 0);
         Assert.Equal(2 * (Rate + Step) * 105 / 100, await w.UsedAsync(own));
         await w.RiseIsJudgedAsync(own, Rate + (2 * Step), 2 * StepWithTax);
+    }
+
+    // ── audit of DEC-335 (F3, F7) ──
+
+    /// <summary>The member is billed to the master's company and pays nothing through the master for the room: the figure the company holds is then its "stay", not the group.</summary>
+    [Fact]
+    public async Task F3_a_higher_rate_is_judged_when_the_room_of_a_member_of_the_companys_own_master_is_routed_to_the_guest()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000324", billedToMaster: true);
+        await Wire.CommandAsync<GroupResult>(w.Staff.Owner, "SetGroupRouting", new SetGroupRoutingRequest(w.Group, w.GroupVersion, w.Booking.ReservationId, "room", "guest"), Ct);
+        Assert.Equal(2 * (Rate + 15_000), await w.UsedAsync(w.Master));
+        await w.RiseIsJudgedAsync(w.Master, Rate + Step, 2 * StepWithTax);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task F3_amending_the_dates_of_an_attached_member_is_judged_against_the_master_company(bool billedToMaster)
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000325", billedToMaster: billedToMaster, checkIn: false);
+        var limit = await w.UsedAsync(w.Master) + Rate + 15_000; // one night more
+        async Task<AmendReservationRequest> AmendAsync()
+        {
+            var d = await Wire.GetAsync<ReservationDetails>(w.Staff.Reception, $"/reservations/{w.Booking.ReservationId}", Ct);
+            var room = await s.CountAsync("SELECT room_id FROM inv.room WHERE room_no = '202'", Ct);
+            return new AmendReservationRequest(w.Booking.ReservationId, d.Version, "2026-10-24", "2026-10-27", room);
+        }
+
+        await w.LimitAsync(w.Master, limit - 1);
+        var over = await Wire.CommandFailsAsync(w.Staff.Owner, "AmendReservation", await AmendAsync(), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("CREDIT_LIMIT", ReasonOf(over));
+        await w.LimitAsync(w.Master, limit);
+        await Wire.CommandAsync<ReservationResult>(w.Staff.Owner, "AmendReservation", await AmendAsync(), Ct);
+        Assert.Equal(limit, await w.UsedAsync(w.Master));
+    }
+
+    /// <summary>
+    /// F7: a booking locks the company first and then writes nights; a move or extension must take the same order. While another transaction holds the company row, the waiting
+    /// extension must not yet have written the reservation's nights (else the two can deadlock).
+    /// </summary>
+    [Fact]
+    public async Task F7_an_extension_with_a_higher_rate_locks_the_company_before_it_writes_the_nights()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000326");
+        await using var holder = await s.Platform.Connections.OpenAsync(Ct);
+        await using var held = (SqlTransaction)await holder.BeginTransactionAsync(Ct);
+        await using (var lockCmd = new SqlCommand($"SELECT name FROM grp.company_account WITH (UPDLOCK, HOLDLOCK) WHERE company_id = {w.Master}", holder, held))
+            await lockCmd.ExecuteScalarAsync(Ct);
+
+        var extend = Wire.CommandAsync<ChangeStayDatesResult>(w.Staff.Owner, "ExtendStay",
+            new ExtendStayRequest(w.Stay.StayId, w.Stay.StayVersion, "2026-10-27", "Stays on", "change", Rate + Step), Ct);
+        for (var i = 0; i < 100 && await s.CountAsync("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id <> 0", Ct) == 0; i++)
+            await Task.Delay(100, Ct);
+        Assert.False(extend.IsCompleted, "the extension did not wait for the company");
+
+        // would raise error 1222 (lock request time out) when the waiting extension already holds the nights it wrote
+        var nights = await s.CountAsync($"SET LOCK_TIMEOUT 0; SELECT COUNT(*) FROM inv.reservation_night WITH (UPDLOCK) WHERE reservation_id = {w.Booking.ReservationId}; SET LOCK_TIMEOUT -1;", Ct);
+        Assert.Equal(2, nights);
+
+        await held.RollbackAsync(Ct);
+        await extend;
     }
 }

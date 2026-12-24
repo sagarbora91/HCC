@@ -48,33 +48,40 @@ public sealed class Fix9BlockMemberRevokeSqlTests
 
     private static async Task<long> TotalAsync(GroupWorld w, long companyId) => (await w.Credit.ExposureAsync(null, w.PropertyId, companyId, TestContext.Current.CancellationToken)).Total.Value;
 
-    private static Task<StayComplimentaryResult> RevokeAsync(GroupWorld w, StayComplimentaryService svc, string who = "owner") =>
-        svc.RevokeAsync(w.Ctx(who), new RevokeStayComplimentaryRequest(w.Res["HCC-1044"], "guest will pay from tonight"), TestContext.Current.CancellationToken).ContinueWith(t => t.Result.Value, TestContext.Current.CancellationToken);
+    private static async Task<StayComplimentaryResult> RevokeAsync(GroupWorld w, StayComplimentaryService svc, string who = "owner")
+        => (await svc.RevokeAsync(w.Ctx(who), new RevokeStayComplimentaryRequest(w.Res["HCC-1044"], "guest will pay from tonight"), TestContext.Current.CancellationToken)).Value;
 
     private static async Task<long> RecordsAsync(GroupWorld w) => await w.LongAsync($"SELECT COUNT(*) FROM gst.stay_complimentary WHERE reservation_id = {w.Res["HCC-1044"]};");
 
     [Fact]
-    public async Task Server_stopping_the_free_stay_of_a_block_member_raises_the_company_exposure_by_the_nights_charged_again_but_the_revoke_itself_is_not_checked_yet()
+    public async Task Server_stopping_the_free_stay_of_a_block_member_is_refused_beyond_the_block_company_limit_nothing_saved()
     {
-        // DEC-335: the master's figure counts the members' unposted nights, so a stop raises it. The server's revoke (StayComplimentaryService) checks only a reservation billed to a company itself, so
-        // it still passes for a block member; the prototype refuses it (D32-10). Open point of DEC-335: the service needs the group company's check.
+        // DEC-335 audit F3: the master's figure counts the members' unposted nights, so a stop raises it, and the server now checks it as the prototype does (D32-10).
+        // (Until then the server let it pass: it checked only a reservation billed to a company itself.)
         await using var w = await GroupWorld.CreateAsync();
         var (company, svc) = await FreeMemberAsync(w, 1_000);                                                 // limit Rs 10
         var before = await TotalAsync(w, company);
         var records = await RecordsAsync(w);
+        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, async () => await RevokeAsync(w, svc));
+        Assert.Contains("Credit limit exceeded for " + Co, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(before, await TotalAsync(w, company));
+        Assert.Equal(records, await RecordsAsync(w));
+        await w.Companies.SetLimitAsync(w.Ctx("owner"), new SetCompanyLimitRequest(company, before + 420_000)); // 24 and 25 Oct charged again: 2 x 2,100
         await RevokeAsync(w, svc);
-        Assert.Equal(before + 420_000, await TotalAsync(w, company));                                         // 24 and 25 Oct charged again: 2 x 2,100
-        Assert.Equal(records + 1, await RecordsAsync(w));
+        Assert.Equal(before + 420_000, await TotalAsync(w, company));
     }
 
     [Fact]
-    public async Task Server_through_an_approval_the_stop_of_a_block_member_passes_too_and_a_group_not_billed_to_a_company_is_untouched()
+    public async Task Server_through_an_approval_the_stop_of_a_block_member_is_refused_too_and_a_group_not_billed_to_a_company_is_untouched()
     {
         await using var w = await GroupWorld.CreateAsync();
         var (company, svc) = await FreeMemberAsync(w, 1_000);
         var req = await RevokeAsync(w, svc, "reception");                                                     // Reception only asks
         Assert.True(req.ApprovalId > 0);
         var before = await TotalAsync(w, company);
+        await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => Decide(w, svc, req.ApprovalId));
+        Assert.Equal(before, await TotalAsync(w, company));
+        await w.Companies.SetLimitAsync(w.Ctx("owner"), new SetCompanyLimitRequest(company, before + 420_000));
         await Decide(w, svc, req.ApprovalId);
         Assert.Equal(before + 420_000, await TotalAsync(w, company));
         Assert.Equal(2L, await RecordsAsync(w));

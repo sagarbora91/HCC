@@ -146,6 +146,11 @@ public sealed class ReservationService(IReservationStore reservations, IInventor
             var reasons = AvailabilityRules.Exclusion(snap, holds, room, a, d, x.Adults + x.Children, x.ReservationId, x.GroupBlockId);
             if (reasons.Count > 0) throw InventoryErrors.NotAvailable("Target room is unavailable for the requested stay.", reasons);
             var company = request.Company is null ? x.Company : ToCompany(request.Company);
+            // DEC-335: the nights can sit with a group master or another company too; companies with a lower id than the booking's own are locked first (company-id order)
+            var ownId = request.Company is null ? x.Company?.CompanyId : request.Company.CompanyId;
+            if (credit is not null)
+                foreach (var b in (await credit.BilledAsync(tx, context.PropertyId, x.ReservationId, c).ConfigureAwait(false)).Where(b => ownId is null || b.CompanyId < ownId))
+                    await credit.LockAsync(tx, context.PropertyId, b.CompanyId, c).ConfigureAwait(false);
             var account = request.Company is null
                 ? x.Company?.CompanyId is { } kept ? await LockAccountAsync(tx, context.PropertyId, kept, c).ConfigureAwait(false) : null
                 : await AccountAsync(tx, context.PropertyId, request.Company, c).ConfigureAwait(false);
@@ -176,9 +181,11 @@ public sealed class ReservationService(IReservationStore reservations, IInventor
 
             var notes = overrideNote is null ? x.Notes : JoinNotes(x.Notes, overrideNote);
             var before = account is null ? null : await credit!.ExposureAsync(tx, context.PropertyId, account.CompanyId, c).ConfigureAwait(false);
+            var others = credit is null ? [] : await CompanyCreditCheck.WatchAsync(credit, tx, context.PropertyId, x.ReservationId, account is null ? null : [account.CompanyId], c).ConfigureAwait(false);
             var saved = await reservations.ChangeAsync(tx, context.PropertyId, x,
                 new ReservationChange(new StayAllocation(room.RoomId, room.RoomTypeId, a, d, x.GroupBlockId), rate, quoteId, nights, notes, company), c).ConfigureAwait(false);
             if (account is not null) await CompanyCreditCheck.ChangeAsync(credit!, tx, account, before!, "stay", x.ReservationId, "booking", c).ConfigureAwait(false);
+            if (others.Count > 0) await CompanyCreditCheck.EnsureWatchedAsync(credit!, tx, others, "booking", c).ConfigureAwait(false);
             if (quoteId is { } usedQuote) await inventory.MarkQuoteUsedAsync(tx, usedQuote, x.ReservationId, c).ConfigureAwait(false);
 
             var oldRoom = snap.Rooms.FirstOrDefault(r => r.RoomId == x.RoomId)?.RoomNo ?? x.RoomId.ToString(CultureInfo.InvariantCulture);

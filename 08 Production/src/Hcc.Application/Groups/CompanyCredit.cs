@@ -74,6 +74,9 @@ public interface ICompanyCreditStore
 
     /// <summary>FIX10: <see cref="ICompanyCreditGuard.BilledAsync"/>; the same three ways <c>FactsSql</c> counts a reservation.</summary>
     Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default);
+
+    /// <summary>DEC-335: <see cref="ICompanyCreditGuard.BilledManyAsync"/>, one query for all the reservations.</summary>
+    Task<IReadOnlyList<BilledCompany>> BilledManyAsync(ICommandTransaction tx, int propertyId, IReadOnlyCollection<long> reservationIds, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -93,6 +96,10 @@ public interface ICompanyCreditGuard
 
     /// <summary>FIX10: every company whose exposure holds this reservation, in company-id order (the lock order of <c>CompanyFolioPostingGuard</c>). Test doubles that bill nothing keep the empty list.</summary>
     Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<BilledCompany>>([]);
+
+    /// <summary>DEC-335: <see cref="BilledAsync"/> for several reservations (a group rule change), in company-id order.</summary>
+    Task<IReadOnlyList<BilledCompany>> BilledManyAsync(ICommandTransaction tx, int propertyId, IReadOnlyCollection<long> reservationIds, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<BilledCompany>>([]);
 }
 
@@ -124,6 +131,9 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
 
     public Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
         => store.BilledAsync(tx, propertyId, reservationId, ct);
+
+    public Task<IReadOnlyList<BilledCompany>> BilledManyAsync(ICommandTransaction tx, int propertyId, IReadOnlyCollection<long> reservationIds, CancellationToken ct = default)
+        => store.BilledManyAsync(tx, propertyId, reservationIds, ct);
 
     private async Task<CompanyExposure> ComputeAsync(ICommandTransaction? tx, int propertyId, CompanyCreditFacts f, CancellationToken ct)
     {
@@ -174,7 +184,7 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
                 var toMaster = lm.MasterShare - routed + split.Master;
                 if (ours) committed += toMaster;
                 if (!row.ToGuest) continue;
-                if (ours) memberMaster[row.ReservationId] = routed + toMaster;
+                if (ours) memberMaster[row.ReservationId] = lm.MasterShare - lm.Transferred; // what is still in the folio balance (audit F1)
                 var total = all.Aggregate(split.Total, (a, l) => a + l.Amount + l.Tax);
                 var own = total - lm.MasterShare - split.Master - GuestPaid(snapshot, row.ReservationId);
                 if (own < Paise.Zero) own = Paise.Zero;
@@ -351,14 +361,24 @@ public static class CompanyCreditCheck
     public static async Task<IReadOnlyList<CompanyWatch>> WatchAsync(ICompanyCreditGuard guard, ICommandTransaction tx, int propertyId, long reservationId, IReadOnlyCollection<long>? except, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(guard);
-        var watches = new List<CompanyWatch>();
-        foreach (var b in await guard.BilledAsync(tx, propertyId, reservationId, ct).ConfigureAwait(false))
-        {
-            if (except?.Contains(b.CompanyId) == true || watches.Any(w => w.Company.CompanyId == b.CompanyId)) continue;
-            var co = await guard.LockAsync(tx, propertyId, b.CompanyId, ct).ConfigureAwait(false);
-            watches.Add(new CompanyWatch(co, await guard.ExposureAsync(tx, propertyId, b.CompanyId, ct).ConfigureAwait(false), b.Kind, b.SubjectId));
-        }
+        return await WatchBilledAsync(guard, tx, propertyId, await guard.BilledAsync(tx, propertyId, reservationId, ct).ConfigureAwait(false), except, ct).ConfigureAwait(false);
+    }
 
+    /// <summary>
+    /// DEC-335: <see cref="WatchAsync"/> for companies already listed (a group command: the master's company and the own companies of the affected members). Every company is
+    /// locked before the first exposure is read, in company-id order, and watched once.
+    /// </summary>
+    public static async Task<IReadOnlyList<CompanyWatch>> WatchBilledAsync(ICompanyCreditGuard guard, ICommandTransaction tx, int propertyId, IReadOnlyCollection<BilledCompany> billed,
+        IReadOnlyCollection<long>? except, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        ArgumentNullException.ThrowIfNull(billed);
+        var locked = new List<(CompanyRow Company, BilledCompany Billed)>();
+        foreach (var b in billed.Where(b => except?.Contains(b.CompanyId) != true).DistinctBy(b => b.CompanyId).OrderBy(b => b.CompanyId))
+            locked.Add((await guard.LockAsync(tx, propertyId, b.CompanyId, ct).ConfigureAwait(false), b));
+        var watches = new List<CompanyWatch>();
+        foreach (var (co, b) in locked)
+            watches.Add(new CompanyWatch(co, await guard.ExposureAsync(tx, propertyId, b.CompanyId, ct).ConfigureAwait(false), b.Kind, b.SubjectId));
         return watches;
     }
 

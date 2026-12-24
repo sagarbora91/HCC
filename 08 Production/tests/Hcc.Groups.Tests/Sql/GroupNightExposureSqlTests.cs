@@ -253,4 +253,87 @@ public sealed class GroupNightExposureSqlTests : IAsyncLifetime
         return new StayComplimentaryService(_w.Platform.Commands, _w.Policy, _w.BillingStore, comp, new ComplimentaryNightPosting(comp, _w.BillingStore, gst), new GstRateResolver(gst), _w.Clock, gst,
             split: _w.SplitStore, credit: _w.Credit);
     }
+
+    // ── audit of DEC-335 ──
+
+    /// <summary>F1: a master share already moved off the guest folio (TransferGroupMember) is not in the folio balance, so a company credit of that folio may not take it out of "used".</summary>
+    [Fact]
+    public async Task F1_a_company_credit_after_a_transfer_takes_only_the_untransferred_master_share_out_of_used()
+    {
+        var id = await CompanyAsync(50_000_000);
+        var group = await GroupAsync(id);
+        await LinkAsync("HCC-1044", id);
+        await _w.CreditGroups.TransferAsync(_w.Ctx("reception"), new TransferGroupMemberRequest(group, _w.Res["HCC-1044"]), Ct); // 23 Oct: Rs 2,100 moved to the master
+        await _w.CreditBilling.PostChargeAsync(_w.Caller("reception"), Key(), new PostChargeRequest(_w.Folio["HCC-1044"], "Laundry · shirts", 500_000, "laundry"), Ct);
+        var total = await TotalAsync(id);
+        var balance = (await _w.Folios.GetFolioAsync(_w.Caller("owner"), _w.Folio["HCC-1044"])).Totals.BalancePaise;
+        Assert.Equal(390_000L, balance);                                                     // 2,100 + 5,900 - 2,000 paid - 2,100 transferred
+        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(id, total - 1), Ct);
+        await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => CompanyCreditAsync("HCC-1044", balance));
+        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(id, total), Ct);
+        Assert.Equal("PendingApproval", (await CompanyCreditAsync("HCC-1044", balance)).Outcome);
+    }
+
+    /// <summary>F2: nights that come back from the master to a member's own company are held to that company's limit.</summary>
+    [Theory]
+    [InlineData("HCC-1044")]
+    [InlineData(null)]
+    public async Task F2_a_rule_that_sends_the_room_back_to_the_guest_is_refused_beyond_the_members_own_company_limit(string? member)
+    {
+        var master = await CompanyAsync(50_000_000);
+        var own = await CompanyAsync(100_000, "Godavari Agro Inputs (fictional)");
+        var group = await GroupAsync(master);
+        await LinkAsync("HCC-1044", own);
+        Assert.Equal(0L, await TotalAsync(own));
+        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => SetRuleAsync(group, member, "room", "guest"));
+        Assert.Contains("Credit limit exceeded for Godavari Agro Inputs (fictional)", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0L, await TotalAsync(own));
+        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(own, 430_000), Ct); // 3 x 2,100 - 2,000 paid
+        await SetRuleAsync(group, member, "room", "guest");
+        Assert.Equal(430_000L, await TotalAsync(own));
+    }
+
+    [Fact]
+    public async Task F2_a_detach_that_gives_the_nights_back_to_the_members_own_company_is_refused_beyond_its_limit()
+    {
+        var master = await CompanyAsync(50_000_000);
+        var own = await CompanyAsync(50_000_000, "Godavari Agro Inputs (fictional)");
+        var group = await GroupAsync(master);
+        var stay = await OwnStayAsync(own, 200_000);
+        await _w.CreditGroups.AttachMemberAsync(_w.Ctx("reception"), new GroupMemberRequest(group, await _w.VersionAsync(group), stay), Ct);
+        Assert.Equal(0L, await TotalAsync(own));
+        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(own, 419_999), Ct);
+        await Expect.Fails(HccErrorCode.INVALID_TRANSITION, async () => await _w.CreditGroups.DetachMemberAsync(_w.Ctx("reception"), new GroupMemberRequest(group, await _w.VersionAsync(group), stay), Ct));
+        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(own, 420_000), Ct);
+        await _w.CreditGroups.DetachMemberAsync(_w.Ctx("reception"), new GroupMemberRequest(group, await _w.VersionAsync(group), stay), Ct);
+        Assert.Equal(420_000L, await TotalAsync(own));
+    }
+
+    [Fact]
+    public async Task F2_a_line_rerouted_to_the_guest_is_held_to_the_members_own_company_limit()
+    {
+        var master = await CompanyAsync(50_000_000);
+        var own = await CompanyAsync(50_000_000, "Godavari Agro Inputs (fictional)");
+        var group = await GroupAsync(master);
+        await LinkAsync("HCC-1044", own);
+        await _w.CreditGroups.ApplyRoutingAsync(_w.Ctx("reception"), new ApplyGroupRoutingRequest(group), Ct);
+        var night = await _w.LongAsync($"SELECT charge_id FROM bill.charge WHERE folio_id = {_w.Folio["HCC-1044"]} AND kind = 'room';");
+        await _w.CreditBilling.PostChargeAsync(_w.Caller("reception"), Key(), new PostChargeRequest(_w.Folio["HCC-1044"], "Laundry · shirts", 50_000, "laundry"), Ct);
+        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(own, 60_000), Ct); // 2,100 + 590 - 2,000 = 690 after the night comes back
+        await Expect.Fails(HccErrorCode.INVALID_TRANSITION, async () => await _w.CreditGroups.RerouteAsync(_w.Ctx("reception"),
+            new RerouteGroupChargeRequest(group, await _w.VersionAsync(group), night, "guest", "guest", "Guest pays this night"), Ct));
+    }
+
+    /// <summary>F4: a credit note, bill correction or paper round-off line has no reversed line: it must not break the company's figure.</summary>
+    [Theory]
+    [InlineData("InHouse")]
+    [InlineData("Departed")]
+    public async Task F4_a_correction_line_without_a_reversed_line_does_not_break_the_exposure(string status)
+    {
+        var id = await CompanyAsync(50_000_000);
+        await GroupAsync(id);
+        await _w.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, principal_id, posted_utc) VALUES ({_w.Folio["HCC-1044"]}, 'correction', '2026-10-23', N'Credit note CN-1', -10000, 500, -500, {_w.Users["owner"]}, '2026-10-23T20:00:00');");
+        await _w.ExecAsync($"UPDATE inv.reservation SET status = '{status}' WHERE reservation_id = {_w.Res["HCC-1044"]};");
+        Assert.Equal(status == "Departed" ? One : Two, await TotalAsync(id)); // the credit is the guest's; a departed member keeps only routed lines
+    }
 }
