@@ -256,6 +256,20 @@ public sealed class GroupNightExposureSqlTests : IAsyncLifetime
 
     // ── audit of DEC-335 ──
 
+    /// <summary>F6: a company that pays in advance (limit 0) with rooms already picked up cannot get a group master; the refusal says what to do.</summary>
+    [Fact]
+    public async Task F6_a_company_without_credit_is_told_to_create_the_group_master_before_the_rooms_and_take_the_deposit()
+    {
+        var id = await CompanyAsync(0);
+        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => CreateGroupAsync(id));
+        Assert.Contains("create the group master before the rooms are picked up, take the deposit, then pick up the rooms", ex.Message, StringComparison.Ordinal);
+        Assert.Equal("CREDIT_LIMIT", ex.Details!["reason"].GetString());
+
+        var limited = await CompanyAsync(1_000, "Godavari Agro Inputs (fictional)");
+        var other = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => CreateGroupAsync(limited));
+        Assert.DoesNotContain("deposit", other.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>F1: a master share already moved off the guest folio (TransferGroupMember) is not in the folio balance, so a company credit of that folio may not take it out of "used".</summary>
     [Fact]
     public async Task F1_a_company_credit_after_a_transfer_takes_only_the_untransferred_master_share_out_of_used()

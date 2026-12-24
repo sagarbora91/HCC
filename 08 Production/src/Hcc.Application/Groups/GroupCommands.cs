@@ -91,7 +91,18 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
                 await store.SetRuleAsync(tx, g.GroupId, null, category, target, ctx.PrincipalId, Now, c).ConfigureAwait(false);
             // DEC-335: from now on the master carries the block's agreed nights — refused when that takes the company beyond its limit
             if (company is not null)
-                await CompanyCreditCheck.ChangeAsync(credit!, tx, company, before!, "group", g.GroupId, $"group master {g.Code}", c).ConfigureAwait(false);
+            {
+                try
+                {
+                    await CompanyCreditCheck.ChangeAsync(credit!, tx, company, before!, "group", g.GroupId, $"group master {g.Code}", c).ConfigureAwait(false);
+                }
+                catch (HccException e) when (company.CreditLimitPaise == 0)
+                {
+                    // audit F6: a company that pays in advance has no credit; the order that works is master, deposit, rooms (the app has no group master, so this text is the server's alone)
+                    throw new HccException(e.Code, e.Message + " A company that pays in advance: create the group master before the rooms are picked up, take the deposit, then pick up the rooms. "
+                        + "For rooms already picked up the Owner raises the limit until the deposit is taken.", e.Details);
+                }
+            }
             var version = await store.TouchGroupAsync(tx, g.GroupId, c).ConfigureAwait(false);
             await tx.AuditAsync("GROUP_CREATED", Target(g.GroupId), $"{g.Code} · {details.Name} · bill to {details.BillingName}"
                 + (details.Gstin is null ? "" : " · GSTIN " + details.Gstin) + (company is null ? "" : $" · company account {company.Name} ({N(company.CompanyId)})")
