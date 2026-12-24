@@ -18,7 +18,7 @@ import {yldStayViolations} from '../../../domain/streams/yield';
 import {catCheckPlan} from '../../../domain/streams/catalogue';
 import {fdmSourceOf} from '../../../domain/streams/frontdesk-master';
 import {mstFail} from '../../../domain/streams/masters';
-import {grpCompany,grpExposure,grpBookingExposure,grpCreditRefusal} from '../../../domain/streams/groups';
+import {grpCompany,grpExposure,sfStayExposureFor,grpCreditRefusal} from '../../../domain/streams/groups';
 import type {GRPCompany} from '../../../domain/streams/groups';
 import {deskBook} from './desk'; // LF-DESK
 
@@ -28,7 +28,7 @@ import {deskBook} from './desk'; // LF-DESK
  */
 function creditCheck(k:Kit,c:GRPCompany,x:Booking,before:number){
   const after=grpExposure(k.s,c);if(after<=before)return;
-  const subject=grpBookingExposure(k.s,x),refusal=grpCreditRefusal(c,after-subject,subject,'booking');
+  const subject=sfStayExposureFor(k.s,x,c.id),refusal=grpCreditRefusal(c,after-subject,subject,'booking');
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 function accountOf(k:Kit,id:unknown):GRPCompany{const c=grpCompany(k.s,String(id??''));k.assert(c,'Company account not found.','NOT_FOUND');

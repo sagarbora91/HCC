@@ -17,7 +17,7 @@ import {fdmAllocate} from '../../../domain/streams/frontdesk-master';
 import {ppEnterInCheckout,ppFail,ppRoundOffAtCheckout} from './paper-invoice';
 import {ppCheckoutOpenOk,ppCheckoutOpenText} from '../../../domain/streams/paper-invoice'; // DEC-332 / DEC-334 // PAP lanes 1-2
 import {closingReopened} from '../../../domain/streams/closing';
-import {grpAccountOf,grpExposure,grpBookingExposure,grpCreditRefusal} from '../../../domain/streams/groups';
+import {grpAccountOf,grpExposure,sfStayExposureFor,grpCreditRefusal} from '../../../domain/streams/groups';
 
 /**
  * DEC-076 (audit A03a-05): company credit needs a booking billed to a company account, and the balance must fit beside everything else
@@ -26,7 +26,7 @@ import {grpAccountOf,grpExposure,grpBookingExposure,grpCreditRefusal} from '../.
 function companyCreditCheck(k:Kit,x:Booking,amount:number){
   const c=grpAccountOf(k.s,x);
   if(!c)k.fail('INVALID_TRANSITION','This booking is not billed to a company account. Link the booking to the company account before requesting company credit.');
-  const refusal=grpCreditRefusal(c!,grpExposure(k.s,c!)-grpBookingExposure(k.s,x),amount,'stay on company credit');
+  const refusal=grpCreditRefusal(c!,grpExposure(k.s,c!)-sfStayExposureFor(k.s,x,c!.id),amount,'stay on company credit');
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN · split folio in the folio commands (SF-CONTRACT §3, §4, §5, §6, §7). A single-folio stay takes none of these paths (I1).

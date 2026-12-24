@@ -137,6 +137,35 @@ export function register({test,M,assert}){
     assert.equal(M.grpSlice(n).overrides.length,0);assert.equal(M.grpCredit(n,co(n,'CO-2')).exposure,8800000+4*378000);
   });
 
+  // DEC-335 audit F5: HCC-1044 is in CO-1's bill-to-company block GB-1. Billed to CO-3 as well, CO-1 keeps the room and CO-3 gets only the rest.
+  test('[CREDIT] a block member billed to another company counts only its own share there (F5)',()=>{
+    let s=seed();
+    s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}); // ₹1,000 + 18 % = ₹1,180, the guest's side of the master
+    const before=M.grpCredit(s,co(s,'CO-1')).exposure;
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-3'});
+    // CO-1 keeps the room: 3 × ₹2,100 = ₹6,300 (the ₹2,000 paid is the guest's side). CO-3: ₹1,180 − ₹2,000 paid → nothing owed.
+    assert.equal(M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-1'),630000);
+    assert.equal(M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-3'),0);
+    assert.equal(M.grpCredit(s,co(s,'CO-1')).exposure,before-(630000+118000-200000)+630000);
+    s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}); // ₹2,360 of extras − ₹2,000 paid = ₹360 on CO-3
+    assert.equal(M.grpCredit(s,co(s,'CO-3')).exposure,36000);
+    // Company credit for the folio balance (₹2,100 + ₹2,360 − ₹2,000 = ₹2,460) is CO-3's: used elsewhere ₹0; refused one paisa under the balance, accepted at it.
+    const low=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-3',limit:245999});
+    assert.match(fails(()=>execute(low,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'})).message,/already used by other business ₹0, headroom ₹2,459\.99; this stay on company credit needs ₹2,460\./);
+    const at=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-3',limit:246000});
+    assert.equal(execute(at,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'}).approvals.at(-1).amount,246000);
+  });
+
+  // DEC-335 audit F1 in the app: the app has no group master transfer, so room and laundry both stay in the figure and the credit is refused.
+  test('[CREDIT] a member billed to the block company: room and laundry both count against its limit (F1)',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-1'});
+    s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000});
+    const used=M.grpCredit(s,co(s,'CO-1')).exposure-M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-1'),balance=totals(bk(s,'HCC-1044')).balance;
+    const low=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:used+balance-1});
+    assert.match(fails(()=>execute(low,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'})).message,/Credit limit exceeded for Deccan Pharma/);
+  });
+
   test('[CREDIT] refusal text matches the server (CompanyCreditRules.Message)',()=>{
     const c={name:'Deccan Pharma',creditLimit:440000};
     assert.equal(M.grpCreditRefusal(c,430000,10000,'stay on company credit'),undefined); // exactly the limit passes

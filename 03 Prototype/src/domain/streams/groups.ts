@@ -200,7 +200,27 @@ export function sfStayExposureFor(s:State,b:Booking,companyId:string){
   const blockCo=sfIsSplit(b)?sfBlockCompanyOf(s,b):undefined;
   if(blockCo)return (blockCo===companyId?sfFolioExposure(s,b,SF_PRIMARY):0)+cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
   if(cfs.length)return cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
+  // DEC-335 (audit F5): a member of a bill-to-company block who is billed to ANOTHER company is shared out as the server routes by default: the room (lines, discounts,
+  // tax, agreed nights) to the block company's group master; the rest, less what the guest paid, to the member's own company
+  const master=sfBlockCompanyOf(s,b),ownCo=b.company?.account;
+  if(master&&ownCo&&ownCo!==master){
+    if(companyId!==master&&companyId!==ownCo)return 0;
+    const room=grpRoomShare(s,b);
+    return companyId===master?room:Math.max(0,grpBookingExposure(s,{...b,receipts:[]})-room-totals(b).paid);
+  }
   return grpBookingExposure(s,b);
+}
+/** Room money of a live stay with GST: posted room and discount lines (and their reversals), plus the agreed room nights not yet posted. */
+function grpRoomShare(s:State,b:Booking){
+  if(!GRP_ACTIVE.includes(b.status))return 0;
+  const roomIds=new Set(b.lines.filter(l=>l.kind==='room'||l.kind==='discount').map(l=>l.id));
+  const t=totals({...b,lines:b.lines.filter(l=>roomIds.has(l.id)||(l.reversalOf!==undefined&&roomIds.has(l.reversalOf)))});
+  let money=t.net+t.tax;
+  if(b.status!=='Departed')for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)&&!csNightOn(b,d)){
+    const pl=catPlanNightLine(s,b,d);
+    money+=b.rate+gstLineTax(b.rate,pl?.planBundled?pl.taxBps:gstForRoomNight(s,d,b.rate).bps);
+  }
+  return Math.max(0,money);
 }
 // F8-SF-DOMAIN end
 /** Bookings billed to a company account (DEC-076: an explicit link, as on the server): members of its bill-to-company blocks plus
@@ -224,14 +244,15 @@ export function grpAccountOf(s:State,b:Booking):GRPCompany|undefined{
 export const grpPaid=(s:State,c:GRPCompany)=>(grpSlice(s).payments??[]).filter(p=>p.company===c.id).reduce((a,p)=>a+p.amount+(p.tds??0),0); // ACC-2 tds: TDS deducted settles too (A9)
 /** Company-credit receivable: opening outstanding + company credit given at checkout on its bookings − payments received (never below 0). */
 export function grpReceivable(s:State,c:GRPCompany){
-  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>r.kind==='company-credit'&&(!sfIsSplit(b)||sfReceiptCompanyOf(s,b,r)===c.id||!sfCompanyFolios(b).length)).reduce((x,r)=>x+r.amount,0),0); // SF2B-TWOCO: on a split stay with company folios only the receipts of THIS company's folio
+  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>r.kind==='company-credit'&&(b.folios?.length||(grpAccountOf(s,b)?.id??c.id)===c.id)&&(!sfIsSplit(b)||sfReceiptCompanyOf(s,b,r)===c.id||!sfCompanyFolios(b).length)).reduce((x,r)=>x+r.amount,0),0); // SF2B-TWOCO: on a split stay with company folios only the receipts of THIS company's folio
   return Math.max(0,c.openingOutstanding+credit-grpPaid(s,c));
 }
 /**
  * DEC-076 exposure (paise), the prototype's figure: the receivable (opening outstanding + company credit − payments) plus every live
  * booking billed to the company (Held, Confirmed, In house: posted + agreed unposted nights + GST − what the guest paid; grpBookingExposure).
  * A departed stay counts only through the company credit it left.
- * The server counts the unposted nights of group members too (DEC-335), but only the share its charge routing sends to the group master; this model has no routing and counts the whole member stay.
+ * The server counts the unposted nights of group members too (DEC-335), but only the share its charge routing sends to the group master; this model has no routing and counts the whole
+ * member stay for the block company (a member billed to another company is shared out in sfStayExposureFor).
  */
 export function grpExposure(s:State,c:GRPCompany){
   return grpReceivable(s,c)+grpCompanyBookings(s,c).filter(b=>b.status!=='Departed').reduce((a,b)=>a+sfStayExposureFor(s,b,c.id),0); // F8-SF-DOMAIN: per company folio
