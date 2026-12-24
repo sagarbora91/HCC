@@ -184,6 +184,40 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
         return new CompanyCreditFacts(businessDate, credits, payments, stays, groups);
     }
 
+    // FIX10: the companies that carry one reservation, by the rules of FactsSql above: its live company folios; else its own company, unless the master it belongs to is billed to
+    // that same company; and the company of the open master it is a member of.
+    private const string BilledSql = """
+        DECLARE @g TABLE(group_id BIGINT NOT NULL, company_id BIGINT NOT NULL);
+        INSERT @g(group_id, company_id)
+          SELECT g.group_id, g.company_id FROM grp.group_account g JOIN inv.reservation r ON r.reservation_id = @r AND r.property_id = g.property_id
+           WHERE g.property_id = @p AND g.status = 'Open' AND g.company_id IS NOT NULL
+             AND ((g.group_block_id IS NOT NULL AND g.group_block_id = r.group_block_id)
+                  OR EXISTS (SELECT 1 FROM grp.member m WHERE m.group_id = g.group_id AND m.reservation_id = r.reservation_id));
+        SELECT company_id, kind, subject_id FROM (
+            SELECT f.payer_company_id AS company_id, 'stay' AS kind, f.reservation_id AS subject_id
+              FROM bill.folio f JOIN inv.reservation r ON r.reservation_id = f.reservation_id
+             WHERE r.reservation_id = @r AND r.property_id = @p AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL
+            UNION
+            SELECT r.company_id, 'stay', r.reservation_id FROM inv.reservation r
+             WHERE r.reservation_id = @r AND r.property_id = @p AND r.company_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM bill.folio o WHERE o.reservation_id = r.reservation_id AND o.payer_kind = 'company' AND o.removed_utc IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM @g x WHERE x.company_id = r.company_id)
+            UNION
+            SELECT company_id, 'group', group_id FROM @g
+        ) t ORDER BY company_id, kind DESC;
+        """;
+
+    public async Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command(BilledSql);
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@r", SqlDbType.BigInt, reservationId);
+        var rows = new List<BilledCompany>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) rows.Add(new BilledCompany(rd.GetInt64(0), rd.GetString(1), rd.GetInt64(2)));
+        return rows;
+    }
+
     public async Task<long> InsertPaymentAsync(ICommandTransaction tx, NewCompanyPayment payment, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(payment);

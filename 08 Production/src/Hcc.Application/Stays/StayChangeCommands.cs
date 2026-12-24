@@ -36,7 +36,7 @@ public static class StayChangePermissions
 /// </summary>
 public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy policy, IStayChangeStore store, IInventoryAllocator allocator,
     IStayNightPricer pricer, TimeProvider clock, IBusinessDayGuard? days = null, IStayRateStore? rates = null,
-    Hcc.Application.Configuration.ISettingsReader? settings = null)
+    Hcc.Application.Configuration.ISettingsReader? settings = null, Hcc.Application.Groups.ICompanyCreditGuard? credit = null)
 {
     public const string OpMoveRoom = "MoveRoom";
     public const string OpExtendStay = "ExtendStay";
@@ -77,7 +77,9 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
             var desired = current.Where(n => n.Night < bd).Concat(Range(to.RoomId, to.RoomTypeId, bd, s.Departure)).ToList();
             await ReplanAsync(tx, ctx.PropertyId, s.ReservationId, current, desired, c).ConfigureAwait(false);
 
+            var rises = await WatchRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false); // FIX10
             if (rate.Change) await RepriceAsync(tx, ctx.PropertyId, s.ReservationId, bd, s.Departure, posted, rate.NewRatePaise!.Value, c).ConfigureAwait(false);
+            await EnsureRiseAsync(tx, rises, c).ConfigureAwait(false);
             var version = await store.ApplyMoveAsync(tx, s, to, bd, rate.NewRatePaise, c).ConfigureAwait(false);
             await store.SetRoomHkAsync(tx, from.RoomId, RoomHk.Dirty, c).ConfigureAwait(false);
             var taskId = await store.InsertMoveTaskAsync(tx, ctx.PropertyId, from.RoomId, s.StayId, s.CurrentSegmentSeq,
@@ -126,7 +128,15 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
             var desired = current.Concat(Range(room.RoomId, room.RoomTypeId, s.Departure, newDeparture)).ToList();
             await ReplanAsync(tx, ctx.PropertyId, s.ReservationId, current, desired, c).ConfigureAwait(false);
 
-            if (rate.Change) await RepriceAsync(tx, ctx.PropertyId, s.ReservationId, bd, newDeparture, posted, rate.NewRatePaise!.Value, c).ConfigureAwait(false);
+            if (rate.Change)
+            {
+                // FIX10: only the rate increase is judged: the added nights are written at the agreed rate first, so the exposure read here already holds them.
+                if (credit is not null && rate.NewRatePaise > agreed)
+                    await store.WriteNightPricesAsync(tx, s.ReservationId, await pricer.PriceAsync(ctx.PropertyId, s.Departure, newDeparture, agreed, c).ConfigureAwait(false), c).ConfigureAwait(false);
+                var rises = await WatchRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false);
+                await RepriceAsync(tx, ctx.PropertyId, s.ReservationId, bd, newDeparture, posted, rate.NewRatePaise!.Value, c).ConfigureAwait(false);
+                await EnsureRiseAsync(tx, rises, c).ConfigureAwait(false);
+            }
             else await store.WriteNightPricesAsync(tx, s.ReservationId, await pricer.PriceAsync(ctx.PropertyId, s.Departure, newDeparture, agreed, c).ConfigureAwait(false), c).ConfigureAwait(false);
             var version = await store.ApplyDeparturesAsync(tx, s, newDeparture, rate.NewRatePaise, c).ConfigureAwait(false);
             await store.InsertChangeAsync(tx, ctx.PropertyId, new StayChangeLog(s.StayId, "extend", bd, room.RoomId, room.RoomId, s.Departure, newDeparture,
@@ -279,6 +289,17 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
     /// <summary>Un-posted nights on or after the business date up to (excluding) <paramref name="to"/>.</summary>
     private static int Unposted(DateOnly bd, DateOnly to, IReadOnlySet<DateOnly> posted)
         => Enumerable.Range(0, Math.Max(0, to.DayNumber - bd.DayNumber)).Count(i => !posted.Contains(bd.AddDays(i)));
+
+    /// <summary>FIX10: before the re-pricing of a RATE INCREASE, the exposure of every company that carries the stay (empty when the rate does not rise).</summary>
+    private async Task<IReadOnlyList<Hcc.Application.Groups.CompanyWatch>> WatchRiseAsync(ICommandTransaction tx, CommandContext ctx, StayChangeContext s, RateChoice rate, long agreed, CancellationToken c)
+        => credit is not null && rate.Change && rate.NewRatePaise > agreed
+            ? await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, ctx.PropertyId, s.ReservationId, null, c).ConfigureAwait(false)
+            : [];
+
+    private async Task EnsureRiseAsync(ICommandTransaction tx, IReadOnlyList<Hcc.Application.Groups.CompanyWatch> rises, CancellationToken c)
+    {
+        if (rises.Count > 0) await Hcc.Application.Groups.CompanyCreditCheck.EnsureWatchedAsync(credit!, tx, rises, "booking", c).ConfigureAwait(false);
+    }
 
     private async Task RepriceAsync(ICommandTransaction tx, int propertyId, long reservationId, DateOnly bd, DateOnly to, IReadOnlySet<DateOnly> posted, long rate, CancellationToken c)
     {
