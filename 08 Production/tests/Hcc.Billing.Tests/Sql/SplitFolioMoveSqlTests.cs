@@ -181,6 +181,23 @@ public class SplitFolioMoveSqlTests(BillingDb db) : IClassFixture<BillingDb>
     }
 
     [Fact]
+    public async Task FIX10_a_move_with_a_discount_asks_for_the_NET_amount_and_the_folio_read_names_the_discount_line()
+    {
+        var rig = NewRig();
+        var (rid, fa, _) = await StayWithGuestFolioAsync(rig);
+        var night = (await rig.Billing.PostRoomNightAsync(db.As(Who.Manager), BillingDb.Key(), new PostRoomNightRequest(rid, BillingDb.Day), Ct)).Value;
+        var disc = (await rig.Billing.RequestAdjustmentAsync(db.As(Who.Reception), BillingDb.Key(), new RequestAdjustmentRequest("discount", fa, null, 20_000, "Loyalty", await db.FolioVersionAsync(fa)), Ct)).Value;
+        var req = (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove, Who.Reception), Move(rid, night.ChargeId, 2, "Brother pays tonight with discount", disc.ChargeId!.Value), Ct)).Value;
+        Assert.Equal("PendingApproval", req.Status);
+        var charge = await db.LongAsync("SELECT amount_paise FROM bill.charge WHERE charge_id = @c", ("@c", SqlDbType.BigInt, night.ChargeId));
+        var view = (await db.Queries.GetFolioAsync(db.As(Who.Owner), fa)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
+        Assert.Equal(charge - 20_000, view.AmountPaise);
+        Assert.Equal([disc.ChargeId!.Value], view.AlsoChargeIds!);
+        Assert.Equal("B", view.ToFolioLetter);
+        Assert.Null(view.CompChoice);
+    }
+
+    [Fact]
     public async Task SF2B_MOVE_refusals_same_folio_reversed_short_reason_unknown_folio_departed_and_single_folio()
     {
         var rig = NewRig();

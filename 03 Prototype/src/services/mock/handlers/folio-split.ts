@@ -243,7 +243,7 @@ const SF_LINE_MOVE:Handler=k=>{
   const ids=[String(cmd.lineId??''),...also];
   const plan=sfMoveCheck(k,x,ids,cmd.toFolio,cmd.reason,cmd.compChoice);
   const first=plan.lines[0];
-  const amount=plan.lines.reduce((a,l)=>a+Math.abs(l.amount)+(isCompNight(x,l)?l.memo!:0),0); // DEC-328 / F6-5: a free night's approval carries its memo value (the server's srv1 rule), a charged night the amount charged (= the memo)
+  const amount=Math.abs(plan.lines.reduce((a,l)=>a+l.amount+(isCompNight(x,l)?l.memo!:0),0)); // FIX10: NET (a discount that moves with its charge reduces it); DEC-328 / F6-5: a free night's approval carries its memo value (the server's srv1 rule), a charged night the amount charged (= the memo). No cap or role check reads it: a move is decided by a Manager or the Owner whatever it is.
   const pendingTwin=s.approvals.some(a=>a.booking===x.id&&a.kind==='line-move'&&a.status==='Pending'&&!folioApprovalExpired(s,a)&&(a.target===first.id||((a.meta as Record<string,unknown>|undefined)?.alsoMove as string[]|undefined)?.includes(first.id)));
   assert(!pendingTwin,'A move of this charge is already waiting for approval.','INVALID_TRANSITION');
   const aid=id('APR');

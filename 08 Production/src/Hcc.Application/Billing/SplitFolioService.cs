@@ -420,7 +420,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
             ids.AddRange((req.AlsoMoveChargeIds ?? []).Where(x => x != req.ChargeId));
             var plan = await PlanAsync(tx, ctx.PropertyId, stay, ids, req.ToFolioSeq, req.Reason, req.CompChoice, c).ConfigureAwait(false);
             var first = plan.Lines[0].Line;
-            var amount = new Paise(plan.Lines.Sum(x => Math.Abs(x.Line.Amount.Value)));
+            var amount = new Paise(Math.Abs(plan.Lines.Sum(x => x.Line.Amount.Value))); // FIX10: NET (a discount that moves with its charge reduces it); no cap or role check reads it (a move is decided by a Manager or the Owner)
             // SRV1 C: a free (complimentary) night is Rs 0 and the approval table refuses an amount of 0 (CK_approval_amount, a 503 before): the approval then carries the memo value, at least one paisa
             // DEC-328: a night charged to the company carries the amount charged (the memo value of the free nights) in the approval
             if (plan.CompChoice == SplitFolioRules.CompCharge) amount = new Paise(Math.Max(1, amount.Value + plan.Lines.Where(plan.IsFree).Sum(x => plan.Memos[x.Line.ChargeId])));
