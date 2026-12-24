@@ -1,6 +1,6 @@
 # Group members' agreed nights count towards the company's credit limit (server) — DEC-335
 
-Branch `claude/grplimit` from `515c4f32`. No migration, no schema bump.
+Branch `claude/grplimit` from `515c4f32`, with `claude/fix10` at `d1578eab` merged in (merge commit `28da8224`), then the Opus audit fixes (`a6722cf9`, `40f2a67e`, `dd5b3c4e`). No migration, no schema bump.
 
 ## Rule
 
@@ -24,6 +24,40 @@ Block of two rooms billed to a company, 3 nights at Rs 2,000 + 5 %, first night 
 | Limit Rs 12,599.99 | accepted; refused later at routing or check-out | group creation refused, needs Rs 12,600 |
 | Limit Rs 12,600 | | accepted; routing and posting move nothing |
 
+## Two things beyond the agreed nights (for the audit)
+
+**1. Posted lines not yet routed to the master count now.** A member's night posted at Rs 2,000 + Rs 100 GST, not yet routed by `ApplyGroupRouting`: before, the company's figure did not have it (Rs 0 for that night); now it has Rs 2,100 as soon as the routing rules send it to the master. The app has no routing step and always counted it.
+
+**2. Four commands can now be refused by the credit limit.**
+
+| Command (server) | Example | App |
+|---|---|---|
+| `CreateGroup` with a company | block of 2 rooms x 3 nights x Rs 2,100 = Rs 12,600; limit Rs 12,599.99: refused | No separate master: creating the block is never refused; the rooming list is (`GRP_ROOMING`) |
+| `SetGroupRouting` | company has Rs 1,000 headroom; a rule change sends a Rs 2,100 night from guest to master: refused | The app has no routing: nothing to refuse |
+| `AttachGroupMember` | headroom Rs 1,000; attaching a member with 2 x Rs 2,100 = Rs 4,200 unposted: refused | The app has no attach: nothing to refuse |
+| `CreateReservation` as a block pickup | headroom Rs 4,000; a 2-night pickup at Rs 2,100 = Rs 4,200: refused | Refuses too, at `GRP_ROOMING` (nights at block rates + GST; meal plans not included) |
+
+## Opus audit (verdict FIX at 28da8224)
+
+| Point | State |
+|---|---|
+| F1 company credit after a transfer | Fixed. Only the master share still in the folio balance (posted less transferred) is taken out of "used"; unposted nights are not in the balance |
+| F2 member's own company | Fixed. Routing, attach, detach and reroute watch the master's company and the own companies of the affected members, locked in id order (one query) |
+| F3 rise on another item | Fixed. A change needs the larger of its item and the whole rise. Amending dates and the complimentary revoke watch every company that carries the stay |
+| F4 correction line with no reversed line | Fixed. It routes like the charge it names, else to the guest |
+| F5 app: block member billed to another company | Fixed in the app: the block company gets the room, the own company the rest less guest payments (`groups.ts` `sfStayExposureFor`; the same share in `handlers/folio.ts` and `reservations.ts`, the latter as leftovers2 `2056c2b0`). The F1 case does not reproduce in the app (no master transfer there); its test passes with and without the change |
+| F6 prepaying company, rooms already picked up | Rule unchanged. The server refusal says the order that works (limit 0 only); the app has no group master command |
+| F7 lock order on move and extend | Fixed. The test reproduced the held nights (lock time-out) before the fix |
+| F8 GST queries per meal-plan night | Not changed, listed below |
+
+Order for a company that pays in advance: create the group master, take the deposit, then pick up the rooms. For rooms already picked up the Owner raises the limit until the deposit is taken.
+
+## Merge with fix10
+
+One text conflict, `Hcc.Application/Groups/CompanyCredit.cs`: both sides added members to the two interfaces and the service; all kept. `SqlCompanyCreditStore.cs` merged by itself. `BilledSql` already returned every company under the merged rules (payers of live company folios, the member's own company without one, the master's company), in company-id order, and `WatchAsync` judges each once; only its comment was corrected. A rate change does not check a company twice (folio companies of the posting guard are excluded, the rest deduplicated). A block pickup billed to another company than the master now locks both in company-id order; group create, routing and attach lock one company only.
+
+Joint tests: `Dec335GroupRateTests` (4: rate rise of a member; capped folio B, Rs 3,000 with cap Rs 2,500 = Rs 525 a night at the master; the same with a bundled plan, Rs 7,400 + Rs 200 = 18 %, Rs 5,782 a night; member billed to its own company). `stream-company-credit.mjs` has the app twins of the first two. App and server place the bundled plan of a capped night the same way (the master carries the rest of the night at the bundled slab, the plan stays with the room folio).
+
 ## Where the limit is checked now
 
 The existing guards read the same figure. Routing posted lines no longer raises it, so DEC-076 checks were added where the commitment is made: `CreateGroup` with a company, `AttachGroupMember`, `SetGroupRouting`, and `CreateReservation` as a pickup of such a block (`ReservationService`). `RerouteGroupCharge` still refuses a move to the master beyond the limit. A company credit of a member billed to the same company as its master takes its own master share out of "used", so the balance is not counted twice.
@@ -43,10 +77,19 @@ The existing guards read the same figure. Routing posted lines no longer raises 
 - Prototype `stream-company-credit.mjs`: parity (Rs 12,600) and the 7,500 slab on both sides (Rs 17,936 and Rs 15,750). The app is unchanged, so these pass without the server change; the server twins are in the class above.
 - Old tests changed because they asserted the old rule (master = routed lines only): `CompanyCreditSqlTests` (routing case: refusal now at creation; reroute refusal kept and one more added), `GroupsHttpTests` (refusal at `CreateGroup`), `GroupSplitFolioSqlTests` (6: master Rs 12,600), `Fix9BlockMemberRevokeSqlTests` (a revoke now raises the figure by the two nights).
 
+## Checks after the audit fixes (head `dd5b3c4e`, 24 Dec 2026)
+
+- `dotnet build Hcc.slnx -warnaserror`: 0 warnings, 0 errors.
+- Server test projects, all passed: Groups 82, Billing 182, Stays 116, Inventory 46, Counter 114, Accounting 332, Reporting 267, Closing 120, Hall 38; Integration (company-credit, split and complimentary classes plus EndToEnd) 98.
+- `npx tsc --noEmit`: clean. Prototype tests (company credit, sync-zz-fix9/fix10, groups, split folio): 458/458. The new F5 test fails without the change.
+- Not run: the full `npm test`, the full server run and no gate; no browser or emulator.
+
 ## Open points
 
-1. **The server does not check the revoke of a block member's free stay.** It now raises the company's figure and is accepted; the app refuses it (D32-10). `StayComplimentaryService.cs` belongs to `fix10` and was not edited. It checks only the reservation's own company; it also needs the group master's company (`ICompanyCreditGuard.BlockCompanyAsync`, plus attached members).
-2. Rate changes (`StayRateCommands.cs`, fix10), stay extensions and meal-plan changes of a group member are not checked against the group's company. Not verified beyond reading the guard call sites.
-3. App differences, not copied and not changed: the app counts the whole member stay (extras and meal plans the guest pays), takes guest payments off it, and has no routing or master receipts. So the app shows more than the server when guests pay extras, and less when a guest paid at the desk towards a night the master will carry.
-4. A group master with no company account: a member billed to its own company still counts whole, as before.
-5. The night audit and room-night posting are never stopped by the limit (unchanged).
+1. **Extension without a higher rate, and a meal-plan change, of a group member** are not checked against the group's company. Read from the guard call sites, not tested.
+2. A group that is **settled** gives its members back to their own companies; settling is not checked against those limits. Not tested.
+3. F8: every exposure read runs 1-2 GST queries per unposted meal-plan night. Loading the GST master once needs a change to `IGstRateResolver` or a caching store; not small.
+4. App differences, not changed: for a block member with NO company of their own (or billed to the block company) the app counts the whole stay, including unrouted extras and meal plans the guest pays (Rs 1,180 laundry: app counts it, server Rs 0), and takes guest payments off it. The app has no routing or master receipts. Aligning needs the payment rule changed, so it is not as small as F5.
+5. A group master with no company account: a member billed to its own company still counts whole, as before.
+6. A bill correction on a member's invoice: its correction lines carry no link to the charges they replace, so they count on the guest side while the original lines keep their route. Read from the code, not tested.
+7. The night audit and room-night posting are never stopped by the limit (unchanged).
