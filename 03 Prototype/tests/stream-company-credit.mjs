@@ -144,4 +144,22 @@ export function register({test,M,assert}){
       'Credit limit exceeded for Deccan Pharma: limit ₹4,400, already used by other business ₹4,300, headroom ₹100; this stay on company credit needs ₹100.01.'+LIMIT_TAIL);
     assert.equal(M.grpCreditRefusal(c,900000,0,'booking'),undefined); // nothing added: never refused
   });
+  // DEC-335: app/server parity. The same world as the server's GroupNightExposureSqlTests: two members of a bill-to-company block, 3 nights at ₹2,000 + 5 %,
+  // the first night posted, nothing paid → ₹12,600 on both sides (the server's master figure; the app counts the member stays).
+  test('[CREDIT] DEC-335 parity: a bill-to-company block counts both members’ posted and agreed nights: ₹12,600, as the server',()=>{
+    const s=seed();
+    for(const id of ['HCC-1044','HCC-1048'])bk(s,id).receipts=[];
+    const c=M.grpCredit(s,co(s,'CO-1'));
+    assert.equal(c.stays,1260000);
+  });
+
+  // DEC-335 / tn2 finding 6: CP (bundled, ₹300 a night) across the ₹7,500 slab, as the server's A_bundled_plan_takes_the_slab_of_rate_plus_add_on test.
+  for(const [rate,want] of [[730000,1793600],[720000,1575000]])test('[CREDIT] DEC-335 slab: CP night at ₹'+rate/100+' + ₹300, two nights = '+want,()=>{
+    let s=execute(seed(),'owner',{type:'BOOK',guest:'Slab Test Guest',room:'105',arrival:seed().date,departure:new Date(Date.parse(seed().date+'T00:00:00Z')+2*864e5).toISOString().slice(0,10),people:1,plan:'CP'});
+    const b=s.bookings.at(-1);b.rate=rate;
+    assert.equal(M.grpBookingExposure(s,b),want);
+    // tn2 finding 5: a night reversed and not posted again brings neither room nor plan, on both sides
+    b.lines.push({id:'L-R',kind:'room',date:b.arrival,label:'Room night',amount:0,taxBps:500});
+    assert.equal(M.grpBookingExposure(s,b),want/2);
+  });
 }

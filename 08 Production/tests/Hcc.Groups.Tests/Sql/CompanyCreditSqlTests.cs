@@ -185,37 +185,43 @@ public sealed class CompanyCreditSqlTests : IAsyncLifetime
     // ── A03a-05: charge routing to a company-billed group master ──
 
     [Fact]
-    public async Task Routing_lines_to_a_company_master_beyond_the_limit_is_refused_and_master_receipts_free_credit()
+    public async Task Billing_a_group_to_a_company_beyond_the_limit_is_refused_routing_moves_nothing_and_master_receipts_free_credit()
     {
         var id = await CompanyAsync(Deccan, 100_000); // Rs 1,000
         await LinkAsync("HCC-1044", id); // a member billed to the same company counts once, on the master
-        var g = (await _w.CreditGroups.CreateAsync(_w.Ctx("reception"), new CreateGroupRequest("Deccan Pharma regional review", _w.Gb1, "Rahul Joshi", Deccan,
-            "Rahul Joshi", CompanyId: id))).Value;
+        var create = new CreateGroupRequest("Deccan Pharma regional review", _w.Gb1, "Rahul Joshi", Deccan, "Rahul Joshi", CompanyId: id);
+
+        // DEC-335: the master will carry both members' three nights (2 x 3 x Rs 2,100 = Rs 12,600) > Rs 1,000: refused when the group is billed to the company, nothing saved.
+        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => _w.CreditGroups.CreateAsync(_w.Ctx("reception"), create));
+        Assert.Contains($"Credit limit exceeded for {Deccan}: limit ₹1,000, already used by other business ₹0, headroom ₹1,000; this group master ", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("needs ₹12,600", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0L, await _w.LongAsync("SELECT COUNT(*) FROM grp.group_account;"));
+
+        // The Owner raises the limit to exactly that: the group is created; routing the posted lines moves no paisa.
+        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(id, 1_260_000));
+        var g = (await _w.CreditGroups.CreateAsync(_w.Ctx("reception"), create)).Value;
         Assert.Equal(id, (await _w.StatementAsync(g.GroupId)).CompanyId);
-        Assert.Equal((0L, 0L, 0L), ((await CreditAsync(id)).ExposurePaise, (await CreditAsync(id)).OpenStaysPaise, (await CreditAsync(id)).GroupMastersPaise));
-
-        // Room + its tax → master: the two 23 Oct nights = 2 × Rs 2,100 = Rs 4,200 > Rs 1,000 → refused, nothing routed.
-        var ex = await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => _w.CreditGroups.ApplyRoutingAsync(_w.Ctx("reception"), new ApplyGroupRoutingRequest(g.GroupId)));
-        Assert.Equal($"Credit limit exceeded for {Deccan}: limit ₹1,000, already used by other business ₹0, headroom ₹1,000; this routing to group master {g.Code} needs ₹4,200. "
-            + "Only the Owner can raise the limit (Groups & corporate › Companies › Credit limit).", ex.Message);
-        Assert.Equal(0L, await _w.LongAsync($"SELECT COUNT(*) FROM grp.line_route WHERE group_id = {g.GroupId};"));
-
-        // The Owner raises the limit to Rs 5,000: routing passes; exposure = the master's Rs 4,200, remaining Rs 800.
-        await _w.Companies.SetLimitAsync(_w.Ctx("owner"), new SetCompanyLimitRequest(id, 500_000));
         Assert.Equal(2, (await _w.CreditGroups.ApplyRoutingAsync(_w.Ctx("reception"), new ApplyGroupRoutingRequest(g.GroupId))).Value.Routed);
         var c1 = await CreditAsync(id);
-        Assert.Equal((420_000L, 0L, 420_000L, 80_000L), (c1.ExposurePaise, c1.OpenStaysPaise, c1.GroupMastersPaise, c1.RemainingPaise));
-        Assert.Equal(("group", g.GroupId, g.Code), (c1.Items.Single().Kind, c1.Items.Single().Id, c1.Items.Single().Reference));
+        Assert.Equal((1_260_000L, 0L, 1_260_000L, 0L), (c1.ExposurePaise, c1.OpenStaysPaise, c1.GroupMastersPaise, c1.RemainingPaise));
+        var group = c1.Items.Single(i => i.Kind == "group");
+        Assert.Equal((g.GroupId, g.Code, 1_260_000L), (group.Id, group.Reference, group.AmountPaise));
 
         // A Rs 1,000 master payment frees Rs 1,000: master exposure 4,200 − 1,000 = Rs 3,200.
         await _w.CreditGroups.RecordReceiptAsync(_w.Ctx("reception"), new RecordGroupReceiptRequest(g.GroupId, "payment", "Bank transfer", 100_000, "NEFT-GRP-1"));
-        Assert.Equal((320_000L, 180_000L), ((await CreditAsync(id)).ExposurePaise, (await CreditAsync(id)).RemainingPaise));
+        Assert.Equal((1_160_000L, 100_000L), ((await CreditAsync(id)).ExposurePaise, (await CreditAsync(id)).RemainingPaise));
 
-        // Re-routing a Rs 500 laundry line (18 %: Rs 590) from the guest to the master: 3,200 + 590 = 3,790 ≤ 5,000 → allowed.
+        // Re-routing a Rs 500 laundry line (18 %: Rs 590) from the guest to the master: 11,600 + 590 = 12,190 ≤ 12,600 → allowed.
         var laundry = await LaundryAsync("HCC-1048", 50_000);
         await _w.CreditGroups.ApplyRoutingAsync(_w.Ctx("reception"), new ApplyGroupRoutingRequest(g.GroupId)); // extras → guest: no change
-        Assert.Equal(320_000L, (await CreditAsync(id)).ExposurePaise);
+        Assert.Equal(1_160_000L, (await CreditAsync(id)).ExposurePaise);
         await _w.CreditGroups.RerouteAsync(_w.Ctx("reception"), new RerouteGroupChargeRequest(g.GroupId, await _w.VersionAsync(g.GroupId), laundry, "master", "master", "Company pays laundry"));
-        Assert.Equal(379_000L, (await CreditAsync(id)).ExposurePaise);
+        Assert.Equal(1_219_000L, (await CreditAsync(id)).ExposurePaise);
+
+        // A second laundry line beyond the limit (12,190 + 590 = 12,780 > 12,600) is refused and stays with the guest.
+        var more = await LaundryAsync("HCC-1044", 50_000);
+        var version = await _w.VersionAsync(g.GroupId);
+        await Expect.Fails(HccErrorCode.INVALID_TRANSITION, () => _w.CreditGroups.RerouteAsync(_w.Ctx("reception"), new RerouteGroupChargeRequest(g.GroupId, version, more, "master", "master", "Company pays laundry")));
+        Assert.Equal(1_219_000L, (await CreditAsync(id)).ExposurePaise);
     }
 }

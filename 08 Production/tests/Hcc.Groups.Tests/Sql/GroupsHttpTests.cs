@@ -89,23 +89,20 @@ public sealed class GroupsHttpTests : IAsyncLifetime
     [Fact]
     public async Task Company_credit_is_wired_by_the_module_refusal_book_figures_and_payment_route()
     {
-        // DEC-076 through the production DI line: a Rs 1,000 limit; routing the two 23 Oct nights (2 × Rs 2,100) to the company master is refused.
+        // DEC-076 through the production DI line: a Rs 1,000 limit; billing GB-1 (both members' three nights, Rs 12,600, DEC-335) to the company is refused.
         var co = await _http.SendAsync(Req(HttpMethod.Post, "/commands/SaveCompany", "owner", new SaveCompanyRequest(null, null, "Deccan Pharma Distributors (fictional)",
             CreditLimitPaise: 100_000), "c1"), Ct);
         Assert.True(co.IsSuccessStatusCode, await co.Content.ReadAsStringAsync(Ct));
         long companyId;
         using (var doc = JsonDocument.Parse(await co.Content.ReadAsStringAsync(Ct))) companyId = doc.RootElement.GetProperty("companyId").GetInt64();
         var create = new CreateGroupRequest("Deccan Pharma regional review", _w.Gb1, "Rahul Joshi", "Deccan Pharma Distributors (fictional)", "Rahul Joshi", CompanyId: companyId);
-        long groupId;
-        using (var doc = JsonDocument.Parse(await (await _http.SendAsync(Req(HttpMethod.Post, "/commands/CreateGroup", "reception", create, "c2"), Ct)).Content.ReadAsStringAsync(Ct)))
-            groupId = doc.RootElement.GetProperty("groupId").GetInt64();
-        var refused = await _http.SendAsync(Req(HttpMethod.Post, "/commands/ApplyGroupRouting", "reception", new ApplyGroupRoutingRequest(groupId), "c3"), Ct);
+        var refused = await _http.SendAsync(Req(HttpMethod.Post, "/commands/CreateGroup", "reception", create, "c2"), Ct);
         var body = await refused.Content.ReadAsStringAsync(Ct);
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         Assert.Contains("\"code\":\"INVALID_TRANSITION\"", body, StringComparison.Ordinal);
         Assert.Contains("CREDIT_LIMIT", body, StringComparison.Ordinal);
         Assert.Contains("\"remainingPaise\":100000", body, StringComparison.Ordinal);
-        Assert.Contains("\"neededPaise\":420000", body, StringComparison.Ordinal);
+        Assert.Contains("\"neededPaise\":1260000", body, StringComparison.Ordinal);
         var book = await (await _http.SendAsync(Req(HttpMethod.Get, "/groups/companies", "accountant"), Ct)).Content.ReadAsStringAsync(Ct);
         Assert.Contains("\"exposurePaise\":0", book, StringComparison.Ordinal);
         Assert.Contains("\"remainingPaise\":100000", book, StringComparison.Ordinal);
