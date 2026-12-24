@@ -7,7 +7,7 @@ import {grpRiseWatch} from '../../../domain/streams/groups'; // FIX10
 import type {Approval,Booking,GuestAgreedRate,STRRateChange} from '../../../domain/types';
 import {money} from '../../../domain/money';
 import {gstForRoomNight} from '../../../domain/gst';
-import {sfLineFolio,SF_PRIMARY} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN
+import {sfLineFolio,sfNewLineFolio,sfCompanyFolio,SF_PRIMARY} from '../../../domain/streams/folio-split'; // F8-SF-DOMAIN
 import {sfNightLines,sfCapOn} from '../../../domain/streams/folio-cap'; // SF2B-CAP
 import {folioExpiresAt,folioKind,folioApprovalExpired} from '../../../domain/streams/folio';
 import {strRefusal,strCanDirect,strPlan,strEffectiveFrom,strNightClosed,strState,strAgreedRate,strThresholdBps,strTariff,strOverThreshold,strReductionBps,strJudgedText,type STRScope} from '../../../domain/streams/stay-rate';
@@ -21,7 +21,9 @@ export function strApply(k:Kit,x:Booking,c:STRInput,approval?:Approval):STRRateC
   // CTL-01: what the change is judged against, read BEFORE the booking moves. An Owner-set (or Owner-approved) rate becomes the new agreed rate.
   const moves=c.rate!==old.rate,agreed=strAgreedRate(s,x),bps=strThresholdBps(s),tariff=strTariff(s,x);
   const over=moves&&strOverThreshold(s,x,c.rate),ownerSet=s.users.find(u=>u.id===uid)?.role==='Owner';
-  const rise=c.rate>old.rate?grpRiseWatch(s,x):undefined; // FIX10: read before anything moves
+  // FIX10: read before anything moves. On ANY rate change (audit F5: a lower rate can still be above the posted night; a real decrease passes by before / after). Companies with their own folio on the stay
+  // are left to sfAfterCommand (split-folio wording, audit F6)
+  const rise=moves?grpRiseWatch(s,x,co=>!sfCompanyFolio(x,co)):undefined;
   // `next`: tonight keeps the old rate — post tonight's night now (as the night audit would) before the rate changes.
   if(c.scope==='next'&&x.arrival<=s.date&&s.date<x.departure&&!strNightClosed(s,s.date))k.addNight(x,s.date);
   const reposted:STRRateChange['reposted']=[];
@@ -48,8 +50,10 @@ export function strApply(k:Kit,x:Booking,c:STRInput,approval?:Approval):STRRateC
     }
   }
   x.rate=c.rate;x.people=c.people;
+  if(c.children)x.children=c.children;else delete x.children; // audit F2: the new guest count prices the meal plan of the unposted nights
+  // audit F1: tonight posted above has no folio yet (sfAfterCommand stamps it later); stamp now, so a night routed to another folio is not counted on folio A for the block's company
+  if(rise&&x.folios?.length)for(const l of x.lines)if(!l.folio)l.folio=sfNewLineFolio(x,l);
   const over_=rise?.();if(over_)k.fail('INVALID_TRANSITION',over_); // FIX10 (server: EnsureWatchedAsync); a refused approval stays pending
-  if(c.children)x.children=c.children;else delete x.children;
   x.version++;
   const st=s.stayRateX??(s.stayRateX={changes:[]});
   const ch:STRRateChange={id:id('STR'),booking:x.id,room:x.room,date:s.date,at:s.clock,by:approval?approval.actor:uid,scope:c.scope,reason:c.reason,

@@ -201,9 +201,14 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
         foreach (var fid in folioIds)
             foreach (var l in await billing.LinesAsync(tx, fid, c).ConfigureAwait(false)) { lines.Add(l); folioOf[l.ChargeId] = fid; }
         var explicitFolio = folioIds.Count > 1;
+        // Lock order: the stay (above), then EVERY company that carries it in company-id order, before d7 and the watches lock their own ones again (audit F4)
+        if (credit is not null && rateMoves)
+            foreach (var b in await credit.BilledAsync(tx, propertyId, s.ReservationId, c).ConfigureAwait(false))
+                await credit.LockAsync(tx, propertyId, b.CompanyId, c).ConfigureAwait(false);
         var d7 = await Hcc.Application.Billing.CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, s.ReservationId, c).ConfigureAwait(false); // F8-FIX M2
-        // FIX10: an in-house rate INCREASE is held to the limit of every company that carries the stay, also on nights not posted yet. Company folios stay with d7 (one check per company).
-        var rises = credit is not null && input.Rate.Value > oldRate
+        // FIX10: an in-house rate change that raises a figure is held to the limit of every company that carries the stay, also on nights not posted yet. Company folios stay with d7 (one check per company).
+        // On ANY rate change (audit F5: a lower rate can still be above a posted night); a real decrease passes by before / after.
+        var rises = credit is not null && rateMoves
             ? await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, propertyId, s.ReservationId, d7?.Select(w => w.CompanyId).ToList(), c).ConfigureAwait(false)
             : [];
         var touched = new HashSet<long>();

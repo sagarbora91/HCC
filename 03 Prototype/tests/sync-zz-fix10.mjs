@@ -12,6 +12,10 @@ export async function register({test,M,assert}){
   test('[FIX10] D32-6 the toast dismiss button is 48 px on touch and narrow screens',()=>{assert.match(css,/\.toast button\{min-width:48px;min-height:48px/);});
   test('[FIX10] D32-7 the favourite stars are 48 px wide',()=>{assert.match(hub,/\.rpt-fav\{[^}]*min-width:48px;min-height:48px/);});
   test('[FIX10] paper form: room for the focus ring under the label',()=>{assert.match(css,/\.paper-f\{gap:8px\}/);});
+  // audit F3: the phone rules of y-paper.css are more specific than y-scrfix.css, so the room for the ring (3 px wide, 3 px out) is set there, upright and sideways
+  const paper=await read('src/styles/y-paper.css');
+  test('[FIX10] F3: the phone paper form leaves 6 px for the focus ring, upright and sideways',()=>{
+    assert.deepEqual([...paper.matchAll(/\.m-shell \.paper-page \.paper-f\{gap:([^}]*)\}/g)].map(m=>m[1]),['6px','6px']);});
   test('[FIX10] D32-8 the paper rounding basis describes the slab rule the code enforces, the same words on both sides',async()=>{
     const app=(await read('src/domain/reports/tax/paper-reports.ts')),srv=(await read('../08 Production/src/Hcc.Reporting/Reports/Tax/PaperReports.cs'));
     const words='differs from HCC\'s by more than 5 paise needs a written reason and is confirmed by the Owner only.';
@@ -102,5 +106,48 @@ export async function register({test,M,assert}){
     assert.ok(bk(t,'HCC-1044').lines.some(l=>l.nightRestOf),'the night posted as a cap line and a rest line on folio A');
     assert.equal(block(t),before,'block company: '+before+' → '+block(t));
     assert.equal(second(t),before2,'second company: '+before2+' → '+second(t));
+  });
+
+  // ── fix round 10, audit corrections (25 Dec 2026) ──
+  const used=(s,co)=>M.grpExposure(s,M.grpCompany(s,co));
+  /** Run `cmd` with the company's limit one paisa under, then exactly at, the figure the change leads to (read with a very high limit). */
+  function judged(s,co,cmd,user='owner'){
+    const high=setLimit(s,co,900000000),after=used(execute(high,user,cmd),co);
+    assert.ok(after>used(s,co),'the change raises the figure: '+used(s,co)+' → '+after);
+    assert.match(msg(()=>execute(setLimit(s,co,after-1),user,cmd)),/Credit limit exceeded/);
+    assert.equal(used(execute(setLimit(s,co,after),user,cmd),co),after);
+    return after;
+  }
+  for(const plan of [false,true])test('[FIX10] F1: a rise from the next night does not count tonight on folio A when the room is on folio B'+(plan?' (with a meal plan)':''),()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'guest',name:'Brother (fictional)'},routes:plan?['room','extras']:['room']});
+    s=structuredClone(s);bk(s,'HCC-1044').rate=200000;
+    if(plan)s=execute(s,'owner',{type:'CAT_PLAN_SET',id:'HCC-1044',plan:'MAP'});
+    const before=used(s,'CO-1'),t=execute(setLimit(s,'CO-1',before),'owner',{type:'STAY_RATE_CHANGE',booking:'HCC-1044',rate:250000,scope:'next',reason:'Rate corrected'});
+    assert.equal(used(t,'CO-1'),before);
+  });
+  test('[FIX10] F2: a higher rate with one child added is judged with the new guest count (meal plan)',()=>{
+    let {s,id,co}=coStay();s=execute(s,'owner',{type:'CAT_PLAN_SET',id,plan:'MAP'});
+    judged(s,co,{...RISE(id,350000),children:1});
+  });
+  test('[FIX10] F5: a rate below the current one but above the posted night is judged',()=>{
+    let s=execute(seed(),'owner',{type:'GRP_COMPANY_SAVE',name:'Deccan Agro (fictional)',gstin:'27AAPFU0939F1ZV',city:'Latur',creditLimit:50000000});
+    const co=s.groupsX.companies.at(-1).id;
+    s=execute(s,'owner',{type:'BOOK',guest:'Fall Guest (fictional)',room:'106',arrival:s.date,departure:addDays(s.date,2),people:1,company:{account:co}});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=300000;
+    s=execute(s,'owner',{type:'REGISTER',id});s=execute(s,'owner',{type:'CHECKIN',id});
+    s=execute(s,'owner',{...RISE(id,350000),scope:'next'});
+    assert.equal(used(s,co),682500);
+    judged(s,co,RISE(id,340000));
+  });
+  test('[FIX10] F6: on a company folio the refusal is the split-folio one, also with nothing new posted',()=>{
+    const {s,id,co}=coStay({split:true});
+    assert.match(msg(()=>execute(setLimit(s,co,1259999),'owner',RISE(id))),/this split folio needs/);
+    const posted=execute(s,'owner',{type:'POST_NIGHTS',id});
+    assert.match(msg(()=>execute(setLimit(posted,co,used(posted,co)),'owner',RISE(id))),/this split folio needs/);
+  });
+  for(const split of [false,true])test('[FIX10] rate rise with a night already posted, '+(split?'company folio':'unsplit company stay'),()=>{
+    let {s,id,co}=coStay({split});s=execute(s,'owner',{type:'POST_NIGHTS',id});
+    judged(s,co,RISE(id));
   });
 }

@@ -252,4 +252,87 @@ public sealed class Dec335GroupRateTests
         await held.RollbackAsync(Ct);
         await revoke;
     }
+
+    // ── fix round 10, audit corrections ──
+
+    /// <summary>F2: the child added with the higher rate also eats: the meal plan of the unposted nights is judged with the new guest count.</summary>
+    [Fact]
+    public async Task R10_F2_a_higher_rate_with_one_child_added_is_judged_with_the_new_guest_count()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000328");
+        await Wire.CommandAsync<object>(w.Staff.Owner, "SaveMealPlan", new SaveMealPlanRequest(null, "MAP", "MAP (test)", ["B", "D"], "separate", null, [new DatedAmount("2026-10-24", 40_000)]), Ct);
+        await Wire.CommandAsync<ReservationMealPlanResult>(w.Staff.Owner, "SetReservationMealPlan", new SetReservationMealPlanRequest(w.Booking.ReservationId, "MAP"), Ct);
+        await Wire.CommandAsync<object>(w.Staff.Owner, "SetGroupRouting", new SetGroupRoutingRequest(w.Group, w.GroupVersion, w.Booking.ReservationId, "extras", "master"), Ct);
+
+        var rateOnly = await w.UsedAsync(w.Master) + (2 * StepWithTax);
+        await w.LimitAsync(w.Master, rateOnly);
+        var change = w.Change(Rate + Step) with { Children = 1 };
+        var over = await Wire.CommandFailsAsync(w.Staff.Owner, "ChangeStayRate", change, HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("CREDIT_LIMIT", ReasonOf(over));
+        await w.LimitAsync(w.Master, 100_000_000);
+        await Wire.CommandAsync<StayRateChangeResult>(w.Staff.Owner, "ChangeStayRate", change, Ct);
+        Assert.True(await w.UsedAsync(w.Master) > rateOnly);
+    }
+
+    /// <summary>F4: a rate change locks every company that carries the stay in company-id order, the company folio's after the master's.</summary>
+    [Fact]
+    public async Task R10_F4_a_rate_change_locks_the_companies_in_id_order()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000329");
+        var extrasCo = await CompanyAsync(w.Staff, "Extras Co (fictional)", "27AABCK5678M1Z9");
+        await Wire.CommandAsync<FolioCommandResult>(w.Staff.Owner, "OpenFolio",
+            new OpenFolioRequest(w.Booking.ReservationId, "company", extrasCo, null, null, null, ["extras"], "Company pays the extras"), Ct);
+
+        await using var holder = await s.Platform.Connections.OpenAsync(Ct);
+        await using var held = (SqlTransaction)await holder.BeginTransactionAsync(Ct);
+        await using (var lockCmd = new SqlCommand($"SELECT name FROM grp.company_account WITH (UPDLOCK, HOLDLOCK) WHERE company_id = {w.Master}", holder, held))
+            await lockCmd.ExecuteScalarAsync(Ct);
+
+        var change = w.RateAsync(Rate + Step);
+        for (var i = 0; i < 100 && await s.CountAsync("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id <> 0", Ct) == 0; i++)
+            await Task.Delay(100, Ct);
+        Assert.False(change.IsCompleted, "the rate change did not wait for the company");
+        Assert.Equal(1, await s.CountAsync($"SET LOCK_TIMEOUT 0; SELECT COUNT(*) FROM grp.company_account WITH (UPDLOCK) WHERE company_id = {extrasCo}; SET LOCK_TIMEOUT -1;", Ct));
+
+        await held.RollbackAsync(Ct);
+        await change;
+    }
+
+    /// <summary>F5: Rs 3,000 posted tonight and Rs 3,500 agreed next: Rs 3,400 "tonight and later" is below the current rate but raises the figure from Rs 6,825 to Rs 7,140.</summary>
+    [Fact]
+    public async Task R10_F5_a_rate_below_the_current_one_but_above_the_posted_night_is_judged()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000330");
+        await Wire.CommandAsync<ChargeResult>(w.Staff.Owner, "PostRoomNight", new PostRoomNightRequest(w.Stay.StayId, new DateOnly(2026, 10, 24)), Ct);
+        await Wire.CommandAsync<StayRateChangeResult>(w.Staff.Owner, "ChangeStayRate", w.Change(350_000) with { Scope = "next" }, Ct);
+        Assert.Equal(682_500, await w.UsedAsync(w.Master));
+
+        await w.LimitAsync(w.Master, 682_500);
+        var over = await Wire.CommandFailsAsync(w.Staff.Owner, "ChangeStayRate", w.Change(340_000), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("CREDIT_LIMIT", ReasonOf(over));
+        await w.LimitAsync(w.Master, 714_000);
+        await w.RateAsync(340_000);
+        Assert.Equal(714_000, await w.UsedAsync(w.Master));
+    }
+
+    /// <summary>Two companies on one stay: a block member whose room sits on company folio B. The rise is that company's; the master's figure does not move.</summary>
+    [Fact]
+    public async Task R10_a_block_member_with_the_room_on_company_folio_b_is_judged_against_that_company()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000332");
+        var roomCo = await CompanyAsync(w.Staff, "Room Co (fictional)", "27AABCK5678M1Z9");
+        await Wire.CommandAsync<FolioCommandResult>(w.Staff.Owner, "OpenFolio",
+            new OpenFolioRequest(w.Booking.ReservationId, "company", roomCo, null, null, null, ["room"], "Company pays the room"), Ct);
+        var master = await w.UsedAsync(w.Master);
+        var limit = await w.UsedAsync(roomCo) + (2 * StepWithTax);
+        await w.LimitAsync(roomCo, limit - 1);
+        await Wire.CommandFailsAsync(w.Staff.Owner, "ChangeStayRate", w.Change(Rate + Step), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        await w.LimitAsync(roomCo, limit);
+        await w.RateAsync(Rate + Step);
+        Assert.Equal((limit, master), (await w.UsedAsync(roomCo), await w.UsedAsync(w.Master)));
+    }
 }

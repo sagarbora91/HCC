@@ -264,8 +264,8 @@ export function grpExposure(s:State,c:GRPCompany){
 }
 /** FIX10 (in-house rate increase; server CompanyCreditCheck.WatchAsync): call BEFORE the change. The returned check, run after it, gives the refusal of the first company
  *  carrying the stay whose exposure the change raised beyond its limit (no override), else undefined. Each company is judged once. */
-export function grpRiseWatch(s:State,x:Booking):()=>string|undefined{
-  const cos=grpSlice(s).companies.filter(c=>grpCompanyBookings(s,c).some(y=>y.id===x.id)),before=new Map(cos.map(c=>[c.id,grpExposure(s,c)]));
+export function grpRiseWatch(s:State,x:Booking,judges:(companyId:string)=>boolean=()=>true):()=>string|undefined{
+  const cos=grpSlice(s).companies.filter(c=>judges(c.id)&&grpCompanyBookings(s,c).some(y=>y.id===x.id)),before=new Map(cos.map(c=>[c.id,grpExposure(s,c)]));
   return()=>{
     for(const co of cos){
       const after=grpExposure(s,co);
