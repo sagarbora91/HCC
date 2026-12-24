@@ -37,4 +37,22 @@ export function register({test,M,assert}){
     assert.equal(msg(()=>req(withLimit(s,co,other+bal))),'accepted');
     assert.match(msg(()=>req(withLimit(s,co,other+bal-1))),/limit/i);
   });
+
+  test(T+'changing the dates of a split stay: the refusal names the other business in full (Rs 6,300), and the decision is unchanged',()=>{
+    let {s,id:firstId,otherId,co}=fixture();
+    s=execute(s,'owner',{type:'BOOK',guest:'Credit Date Guest (fictional)',room:'101',arrival:addDays(s.date,3),departure:addDays(s.date,5),people:1,plan:'MAP'});
+    const id=s.bookings.at(-1).id;s=structuredClone(s);bk(s,id).rate=300000;
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id,account:co});
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id,payer:{kind:'company',ref:co},routes:['room'],reason:'Company pays'});
+    const b=bk(s,id),part=M.sfStayExposureFor(s,b,co);
+    assert.ok(part>0&&M.grpBookingExposure(s,b)>part,'the guest folio holds the meal plan');
+    const move=st=>execute(st,'owner',{type:'CHANGE_DATES',id,room:'101',arrival:b.arrival,departure:addDays(b.departure,1)});
+    const used=M.grpExposure(s,s.groupsX.companies.find(c=>c.id===co))-part;
+    const after=move(s),afterExp=M.grpExposure(after,after.groupsX.companies.find(c=>c.id===co));
+    assert.equal(msg(()=>move(withLimit(s,co,afterExp))),'accepted','exactly at the limit');
+    const refused=msg(()=>move(withLimit(s,co,afterExp-1)));
+    assert.match(refused,/Credit limit exceeded/,'one paisa below');
+    assert.ok(refused.includes(`already used by other business ${M.money(used)},`),refused);
+    assert.equal(used,M.sfStayExposureFor(s,bk(s,otherId),co)+M.sfStayExposureFor(s,bk(s,firstId),co),'the two other stays, each as grpExposure counts it');
+  });
 }

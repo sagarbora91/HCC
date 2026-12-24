@@ -183,12 +183,28 @@ public sealed class Fix7PaperRoundOffSqlTests
 
         // a database that had the line before 4991: the script marks it (and only it: not the reversal, not the room or laundry lines), and running it again changes nothing
         await w.H.ScalarAsync("DROP TABLE bill.charge_round_off;", Ct);
+        for (var run = 0; run < 2; run++) await Run4991Async(w);
+        await MarkedAsync();
+    }
+
+    [Fact]
+    public async Task The_4991_back_fill_leaves_a_typed_service_charge_of_at_most_50_paise_with_the_same_first_words_unmarked()
+    {
+        await using var w = await InvoiceWorld.CreateAsync(ct: Ct);
+        var st = await w.DepartedStayAsync("105", ac006: false, checkout: false, ct: Ct);
+        await w.H.Billing.PostChargeAsync(w.H.As(w.H.Reception), Hotel.Key(), new PostChargeRequest(st.FolioId, $"{PaperInvoiceRules.RoundOffLabel} {No12}", 40), Ct);
+        Assert.Equal(1L, await w.H.LongAsync($"SELECT COUNT(*) FROM bill.charge WHERE folio_id = {st.FolioId} AND kind = 'service' AND amount_paise = 40 AND label LIKE N'{PaperInvoiceRules.RoundOffLabel} %';", Ct));
+        await w.H.ScalarAsync("DROP TABLE bill.charge_round_off;", Ct);
+        await Run4991Async(w);
+        Assert.Equal(0L, await w.H.LongAsync("SELECT COUNT(*) FROM bill.charge_round_off;", Ct));
+    }
+
+    private static async Task Run4991Async(InvoiceWorld w)
+    {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "database", "migrations"))) dir = dir.Parent;
         var text = await File.ReadAllTextAsync(Path.Combine(dir!.FullName, "database", "migrations", "4991_charge_round_off.sql"), Ct);
-        for (var run = 0; run < 2; run++)
-            foreach (var batch in System.Text.RegularExpressions.Regex.Split(text, @"^\s*GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline).Where(x => x.Trim().Length > 0))
-                await w.H.ScalarAsync(batch, Ct);
-        await MarkedAsync();
+        foreach (var batch in System.Text.RegularExpressions.Regex.Split(text, @"^\s*GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline).Where(x => x.Trim().Length > 0))
+            await w.H.ScalarAsync(batch, Ct);
     }
 }

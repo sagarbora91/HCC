@@ -62,3 +62,15 @@ Not measured: the invoice entry screens (no stay was waiting for a paper number)
 - Server test classes: QR survey 22/22; paper round-off and checkout 12/12; migration lock 9/9; complimentary stay 9/9; cap readers 3/3; room-wise and P2A 9/9; billing readers 1/1.
 - Prototype: touched and near files pass (`sync-zz-pap`, `sync-f8c`, leftovers2: 140/140; item files as above).
 - No phone-layout file changed, so `stream-fit.mjs` needed no entry. No full test run (the gate does it).
+
+## Deployment
+- Update the server before the apps.
+- If an old server build ever runs again on a database that already has 4991, run the back-fill `INSERT` of `4991_charge_round_off.sql` again after the next upgrade (lines that the old build posted carry no mark).
+
+## Audit notes (Opus: PASS WITH NOTES at `1bb2454a`), done
+- Room-wise report in the app left the round-off line in "Other room charges"; it is now in no column, as on the server. Tests on both sides (`stream-leftovers2-roundoff.mjs`; `P2ARoundOffSqlTests`).
+- Sync mapping test `sync-leftovers2-roundoff.mjs`: the mark comes through; the words alone do not flag a line (`wire.ts` not edited).
+- 4991 back-fill test: a typed Rs 0.40 service charge with the same first words stays unmarked (migration not edited).
+- `reservations.ts`: the credit refusal on a split stay subtracted the whole stay; it now subtracts what `grpExposure` counted, so only the figures in the message change. Test in `stream-leftovers2-credit.mjs` (at the limit accepted, one paisa below refused; fails without the fix).
+
+**Follow-up, not changed:** the guest tariff report, in the app and on the server alike, counts the round-off line under "Extra charges" (found while testing: a round-off line in that report's test data moved its figure by -0.40). Other reports that sum every line kind were not checked.
