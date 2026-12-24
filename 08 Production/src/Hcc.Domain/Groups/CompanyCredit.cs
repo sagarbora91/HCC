@@ -26,8 +26,15 @@ public sealed record CompanyExposureItem(string Kind, long Id, string Reference,
 /// </list>
 /// Departed stays paid by the guest count nothing; cancelled, no-show and expired bookings count nothing.
 /// </summary>
-public sealed record CompanyExposure(Paise Receivable, Paise OpenStays, Paise GroupMasters, IReadOnlyList<CompanyExposureItem> Items)
+public sealed record CompanyExposure(Paise Receivable, Paise OpenStays, Paise GroupMasters, IReadOnlyList<CompanyExposureItem> Items,
+    IReadOnlyDictionary<long, Paise>? MemberMaster = null)
 {
+    /// <summary>
+    /// DEC-335: the master share a member adds to <see cref="GroupMasters"/>, kept only for a member billed to the same company as its group master
+    /// (its own share is the "stay" item). A company-credit of that folio takes both out of <c>used</c>, so the balance is not counted twice.
+    /// </summary>
+    public Paise MasterShareOf(long reservationId) => MemberMaster is not null && MemberMaster.TryGetValue(reservationId, out var v) ? (v < GroupMasters ? v : GroupMasters) : Paise.Zero;
+
     public Paise Total => Receivable + OpenStays + GroupMasters;
 
     /// <summary>The exposure of one stay or group in <see cref="Items"/> (0 when absent).</summary>

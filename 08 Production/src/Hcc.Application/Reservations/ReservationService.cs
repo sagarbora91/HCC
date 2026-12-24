@@ -76,6 +76,14 @@ public sealed class ReservationService(IReservationStore reservations, IInventor
             if (blockRate is { } br)
                 nights = await inventoryService.PriceAsync(context.PropertyId, quote.Arrival, quote.Departure, br, c).ConfigureAwait(false); // GST slab on the block price
 
+            // DEC-335: a pickup of a block whose group master is billed to a company adds its agreed nights to that company's exposure
+            (CompanyRow Company, CompanyExposure Before, long GroupId)? blockBill = null;
+            if (block is not null && credit is not null && await credit.BlockCompanyAsync(tx, context.PropertyId, block.GroupBlockId, c).ConfigureAwait(false) is { } billed)
+            {
+                var co = await credit.LockAsync(tx, context.PropertyId, billed.CompanyId, c).ConfigureAwait(false);
+                blockBill = (co, await credit.ExposureAsync(tx, context.PropertyId, co.CompanyId, c).ConfigureAwait(false), billed.GroupId);
+            }
+
             DateTime? holdUntil = request.Hold ? now + StayRules.HoldLength : null;
             var status = request.Hold ? ReservationStatuses.Held : ReservationStatuses.Confirmed;
             var saved = await reservations.InsertAsync(tx, new NewReservation(context.PropertyId, context.PrincipalId, guest, phone,
@@ -84,6 +92,8 @@ public sealed class ReservationService(IReservationStore reservations, IInventor
                 JoinNotes(notes, block is null ? null : $"Group block {block.Code} · {block.Name}"), now, company), c).ConfigureAwait(false);
             if (desk is not null) await desk.ApplyBookingAsync(tx, context.PropertyId, saved.ReservationId, request.PurposeCode, request.VehicleNo, request.VehicleType, request.CheckoutBasis, c).ConfigureAwait(false); // LF A3, A4, A6
             if (account is not null) await CompanyCreditCheck.NewAsync(credit!, tx, account, "stay", saved.ReservationId, "booking", c).ConfigureAwait(false);
+            if (blockBill is { } bb)
+                await CompanyCreditCheck.ChangeAsync(credit!, tx, bb.Company, bb.Before, "group", bb.GroupId, "booking", c).ConfigureAwait(false);
             await inventory.MarkQuoteUsedAsync(tx, quote.QuoteId, saved.ReservationId, c).ConfigureAwait(false);
 
             var holdText = holdUntil is { } hu ? " · held until " + LocalTime(hu, property.TimeZone) : "";
