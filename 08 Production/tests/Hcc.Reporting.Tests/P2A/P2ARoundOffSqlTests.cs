@@ -1,6 +1,7 @@
 // LEFTOVERS2 audit note 1 (DEC-332): the marked paper round-off line is in no column of the room-wise report. Its own disposable database, so no other report's figures move.
 // Prototype twin: 03 Prototype/tests/stream-leftovers2-roundoff.mjs.
 using Hcc.Application.Reporting.Rpt;
+using Hcc.Reporting.Reports.MeasDaily;
 using Hcc.Reporting.Reports.P2A;
 using Hcc.Reporting.Tests.Sql;
 
@@ -12,7 +13,7 @@ public sealed class P2ARoundOffSqlTests(ReportDatabase db) : IClassFixture<Repor
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Room_wise_revenue_leaves_the_marked_round_off_line_out_and_keeps_an_unmarked_correction()
+    public async Task The_marked_round_off_line_and_its_reversal_are_in_no_room_tariff_or_allowance_figure_and_an_unmarked_correction_stays()
     {
         await db.ScalarAsync($"""
             DECLARE @p INT = {db.PropertyId};
@@ -36,5 +37,21 @@ public sealed class P2ARoundOffSqlTests(ReportDatabase db) : IClassFixture<Repor
         Assert.Equal(-1000L, Convert.ToInt64(row.Cells["other"], System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(99000L, Convert.ToInt64(row.Cells["total"], System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(99000L, Convert.ToInt64(r.Rows[^1].Cells["total"], System.Globalization.CultureInfo.InvariantCulture));
+
+        // the entry rejected: the round-off line gets its reversal (unmarked in the table, found through the line it reverses)
+        await db.ScalarAsync("""
+            INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id)
+              SELECT folio_id, 'correction', service_date, N'Reversal · ' + label, 40, 0, 0, charge_id FROM bill.charge WHERE label LIKE N'Round-off%';
+            SELECT 1;
+            """);
+        var caller = new Hcc.Application.Billing.Caller(db.PropertyId, 1);
+        var day = new DateOnly(2026, 10, 23);
+        var bound = new BoundParams(new Dictionary<string, string> { ["party"] = "Fictional" }, day, day);
+        var tariff = await new GuestTariffReport(db.Platform).SelectAsync(caller, bound, Ct);
+        // extra charges = the typed correction only, neither round-off line
+        Assert.Equal(-1000L, Convert.ToInt64(tariff.Rows.Single(x => x.Kind == ReportRowKind.Row).Cells["extras"], System.Globalization.CultureInfo.InvariantCulture));
+        var allow = await new AllowancesVoidsReport(db.Platform).SelectAsync(caller, bound, Ct);
+        var entry = allow.Rows.Single(x => x.Kind == ReportRowKind.Row);
+        Assert.Equal(1000L, Convert.ToInt64(entry.Cells["amount"], System.Globalization.CultureInfo.InvariantCulture));
     }
 }

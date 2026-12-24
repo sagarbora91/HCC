@@ -73,4 +73,22 @@ Not measured: the invoice entry screens (no stay was waiting for a paper number)
 - 4991 back-fill test: a typed Rs 0.40 service charge with the same first words stays unmarked (migration not edited).
 - `reservations.ts`: the credit refusal on a split stay subtracted the whole stay; it now subtracts what `grpExposure` counted, so only the figures in the message change. Test in `stream-leftovers2-credit.mjs` (at the limit accepted, one paisa below refused; fails without the fix).
 
-**Follow-up, not changed:** the guest tariff report, in the app and on the server alike, counts the round-off line under "Extra charges" (found while testing: a round-off line in that report's test data moved its figure by -0.40). Other reports that sum every line kind were not checked.
+## Where the paper round-off line shows (DEC-332), every reader of bill lines
+
+| Report or figure | Before | After |
+|---|---|---|
+| Room-wise and room-type revenue | app: "Other room charges" | in no column, app and server |
+| Guest tariff detail, "Extra charges" | counted, app and server | left out, app and server |
+| Allowances and voids | server listed the line as a correction; both listed its reversal as a void | neither listed, app and server |
+| Cancelled lines | app listed the reversal | not listed (server was right already) |
+| Revenue by category | "Corrections" column | right already (not a revenue type; net and gross tie to the bills) |
+| Day close, daily pack, ledger reconciliation | "Adjustments" line of its own | right already |
+| Dashboard "revenue" today, repeat / loyalty value, customer total spent | part of the billed total | right already |
+| Business from company | in "Other charges (discounts and corrections included)" | right already (billed amount; not the tariff column) |
+| Flash, occupancy, ADR, management pack, digest, asset life, upsell, service lines, discount log, average rate | read room, service or discount lines only | right already |
+| Folio and invoice prints, GSTR-1, invoice register, SAC summary, paper reports | own line or not an invoice line | right already (not touched) |
+| Ledger mapping (4910) | adjustment ledger | not touched (CA question open) |
+| **Study reports** (legacy workbook ports and the eight "beyond" ones), app `legacy-input.ts` / `beyond-lib.ts`, server `SqlAnalyticsInputSource` | counted in "Other revenue" | **not changed, needs a decision** |
+
+**Study reports, why not changed:** they share one input per bill (room, food, other, discount, GST, total). Taking the round-off out of "other" keeps the billed total right, but the monthly table then shows parts that do not add up to its total by that paise amount, with no round-off column to show it. Choose: a round-off column in those tables, or leave it in "Other revenue".
+

@@ -15,7 +15,7 @@ export const guestTariff=registerReport({
   moneyFlag:true,moneyGate:'PERM-RPT-002',viewPerms:['PERM-RPT-002'],dateClass:'D-F',
   params:[{key:'party',label:'Guest or company',type:'text',required:true},{key:'from',label:'From',type:'date',dateClass:'D-F'},{key:'to',label:'To',type:'date',dateClass:'D-F'}],
   columns:TARIFF_COLS,
-  dateBasis:'Stays that are in house or departed, by arrival date; the guest or company is matched on the name (part of it is enough). Standard rate = the tariff card rate on arrival; rate source = agreed (the guest\'s agreed rate was used), manual (the rate differs from the standard rate) or standard. Net tariff = room-night charges less discount, before GST; extra charges = every other line, before GST.',
+  dateBasis:'Stays that are in house or departed, by arrival date; the guest or company is matched on the name (part of it is enough). Standard rate = the tariff card rate on arrival; rate source = agreed (the guest\'s agreed rate was used), manual (the rate differs from the standard rate) or standard. Net tariff = room-night charges less discount, before GST; extra charges = every other line except the paper round-off, before GST.',
   formats:['screen','xlsx','pdf'],phone:'yes',legacyIds:['A42'],
   select:(s,_uid,p)=>{
     const q=String(p.party??'').trim().toLowerCase();
@@ -28,7 +28,7 @@ export const guestTariff=registerReport({
       const room=s.rooms.find(r=>r.id===b.room),std=room?rateFor(s,room,b.arrival):b.rate;
       const agreed=guestById(s,b.guestId)?.agreedRates?.find(a=>a.type===room?.type)?.rate??null;
       const tariff=b.lines.filter(l=>l.kind==='room').reduce((a,l)=>a+l.amount,0),discount=-b.lines.filter(l=>l.kind==='discount').reduce((a,l)=>a+l.amount,0);
-      const extras=b.lines.filter(l=>l.kind!=='room'&&l.kind!=='discount').reduce((a,l)=>a+l.amount,0),net=tariff-discount;
+      const extras=b.lines.filter(l=>l.kind!=='room'&&l.kind!=='discount'&&!l.roundOff).reduce((a,l)=>a+l.amount,0),net=tariff-discount;
       ex+=extras;di+=discount;nt+=net;
       return row('row',{stay:bookingNo(b),room:b.room,roomType:room?.type??'',plan:b.plan??'',standard:std,rateSource:b.rateSource==='agreed'?'agreed':b.rate!==std?'manual':'standard',agreed,extras,discount,netTariff:net});
     });

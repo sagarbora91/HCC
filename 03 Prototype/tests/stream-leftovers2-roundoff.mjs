@@ -20,4 +20,21 @@ export function register({test,M,assert}){
     for(const k of ['tariff','extra','other','total'])assert.equal(total[k],after.filter(x=>x.kind==='row').reduce((a,x)=>a+x.cells[k],0),k);
     assert.equal(total.total,total.tariff+total.extra+total.other);
   });
+
+  test(T+'the paper round-off is no extra charge of the guest tariff, no allowance or void and no cancelled line; a typed line still is',()=>{
+    const s=structuredClone(seed());
+    const b=s.bookings.find(x=>x.status==='In house');
+    const run=(id,params)=>M.runReport(s,'owner',id,params,{all:true}).rows;
+    const d={from:s.date,to:s.date};
+    const reports=()=>[run('rpt.guests.guest-tariff',{party:b.guest,from:b.arrival,to:b.arrival}),run('rpt.money.allowances-voids',d),run('rpt.admin.cancelled-lines',d)];
+    const before=reports();
+    const line=(id,amount,extra)=>({id,label:'Round-off · paper invoice DEMO/2627/M0012',amount,date:s.date,kind:'adjustment',taxBps:0,...extra});
+    // the entry's line, then its reversal when the entry is rejected
+    b.lines.push(line('ro',-40,{roundOff:true}),line('ro-rev',40,{roundOff:true,reversalOf:'ro'}));
+    assert.deepEqual(reports(),before);
+    // without the mark the same pair is seen by all three
+    b.lines.push(line('typed',-40),line('typed-rev',30,{reversalOf:'typed'}));
+    const after=reports();
+    for(const i of [0,1,2])assert.notDeepEqual(after[i],before[i],'report '+i);
+  });
 }

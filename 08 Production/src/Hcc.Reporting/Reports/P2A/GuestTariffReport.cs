@@ -23,7 +23,7 @@ public sealed class GuestTariffReport(SqlPlatform platform) : IReportSelector
 
     public ReportDefinition Definition { get; } = new(Id, "Guest tariff detail", "guests", "P2", "built", true, "PERM-RPT-002", ["PERM-RPT-002"], [], "PERM-RPT-003", ReportDateClass.Financial,
         [new("party", "Guest or company", "text", null, null, null, true), new("from", "From", "date", ReportDateClass.Financial), new("to", "To", "date", ReportDateClass.Financial)],
-        Columns, "Stays that are in house or departed, by arrival date; the guest or company is matched on the name (part of it is enough). Standard rate = the tariff card rate on arrival; rate source = agreed (the guest's agreed rate was used), manual (the rate differs from the standard rate) or standard. Net tariff = room-night charges less discount, before GST; extra charges = every other line, before GST.",
+        Columns, "Stays that are in house or departed, by arrival date; the guest or company is matched on the name (part of it is enough). Standard rate = the tariff card rate on arrival; rate source = agreed (the guest's agreed rate was used), manual (the rate differs from the standard rate) or standard. Net tariff = room-night charges less discount, before GST; extra charges = every other line except the paper round-off, before GST.",
         [ReportFormat.Screen, ReportFormat.Xlsx, ReportFormat.Pdf], ReportPhone.Yes, false, ["A42"]);
 
     private const string Sql = """
@@ -33,7 +33,8 @@ public sealed class GuestTariffReport(SqlPlatform platform) : IReportSelector
                (SELECT a.rate_paise FROM gst.guest_agreed_rate a WHERE a.guest_id = g.guest_id AND a.room_type_id = rt.room_type_id),
                ISNULL((SELECT SUM(c.amount_paise) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = r.reservation_id AND c.kind = 'room'), 0),
                ISNULL((SELECT SUM(c.amount_paise) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = r.reservation_id AND c.kind = 'discount'), 0),
-               ISNULL((SELECT SUM(c.amount_paise) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = r.reservation_id AND c.kind NOT IN ('room','discount')), 0),
+               ISNULL((SELECT SUM(c.amount_paise) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = r.reservation_id AND c.kind NOT IN ('room','discount')
+                         AND NOT EXISTS (SELECT 1 FROM bill.charge_round_off ro WHERE ro.charge_id IN (c.charge_id, c.reverses_charge_id))), 0), -- DEC-332: not the paper round-off
                COALESCE(g.full_name, r.guest_name), co.name, g.company, r.arrival
           FROM inv.reservation r
           LEFT JOIN gst.registration reg ON reg.reservation_id = r.reservation_id
