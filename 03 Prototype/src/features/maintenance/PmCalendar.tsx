@@ -20,9 +20,9 @@ function useOccurrenceClick(){
   }};
 }
 const hint=(o:PmcOccurrence)=>o.workOrder?`Open ${o.workOrder}`:(o.state==='Overdue'||o.state==='Due')?'Generate the work order':'Open the plan';
-function OccButton({o,onClick,disabled}:{o:PmcOccurrence;onClick:()=>void;disabled?:boolean}){
+function OccButton({o,onClick,disabled,phone}:{o:PmcOccurrence;onClick:()=>void;disabled?:boolean;phone?:boolean}){
   return <button type="button" className="text-btn" disabled={disabled} title={`${o.title} · ${o.assetName} · ${o.where} · ${o.state}${o.paused?' (plan paused)':''} · ${hint(o)}`}
-      style={{display:'block',width:'100%',textAlign:'left',padding:'2px 0',minHeight:0,whiteSpace:'normal',overflowWrap:'anywhere',height:'auto'}} onClick={onClick}>
+      style={{display:'block',width:'100%',textAlign:'left',padding:'2px 0',minHeight:phone?48:0,whiteSpace:'normal',overflowWrap:'anywhere',height:'auto'}} onClick={onClick}>
     <Pill tone={TONE[o.state]}>{o.state}</Pill> <span>{o.title}</span></button>;
 }
 
@@ -31,8 +31,8 @@ export function PmCalendar({phone}:{phone?:boolean}){
   const days=pmcMonth(s,month),cnt=pmcCounts(days),amcs=pmcAmcCards(s);const {click,busy:b2}=useOccurrenceClick();
   const missing=pmcMissingTemplates(s),mgr=hovIsManager(s,uid);
   const addTemplates=async()=>{for(const t of pmcMissingTemplates(s))if(!await run({type:'HOV_TEMPLATE_SAVE',template:t,key:'qwpm:tpl:'+t.name},`${t.name} added`))break;};
-  const nav=<div className="inline" role="group" aria-label="Choose month"><button className="btn" aria-label="Previous month" onClick={()=>setMonth(pmcShiftMonth(month,-1))}><ChevronLeft size={15}/></button>
-    <strong style={{minWidth:130,textAlign:'center'}}>{monthLabel(month)}</strong><button className="btn" aria-label="Next month" onClick={()=>setMonth(pmcShiftMonth(month,1))}><ChevronRight size={15}/></button>
+  const nav=<div className="inline" role="group" aria-label="Choose month"><button className="btn pmc-arrow" aria-label="Previous month" onClick={()=>setMonth(pmcShiftMonth(month,-1))}><ChevronLeft size={15}/></button>
+    <strong style={{minWidth:130,textAlign:'center'}}>{monthLabel(month)}</strong><button className="btn pmc-arrow" aria-label="Next month" onClick={()=>setMonth(pmcShiftMonth(month,1))}><ChevronRight size={15}/></button>
     {month!==pmcMonthOf(s.date)&&<button className="btn" onClick={()=>setMonth(pmcMonthOf(s.date))}>This month</button>}</div>;
   const summary=<p className="muted" data-testid="pmc-summary">{cnt.Overdue} overdue · {cnt.Due} due · {cnt.Scheduled} scheduled · {cnt.Done} done</p>;
   const tplBtn=mgr&&<button className="btn" disabled={busy||!missing.length} onClick={()=>void addTemplates()} title={missing.length?'Saves the Morning, Evening and Night checklists':'Already added'}>
@@ -48,7 +48,7 @@ export function PmCalendar({phone}:{phone?:boolean}){
       {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(w=><strong key={w} style={{textAlign:'center'}}>{w}</strong>)}{cells}</div>;
   })();
   const list=days.length?days.map(d=><section key={d.date} className="card padded" aria-label={dateLabel(d.date)} style={{marginBottom:8}}><strong>{dateLabel(d.date)}{d.date===s.date?' · today':''}</strong>
-      {d.items.map(o=><div key={o.planId+o.due} style={{marginTop:6}}><OccButton o={o} disabled={b2} onClick={()=>click(o)}/><small className="muted">{o.assetName} · {o.where}{o.register?` · register ${o.register.no}`:''}</small></div>)}</section>)
+      {d.items.map(o=><div key={o.planId+o.due} style={{marginTop:6}}><OccButton o={o} phone={phone} disabled={b2} onClick={()=>click(o)}/><small className="muted">{o.assetName} · {o.where}{o.register?` · register ${o.register.no}`:''}</small></div>)}</section>)
     :<Empty title="No preventive work this month" body="Plans show here on the days they fall due."/>;
   const amcCards=<div style={{display:'grid',gridTemplateColumns:phone?'1fr':'repeat(auto-fill,minmax(220px,1fr))',gap:8}}>
     {amcs.map(a=><div key={a.id} className="card padded" aria-label={`AMC ${a.vendor}`}><div className="inline"><strong>{a.vendor}</strong><Pill tone={AMC_TONE[a.status]}>{a.status}</Pill></div>

@@ -252,7 +252,7 @@ export function renderMove(s:any,uid:string,id:string,lineId:string){return rend
     const big=linked({limit:50000000});const ok=execute(big.s,'manager',REV(big.id));assert.equal(bk(ok,big.id).complimentaryLog.at(-1).kind,'revoke');
     const none=linked({company:false});const free=execute(none.s,'manager',REV(none.id));assert.equal(bk(free,none.id).complimentaryLog.at(-1).kind,'revoke','no company: no check');
   });
-  test(T+'in-house RATE INCREASE on an unsplit company stay is not checked on either side (older; goes to the owner)',()=>{
+  test(T+'a higher rate on a FREE company stay adds no room money, so it passes although the limit is low',()=>{
     const {s0,id}=(()=>{const x=linked({limit:50000000});const s0=execute(x.s,'owner',{type:'GRP_LIMIT_SET',company:x.co,limit:100000});return {s0,id:x.id};})();
     assert.equal(reason(()=>execute(s0,'owner',{type:'STAY_RATE_CHANGE',booking:id,rate:900000,scope:'today-next',reason:'Rate corrected'})),'none');
   });

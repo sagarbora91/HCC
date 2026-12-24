@@ -176,6 +176,13 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
     net+=part;tax+=gstLineTax(part,bundled?pl!.taxBps:gstForRoomNight(s,d,b.rate).bps);
     if(bundled){net+=pl!.amount;tax+=gstLineTax(pl!.amount,pl!.taxBps);}
   }
+  // FIX10 point 12: folio A also takes the REST of an unposted night that a cap on another folio does not cover (sfNightLines posts it there). Only folio A's figure changes: it is read for
+  // the block company of a split member (sfStayExposureFor); without this the block's company saw the rest only after the night had posted.
+  const roomAt=sfRouteTarget(b,'room'),capElse=folio===SF_PRIMARY&&roomAt!==SF_PRIMARY?sfCapOn(b,roomAt):undefined;
+  if(b.status!=='Departed'&&capElse!==undefined)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)&&!csNightOn(b,d)){
+    const rest=b.rate-sfCapShare(capElse,b.rate),pl=catPlanNightLine(s,b,d);
+    if(rest>0){net+=rest;tax+=gstLineTax(rest,pl?.planBundled?pl.taxBps:gstForRoomNight(s,d,b.rate).bps);}
+  }
   // SF2B-MEALS20 (owner 2 Dec 2026, SFQ-3): the agreed nights not yet posted bring their separately priced meal plan only to the folio `extras` is routed to (a plan is posted as its own line
   // and goes through the extras route); a folio that holds only `room` no longer counts it (it never counted add-ons of unposted nights before; the posted plan lines now sit on the extras folio)
   if(b.status!=='Departed'&&f&&sfRouteTarget(b,'extras')===folio)for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)){const pl=catPlanNightLine(s,b,d),free=csNightOn(b,d);
@@ -228,6 +235,20 @@ export function grpReceivable(s:State,c:GRPCompany){
  */
 export function grpExposure(s:State,c:GRPCompany){
   return grpReceivable(s,c)+grpCompanyBookings(s,c).filter(b=>b.status!=='Departed').reduce((a,b)=>a+sfStayExposureFor(s,b,c.id),0); // F8-SF-DOMAIN: per company folio
+}
+/** FIX10 (in-house rate increase; server CompanyCreditCheck.WatchAsync): call BEFORE the change. The returned check, run after it, gives the refusal of the first company
+ *  carrying the stay whose exposure the change raised beyond its limit (no override), else undefined. Each company is judged once. */
+export function grpRiseWatch(s:State,x:Booking):()=>string|undefined{
+  const cos=grpSlice(s).companies.filter(c=>grpCompanyBookings(s,c).some(y=>y.id===x.id)),before=new Map(cos.map(c=>[c.id,grpExposure(s,c)]));
+  return()=>{
+    for(const co of cos){
+      const after=grpExposure(s,co);
+      if(after<=before.get(co.id)!)continue;
+      const subject=sfStayExposureFor(s,x,co.id),refusal=grpCreditRefusal(co,after-subject,subject,'booking');
+      if(refusal)return refusal;
+    }
+    return undefined;
+  };
 }
 export type GRPCreditLevel='ok'|'near'|'over'|'none';
 export function grpCreditLevel(limit:number,exposure:number):GRPCreditLevel{if(limit<=0)return exposure>0?'over':'none';return exposure>limit?'over':exposure>=limit*0.8?'near':'ok';}

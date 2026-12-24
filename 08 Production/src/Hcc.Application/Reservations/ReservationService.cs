@@ -44,6 +44,10 @@ public sealed class ReservationService(IReservationStore reservations, IInventor
             if (sources is not null) await sources.EnsureUsableAsync(tx, context.PropertyId, source, c).ConfigureAwait(false); // MA-11: no retired source
             var notes = TrimNotes(request.Notes);
             var company = ToCompany(request.Company);
+            // DEC-335: a pickup billed to one company in a master billed to another locks both; company-id order (the order of WatchAsync and the posting guard)
+            if (request.GroupBlockId is { } pickup && request.Company?.CompanyId is { } own && credit is not null
+                && await credit.BlockCompanyAsync(tx, context.PropertyId, pickup, c).ConfigureAwait(false) is { } master && master.CompanyId < own)
+                await credit.LockAsync(tx, context.PropertyId, master.CompanyId, c).ConfigureAwait(false);
             var account = await AccountAsync(tx, context.PropertyId, request.Company, c).ConfigureAwait(false);
             if (account is not null) company = new ReservationCompany(account.Name, account.Gstin, account.CompanyId);
 

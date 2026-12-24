@@ -162,4 +162,22 @@ export function register({test,M,assert}){
     b.lines.push({id:'L-R',kind:'room',date:b.arrival,label:'Room night',amount:0,taxBps:500});
     assert.equal(M.grpBookingExposure(s,b),want/2);
   });
+
+  // DEC-335 with FIX10 point 11: cases 1 and 2 of the server's Dec335GroupRateTests. An in-house rate increase of a member of a bill-to-company block is held to the block company's limit.
+  for(const capped of [false,true])test('[CREDIT] DEC-335 rate rise of a group member'+(capped?', room on a capped second-company folio':'')+': one paisa over the block company limit is refused, exactly at it passes',()=>{
+    let s=structuredClone(seed());
+    const b=bk(s,'HCC-1044');b.receipts=[];b.lines=[];b.rate=300000;
+    if(capped){
+      s=M.execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Cap Co (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:50000000});
+      s=M.execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:s.groupsX.companies.at(-1).id},routes:['room'],capPerNight:250000,reason:'Company pays to a cap'});
+    }
+    const x=bk(s,'HCC-1044'),nights=(Date.parse(x.departure)-Date.parse(x.arrival))/864e5,used=M.grpExposure(s,co(s,'CO-1')),limit=used+nights*105000;
+    const RISE={type:'STAY_RATE_CHANGE',booking:'HCC-1044',rate:400000,scope:'today-next',reason:'Rate corrected'};
+    const at=n=>M.execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:n});
+    const over=at(limit-1);
+    assert.throws(()=>M.execute(over,'owner',RISE),/Credit limit exceeded/);
+    assert.equal(bk(over,'HCC-1044').rate,300000);
+    const ok=M.execute(at(limit),'owner',RISE);
+    assert.equal(M.grpExposure(ok,co(ok,'CO-1')),limit);
+  });
 }

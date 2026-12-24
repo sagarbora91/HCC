@@ -71,6 +71,9 @@ public interface ICompanyCreditStore
 
     /// <summary>DEC-335: the open group master of a block billed to a company account, or null.</summary>
     Task<(long GroupId, long CompanyId)?> BlockCompanyAsync(ICommandTransaction tx, int propertyId, long groupBlockId, CancellationToken ct = default);
+
+    /// <summary>FIX10: <see cref="ICompanyCreditGuard.BilledAsync"/>; the same three ways <c>FactsSql</c> counts a reservation.</summary>
+    Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -87,7 +90,17 @@ public interface ICompanyCreditGuard
     /// <summary>DEC-335: the open group master of a block billed to a company account (a pickup adds its nights to that company's exposure), or null.</summary>
     Task<(long GroupId, long CompanyId)?> BlockCompanyAsync(ICommandTransaction tx, int propertyId, long groupBlockId, CancellationToken ct = default)
         => Task.FromResult<(long GroupId, long CompanyId)?>(null); // stand-in guards of module tests know no group masters
+
+    /// <summary>FIX10: every company whose exposure holds this reservation, in company-id order (the lock order of <c>CompanyFolioPostingGuard</c>). Test doubles that bill nothing keep the empty list.</summary>
+    Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<BilledCompany>>([]);
 }
+
+/// <summary>A company that carries a reservation: <c>Kind</c> "stay" (its own company or a company folio; SubjectId = the reservation) or "group" (the master it is a member of; SubjectId = the group).</summary>
+public sealed record BilledCompany(long CompanyId, string Kind, long SubjectId);
+
+/// <summary>A billed company and its exposure before a change (<see cref="CompanyCreditCheck.WatchAsync"/>).</summary>
+public sealed record CompanyWatch(CompanyRow Company, CompanyExposure Before, string Kind, long SubjectId);
 
 /// <summary>
 /// Company credit (DEC-076, audit A03a-05): the exposure of a company account (<see cref="CompanyExposure"/> defines it), the guard the billing
@@ -108,6 +121,9 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
 
     public Task<(long GroupId, long CompanyId)?> BlockCompanyAsync(ICommandTransaction tx, int propertyId, long groupBlockId, CancellationToken ct = default)
         => store.BlockCompanyAsync(tx, propertyId, groupBlockId, ct);
+
+    public Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+        => store.BilledAsync(tx, propertyId, reservationId, ct);
 
     private async Task<CompanyExposure> ComputeAsync(ICommandTransaction? tx, int propertyId, CompanyCreditFacts f, CancellationToken ct)
     {
@@ -326,6 +342,32 @@ public static class CompanyCreditCheck
         ArgumentNullException.ThrowIfNull(before);
         var after = await guard.ExposureAsync(tx, company.PropertyId, company.CompanyId, ct).ConfigureAwait(false);
         CompanyCreditRules.EnsureChange(company.CompanyId, company.Name, new Paise(company.CreditLimitPaise), before.Total, after.Total, after.Of(kind, subjectId), what);
+    }
+
+    /// <summary>
+    /// FIX10 (in-house rate increase): call BEFORE the change. Locks every company that carries the reservation and reads its exposure; <paramref name="except"/> are companies another
+    /// guard of the same command already watches (the company folios of <c>CompanyFolioPostingGuard</c>), so each company is checked once.
+    /// </summary>
+    public static async Task<IReadOnlyList<CompanyWatch>> WatchAsync(ICompanyCreditGuard guard, ICommandTransaction tx, int propertyId, long reservationId, IReadOnlyCollection<long>? except, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        var watches = new List<CompanyWatch>();
+        foreach (var b in await guard.BilledAsync(tx, propertyId, reservationId, ct).ConfigureAwait(false))
+        {
+            if (except?.Contains(b.CompanyId) == true || watches.Any(w => w.Company.CompanyId == b.CompanyId)) continue;
+            var co = await guard.LockAsync(tx, propertyId, b.CompanyId, ct).ConfigureAwait(false);
+            watches.Add(new CompanyWatch(co, await guard.ExposureAsync(tx, propertyId, b.CompanyId, ct).ConfigureAwait(false), b.Kind, b.SubjectId));
+        }
+
+        return watches;
+    }
+
+    /// <summary>FIX10: call AFTER the change; each watched company is refused when the change raised its exposure beyond its limit.</summary>
+    public static async Task EnsureWatchedAsync(ICompanyCreditGuard guard, ICommandTransaction tx, IReadOnlyList<CompanyWatch> watches, string what, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(watches);
+        foreach (var w in watches)
+            await ChangeAsync(guard, tx, w.Company, w.Before, w.Kind, w.SubjectId, what, ct).ConfigureAwait(false);
     }
 
     /// <summary>
