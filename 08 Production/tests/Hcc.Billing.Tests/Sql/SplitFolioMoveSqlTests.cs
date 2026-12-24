@@ -190,7 +190,7 @@ public class SplitFolioMoveSqlTests(BillingDb db) : IClassFixture<BillingDb>
         var req = (await rig.Mover.MoveAsync(Ctx(FolioChargeMoveService.OpMove, Who.Reception), Move(rid, night.ChargeId, 2, "Brother pays tonight with discount", disc.ChargeId!.Value), Ct)).Value;
         Assert.Equal("PendingApproval", req.Status);
         var charge = await db.LongAsync("SELECT amount_paise FROM bill.charge WHERE charge_id = @c", ("@c", SqlDbType.BigInt, night.ChargeId));
-        var view = (await db.Queries.GetFolioAsync(db.As(Who.Owner), fa)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
+        var view = (await db.Queries.GetFolioAsync(db.As(Who.Owner), fa, Ct)).Approvals.Single(a => a.ApprovalId == req.ApprovalId);
         Assert.Equal(charge - 20_000, view.AmountPaise);
         Assert.Equal([disc.ChargeId!.Value], view.AlsoChargeIds!);
         Assert.Equal("B", view.ToFolioLetter);
