@@ -75,7 +75,8 @@ The existing guards read the same figure. Routing posted lines no longer raises 
 
 - New `GroupNightExposureSqlTests` (11 cases). All 11 fail with the old `src`.
 - Prototype `stream-company-credit.mjs`: parity (Rs 12,600) and the 7,500 slab on both sides (Rs 17,936 and Rs 15,750). The app is unchanged, so these pass without the server change; the server twins are in the class above.
-- Old tests changed because they asserted the old rule (master = routed lines only): `CompanyCreditSqlTests` (routing case: refusal now at creation; reroute refusal kept and one more added), `GroupsHttpTests` (refusal at `CreateGroup`), `GroupSplitFolioSqlTests` (6: master Rs 12,600), `Fix9BlockMemberRevokeSqlTests` (a revoke now raises the figure by the two nights).
+- Old tests changed because they asserted the old rule (master = routed lines only): `CompanyCreditSqlTests` (routing case: refusal now at creation; reroute refusal kept and one more added), `GroupsHttpTests` (refusal at `CreateGroup`), `GroupSplitFolioSqlTests` (6: master Rs 12,600), `Fix9BlockMemberRevokeSqlTests` (stopping a block member's free stay now checks the block company: refused one paisa under the two nights, accepted at them; before the audit fix it passed).
+- Audit fix tests: new cases for F1-F4 and F6 in `GroupNightExposureSqlTests` (19 in all), F3 and F7 in `Dec335GroupRateTests`, two app cases in `stream-company-credit.mjs`. F1-F5 and F7 tests failed before their fix (except the app F1 case, which the app never had).
 
 ## Checks after the audit fixes (head `dd5b3c4e`, 24 Dec 2026)
 
