@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using Hcc.Application.Stays;
 using Hcc.Contracts;
+using Hcc.Contracts.Groups;
 using Hcc.Contracts.Billing;
 using Hcc.Contracts.Inventory;
 using Hcc.Contracts.Reservations;
@@ -219,6 +220,45 @@ public sealed class Sf3CompStayTests
         var audit = Convert.ToString(await s.ScalarAsync("SELECT TOP (1) detail FROM plat.audit_event WHERE action = 'CHARGE_MOVED'", Ct), CultureInfo.InvariantCulture);
         Assert.Contains("charged to the company", audit, StringComparison.Ordinal);
         _ = stay;
+    }
+
+    /// <summary>
+    /// FIX10 point 10: "Charge the company" is checked against the company's limit like every move onto its folio (the app refuses it; the server skipped the check).
+    /// One paisa short: refused, nothing saved, and through an approval the request stays Pending. Exactly at the limit: it passes.
+    /// </summary>
+    [Fact]
+    public async Task FIX10_charging_a_free_night_to_the_company_is_refused_beyond_its_limit_and_passes_exactly_at_it()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var (staff, booking, _, company, _, view, memo) = await CompNightAsync(s, "Comp Limit Guest (fictional)", "9800000309", "1309");
+        var night = Assert.Single(view.Lines, l => l.Kind == "room");
+        var co = await s.CountAsync($"SELECT payer_company_id FROM bill.folio WHERE folio_id = {company.FolioId}", Ct);
+        var needed = memo + (memo * 500 / 10_000); // the room slab of this rate is 5 %
+        var used = (await Wire.GetAsync<CompanyBookView>(staff.Owner, "/groups/companies", Ct)).Companies.Single(c => c.CompanyId == co).Credit!.ExposurePaise;
+        Task LimitAsync(long limit) => s.ScalarAsync(string.Format(CultureInfo.InvariantCulture, "UPDATE grp.company_account SET credit_limit_paise = {0} WHERE company_id = {1}", limit, co), Ct);
+        Task<int> ChargesAsync() => s.CountAsync($"SELECT COUNT(*) FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {booking.ReservationId}", Ct);
+        var rows = await ChargesAsync();
+
+        await LimitAsync(used + needed - 1);
+        var request = new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, company.Seq, "Company is the host", null, "charge");
+        var over = await Wire.CommandFailsAsync(staff.Owner, "MoveFolioCharge", request, HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("CREDIT_LIMIT", ReasonOf(over));
+        Assert.Equal(rows, await ChargesAsync());
+        Assert.Equal(0, await s.CountAsync("SELECT COUNT(*) FROM bill.charge_move", Ct));
+        Assert.Equal(0, await s.CountAsync("SELECT COUNT(*) FROM bill.approval WHERE action = 'line-move'", Ct));
+
+        // through an approval: the request is filed, the decision is refused, the request stays Pending and nothing is posted
+        var filed = await Wire.CommandAsync<MoveFolioChargeResult>(staff.Reception, "MoveFolioCharge", request, Ct);
+        var pending = (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{view.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == filed.ApprovalId);
+        var decide = await Wire.CommandFailsAsync(staff.Owner, "DecideApproval", new DecideApprovalRequest(pending.ApprovalId, true, "seen", pending.Version), HttpStatusCode.Conflict, "INVALID_TRANSITION", Ct);
+        Assert.Equal("CREDIT_LIMIT", ReasonOf(decide));
+        Assert.Equal("Pending", (await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{view.FolioId}", Ct)).Approvals.Single(a => a.ApprovalId == filed.ApprovalId).Status);
+        Assert.Equal(rows, await ChargesAsync());
+
+        await LimitAsync(used + needed); // exactly at the limit
+        await Wire.CommandAsync<ApprovalResult>(staff.Owner, "DecideApproval", new DecideApprovalRequest(pending.ApprovalId, true, "seen", pending.Version), Ct);
+        var onB = Assert.Single((await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{company.FolioId}", Ct)).Lines, l => l.Kind == "room");
+        Assert.Equal((memo, needed - memo), (onB.AmountPaise, onB.TaxPaise));
     }
 
     /// <summary>FIX6 DEC-328 "Keep the night free": Rs 0.00 on the company folio, the memo follows, still one complimentary night; a Reception request carries the choice into the approval, the Owner decides it.</summary>

@@ -38,7 +38,7 @@ export const PAPER_ROUND_COLS:RptColumn[]=[col('no','Paper invoice no','text'),c
 export const paperRounding=registerReport({
   id:'rpt.tax.paper-rounding',title:'Paper invoice rounding report',area:'tax',priority:'P1',status:'built',moneyFlag:true,moneyGate:'PERM-ACC-013',viewPerms:['PERM-ACC-013'],dateClass:'D-B',
   params:[...rangeParams('D-B'),{key:'status',label:'Status',type:'enum',options:STATUS_OPTIONS,default:'all'}],columns:PAPER_ROUND_COLS,
-  dateBasis:'One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC\'s own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The paper total is HCC\'s folio total rounded to the nearest rupee (at most 0.50 apart either way); slab differences stay inside the 5-paise band unless the Owner accepted a reason.',
+  dateBasis:'One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC\'s own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The paper total is HCC\'s folio total rounded to the nearest rupee (at most 0.50 apart either way); a rate slab whose taxable value, CGST or SGST differs from HCC\'s by more than 5 paise needs a written reason and is confirmed by the Owner only.',
   formats:['screen','xlsx','pdf','csv'],phone:'no',
   select:(s,_uid,p)=>{
     range(p);

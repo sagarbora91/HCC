@@ -231,15 +231,19 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
         var now = Now;
         // D7 (fix round 9, audit A): the company folio's exposure BEFORE the revoke record exists. Taken after the insert, "before" already counted the nights as charged (the record decides which nights are free), so
         // before = after and a revoke could take a company over its limit without a refusal. A set (making a stay free) can only lower the exposure and needs no watch.
-        var d7 = p.Direction == Rules.Set ? null : await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
-        // The same for a booking billed to a company account WITHOUT a company folio (never both paths for one stay): the company-credit check that guards a company booking (ReservationService requote). Taken ahead of the record.
-        Hcc.Application.Groups.CompanyRow? account = null;
-        Hcc.Domain.Groups.CompanyExposure? beforeStay = null;
-        if (p.Direction != Rules.Set && d7 is null && credit is not null && p.Res.CompanyId is { } companyId)
+        // Lock order: the stay, then EVERY company that carries it in company-id order, before d7 and the watches lock their own ones again (audit N4)
+        if (p.Direction != Rules.Set && credit is not null)
         {
-            account = await credit.LockAsync(tx, propertyId, companyId, c).ConfigureAwait(false);
-            beforeStay = await credit.ExposureAsync(tx, propertyId, companyId, c).ConfigureAwait(false);
+            if (split is not null) await split.LockStayAsync(tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
+            foreach (var b in await credit.BilledAsync(tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false))
+                await credit.LockAsync(tx, propertyId, b.CompanyId, c).ConfigureAwait(false);
         }
+
+        var d7 = p.Direction == Rules.Set ? null : await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
+        // The same for every other company that carries the stay (its own company, the company of a group master it is a member of): taken ahead of the record. The company folios stay with d7.
+        var watches = p.Direction != Rules.Set && credit is not null
+            ? await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, propertyId, p.Res.ReservationId, d7?.Select(w => w.CompanyId).ToList(), c).ConfigureAwait(false)
+            : [];
 
         var recordId = await store.InsertRecordAsync(tx, new NewCompRecord(propertyId, p.Res.StayId, p.Res.ReservationId, p.Direction, p.From, p.Reason, requestedBy, approvedBy, requestedUtc, now, approvalId,
             p.Direction == Rules.Set ? p.MemoPaise : null), c).ConfigureAwait(false);
@@ -299,7 +303,7 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
                 changed++;
             }
             await CompanyFolioPostingGuard.AfterAsync(split, tx, propertyId, d7, c).ConfigureAwait(false); // D7: revoking onto a company folio over its limit is refused, no override
-            if (account is not null && beforeStay is not null) await Hcc.Application.Groups.CompanyCreditCheck.ChangeAsync(credit!, tx, account, beforeStay, "stay", p.Res.ReservationId, "booking", c).ConfigureAwait(false); // refused only when the revoke raises the company's exposure beyond its limit
+            if (watches.Count > 0) await Hcc.Application.Groups.CompanyCreditCheck.EnsureWatchedAsync(credit!, tx, watches, "booking", c).ConfigureAwait(false); // refused only when the revoke raises a company's exposure beyond its limit
         }
 
         foreach (var fid in touched) await billing.TouchFolioAsync(tx, fid, c).ConfigureAwait(false);

@@ -26,8 +26,15 @@ public sealed record CompanyExposureItem(string Kind, long Id, string Reference,
 /// </list>
 /// Departed stays paid by the guest count nothing; cancelled, no-show and expired bookings count nothing.
 /// </summary>
-public sealed record CompanyExposure(Paise Receivable, Paise OpenStays, Paise GroupMasters, IReadOnlyList<CompanyExposureItem> Items)
+public sealed record CompanyExposure(Paise Receivable, Paise OpenStays, Paise GroupMasters, IReadOnlyList<CompanyExposureItem> Items,
+    IReadOnlyDictionary<long, Paise>? MemberMaster = null)
 {
+    /// <summary>
+    /// DEC-335: the master share still in the folio balance of a member billed to the same company as its group master (posted lines, less what was already transferred; unposted
+    /// nights are not in the balance). A company credit of that folio takes it out of <c>used</c> beside the "stay" item, so the balance is not counted twice.
+    /// </summary>
+    public Paise MasterShareOf(long reservationId) => MemberMaster is not null && MemberMaster.TryGetValue(reservationId, out var v) ? (v < GroupMasters ? v : GroupMasters) : Paise.Zero;
+
     public Paise Total => Receivable + OpenStays + GroupMasters;
 
     /// <summary>The exposure of one stay or group in <see cref="Items"/> (0 when absent).</summary>
@@ -73,11 +80,13 @@ public static class CompanyCreditRules
     /// <summary>
     /// A change to something already billed to the company (an amended booking, newly routed group lines): refused only when it raises the
     /// exposure (<paramref name="before"/> → <paramref name="after"/>) and the result is beyond the limit; a change that lowers it always passes.
-    /// <paramref name="subject"/> = the booking's / group's exposure after the change; used = after − subject.
+    /// <paramref name="subject"/> = the booking's / group's exposure after the change. What the change needs is that figure, or the whole rise when it is larger (the rise
+    /// can sit in another item: a group master instead of the stay, a stay instead of the group); used = after − needed.
     /// </summary>
     public static void EnsureChange(long companyId, string company, Paise limit, Paise before, Paise after, Paise subject, string what)
     {
         if (after <= before) return;
-        Ensure(companyId, company, limit, after - subject, subject, what);
+        var needed = subject > after - before ? subject : after - before;
+        Ensure(companyId, company, limit, after - needed, needed, what);
     }
 }

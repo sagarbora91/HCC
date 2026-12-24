@@ -33,9 +33,13 @@ export function sfMoveRequestText(s:State,a:Pick<Approval,'booking'|'target'|'am
   const meta=(a.meta??{}) as Record<string,unknown>,to=meta.toFolio?String(meta.toFolio):'',from=meta.folio?String(meta.folio):'',choice=String(meta.compChoice??'');
   const b=s.bookings.find(x=>x.id===a.booking),l=b?.lines.find(x=>x.id===a.target);
   const name=to?`Move a charge to folio ${to}`:'Move a charge to another folio';
-  const where=l?`${l.label}${from?` · from folio ${from}`:''}${to?` to folio ${to}`:''}`:from?`from folio ${from}`:'';
+  // FIX10: the charge and the discount lines that move with it: the amount shown is the NET, and the discount is named. With a line not loaded the approval's own (net) amount is shown.
+  const also=(Array.isArray(meta.alsoMove)?(meta.alsoMove as unknown[]).map(String):[]).map(id=>b?.lines.find(x=>x.id===id)),discounts=also.filter(x=>!!x&&x.kind==='discount'&&x.amount<0) as NonNullable<typeof l>[];
+  const known=!!l&&also.every(x=>!!x),net=known?money(Math.abs(also.reduce((n,x)=>n+x!.amount,l!.amount))):money(a.amount);
+  const less=discounts.length?` ${money(l?.amount??0)}, less ${discounts.map(d=>`${d.label} ${money(-d.amount)}`).join(', less ')}`:'';
+  const where=l?`${l.label}${less}${from?` · from folio ${from}`:''}${to?` to folio ${to}`:''}`:from?`from folio ${from}`:'';
   const freeNight=!!choice||(!!l&&l.amount===0&&l.memo!==undefined&&!l.nightRestOf); // a Rs 0 line with a memo is a complimentary night, live or reversed
-  if(!freeNight)return {name,where,amount:money(a.amount)};
+  if(!freeNight)return {name,where,amount:net};
   const memo=l?.memo??a.amount;
   if(choice==='charge'&&to){
     let p:SfChargeSplit|undefined;

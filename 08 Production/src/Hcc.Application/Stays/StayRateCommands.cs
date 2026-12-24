@@ -74,7 +74,8 @@ public interface IStayRateStore
 /// </summary>
 public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy, IStayRateStore rates, IStayChangeStore stays, IBillingStore billing,
     IGstRateResolver gst, IStayNightPricer pricer, TimeProvider clock, IGstChargeSnapshots? gstSnapshots = null, IBusinessDayGuard? days = null,
-    Hcc.Application.Configuration.ISettingsReader? settings = null, Hcc.Application.Billing.ISplitFolioStore? split = null, ComplimentaryNightPosting? complimentary = null) // F8-INT; DEC-329: complimentary = a night covered by a complimentary record is re-posted free: split = the stay's folios (re-post on each night's own folio)
+    Hcc.Application.Configuration.ISettingsReader? settings = null, Hcc.Application.Billing.ISplitFolioStore? split = null, ComplimentaryNightPosting? complimentary = null,
+    Hcc.Application.Groups.ICompanyCreditGuard? credit = null) // FIX10: a rate increase is held to the company limit; F8-INT; DEC-329: complimentary = a night covered by a complimentary record is re-posted free: split = the stay's folios (re-post on each night's own folio)
 {
     public const string OpChangeStayRate = "ChangeStayRate";
     public const string Permission = "PERM-STY-010";
@@ -201,6 +202,10 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
             foreach (var l in await billing.LinesAsync(tx, fid, c).ConfigureAwait(false)) { lines.Add(l); folioOf[l.ChargeId] = fid; }
         var explicitFolio = folioIds.Count > 1;
         var d7 = await Hcc.Application.Billing.CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, s.ReservationId, c).ConfigureAwait(false); // F8-FIX M2
+        // FIX10: an in-house rate INCREASE is held to the limit of every company that carries the stay, also on nights not posted yet. Company folios stay with d7 (one check per company).
+        var rises = credit is not null && input.Rate.Value > oldRate
+            ? await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, propertyId, s.ReservationId, d7?.Select(w => w.CompanyId).ToList(), c).ConfigureAwait(false)
+            : [];
         var touched = new HashSet<long>();
         var reversed = lines.Where(l => l.ReversesChargeId is not null).Select(l => l.ReversesChargeId!.Value).ToHashSet();
         var capNow = split is null ? null : await split.NightCapAsync(tx, s.ReservationId, c).ConfigureAwait(false); // SF2B-CAP: the per-night cap in force now
@@ -293,6 +298,7 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
         foreach (var fid in touched) await billing.TouchFolioAsync(tx, fid, c).ConfigureAwait(false); // F8-INT: every folio that got a re-post (single folio: s.FolioId)
         // F8-FIX M2 (SF-CONTRACT §7.3): a higher rate on nights routed to the company folio is refused when that folio goes over the company's limit
         await Hcc.Application.Billing.CompanyFolioPostingGuard.AfterAsync(split, tx, propertyId, d7, c).ConfigureAwait(false);
+        if (rises.Count > 0) await Hcc.Application.Groups.CompanyCreditCheck.EnsureWatchedAsync(credit!, tx, rises, "booking", c).ConfigureAwait(false); // FIX10
 
         var json = JsonSerializer.Serialize(reposted.Select(r => new { reversal = N(r.ReversalChargeId), line = N(r.NewChargeId), night = r.Night.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }));
         var changeId = await rates.InsertChangeAsync(tx, new StayRateChangeRow(propertyId, s.StayId, s.ReservationId, s.CurrentRoomId, bd, now, changedBy, approvalId, approvedBy,

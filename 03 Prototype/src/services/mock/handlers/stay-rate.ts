@@ -3,6 +3,7 @@
 import {csFail} from './comp-stay'; // SF3-C1
 import {CS_TEXT,csNightOn,csNightLabel,isCompNight} from '../../../domain/streams/comp-stay'; // SF3-C1; DEC-329
 import type {Handler,Kit} from '../commands';
+import {grpRiseWatch} from '../../../domain/streams/groups'; // FIX10
 import type {Approval,Booking,GuestAgreedRate,STRRateChange} from '../../../domain/types';
 import {money} from '../../../domain/money';
 import {gstForRoomNight} from '../../../domain/gst';
@@ -20,6 +21,7 @@ export function strApply(k:Kit,x:Booking,c:STRInput,approval?:Approval):STRRateC
   // CTL-01: what the change is judged against, read BEFORE the booking moves. An Owner-set (or Owner-approved) rate becomes the new agreed rate.
   const moves=c.rate!==old.rate,agreed=strAgreedRate(s,x),bps=strThresholdBps(s),tariff=strTariff(s,x);
   const over=moves&&strOverThreshold(s,x,c.rate),ownerSet=s.users.find(u=>u.id===uid)?.role==='Owner';
+  const rise=c.rate>old.rate?grpRiseWatch(s,x):undefined; // FIX10: read before anything moves
   // `next`: tonight keeps the old rate — post tonight's night now (as the night audit would) before the rate changes.
   if(c.scope==='next'&&x.arrival<=s.date&&s.date<x.departure&&!strNightClosed(s,s.date))k.addNight(x,s.date);
   const reposted:STRRateChange['reposted']=[];
@@ -46,6 +48,7 @@ export function strApply(k:Kit,x:Booking,c:STRInput,approval?:Approval):STRRateC
     }
   }
   x.rate=c.rate;x.people=c.people;
+  const over_=rise?.();if(over_)k.fail('INVALID_TRANSITION',over_); // FIX10 (server: EnsureWatchedAsync); a refused approval stays pending
   if(c.children)x.children=c.children;else delete x.children;
   x.version++;
   const st=s.stayRateX??(s.stayRateX={changes:[]});
@@ -74,10 +77,12 @@ export function strRecordStayChange(k:Kit,x:Booking,rate:number,what:string,reas
   const ch:STRRateChange={id:id('STR'),booking:x.id,room:x.room,date:s.date,at:s.clock,by:uid,scope:'today-next',reason:why,
     oldRate:x.rate,newRate:rate,oldPeople:x.people,newPeople:x.people,oldChildren:x.children??0,newChildren:x.children??0,effectiveFrom:s.date,reposted:[],
     tariff,agreedRate:agreed,agreedAfter:owner?rate:agreed,thresholdBps:bps,overThreshold:over};
+  const rise=rate>x.rate?grpRiseWatch(s,x):undefined; // FIX10: the departure has already moved, so only the rate is judged
   (s.stayRateX??(s.stayRateX={changes:[]})).changes.push(ch);
   if(over)s.audit.unshift({id:id('audit'),at:s.clock,actor:k.user.name,action:'RATE REDUCTION OVER THRESHOLD',
     detail:`${x.id} · ${ch.id} · agreed ${money(agreed)} → ${money(rate)} · ${strReductionBps(agreed,rate)} bps below the agreed rate (threshold ${bps} bps) · changed by ${k.user.name} · applied directly · ${why}`});
   x.rate=rate;
+  const refusal=rise?.();if(refusal)k.fail('INVALID_TRANSITION',refusal);
   return ch;
 }
 

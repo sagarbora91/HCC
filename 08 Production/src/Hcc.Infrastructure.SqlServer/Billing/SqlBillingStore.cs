@@ -265,8 +265,9 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await rd.ReadAsync(ct).ConfigureAwait(false))
         {
-            var choice = rd.GetString(2).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault(t => t is "free" or "charge"); // DEC-328: the choice rides in the list as a word
-            map[rd.GetInt64(0)] = choice is null ? rd.GetString(1) : rd.GetString(1) + "|" + choice;
+            var tokens = rd.GetString(2).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var choice = tokens.FirstOrDefault(t => t is "free" or "charge"); // DEC-328: the choice rides in the list as a word
+            map[rd.GetInt64(0)] = rd.GetString(1) + "|" + choice + "|" + string.Join(',', tokens.Where(t => t.All(char.IsAsciiDigit)));
         }
 
         return map;

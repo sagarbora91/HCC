@@ -20,7 +20,7 @@ export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:s
 export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number;
   /** SF3-B1: the method the receipt was entered with when its payment type was corrected (then `tender` is the current method). */correctedFrom?:string|null};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
-  decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null;compChoice?:string|null};
+  decidedBy:number|null;expiresUtc:string;resultId:number|null;version:string;toFolioLetter?:string|null;compChoice?:string|null;alsoChargeIds?:number[]|null};
 export type SrvFolioTotals={netPaise:number;taxPaise:number;totalPaise:number;paidPaise:number;depositPaise:number;companyCreditPaise:number;balancePaise:number};
 export type SrvFolio={folioId:number;reservationId:number;reservationStatus:string;businessDate:string;version:string;lines:SrvFolioLine[];receipts:SrvFolioReceipt[];
   approvals:SrvApproval[];totals:SrvFolioTotals;
@@ -97,7 +97,7 @@ export function approvalFromServer(a:SrvApproval,bookingId:string):Approval{
   else if(a.action==='credit')out.kind='company-credit';
   else if(a.action==='guest-credit')out.kind='guest-credit'; // F8C-SYNC: LF B2 guest credit (RequestGuestCredit), the split checkout names it per folio
   else if(a.action==='correction'){out.kind='correction';out.target=protoId(a.targetId);}
-  else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);if(a.toFolioLetter)out.meta={...out.meta,toFolio:a.toFolioLetter};if(a.compChoice)out.meta={...out.meta,compChoice:a.compChoice};} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
+  else if(a.action==='line-move'){out.kind='line-move';out.target=protoId(a.targetId);if(a.toFolioLetter)out.meta={...out.meta,toFolio:a.toFolioLetter};if(a.compChoice)out.meta={...out.meta,compChoice:a.compChoice};if(a.alsoChargeIds?.length)out.meta={...out.meta,alsoMove:a.alsoChargeIds.map(protoId)};} // SF2B-MOVE (SFQ-5): a Manager / Owner decides it; never a discount
   else if(a.action==='payment-type'){out.kind='payment-type';out.target=protoId(a.targetId);} // SF3-B1: a Manager / Owner decides it through DecideApproval
   else if(a.action==='stay-complimentary')out.kind='stay-complimentary' as Approval['kind']; // SF3-C1: part 2 files these
   else if(a.action==='cash-difference')out.kind='cash-difference';

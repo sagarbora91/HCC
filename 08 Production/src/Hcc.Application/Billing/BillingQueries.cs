@@ -51,7 +51,14 @@ public sealed class BillingQueries(IBillingStore store, IAccessPolicy policy, Ti
             return new FolioReceiptView(r.ReceiptId, FolioTotals.KindCode(r.Kind), fix?.Current ?? r.Tender, r.Amount.Value, r.BusinessDate, r.Reference, r.RefundOf, refunded.Value, refundable.Value, fix?.EnteredAs);
         }).ToList();
         var moveTargets = await store.MoveRequestTargetsAsync(folioId, ct).ConfigureAwait(false); // SF2B-MOVE
-        var approvals = snap.Approvals.Select(a => ToView(a, now) with { ToFolioLetter = moveTargets.TryGetValue(a.ApprovalId, out var tl) ? tl.Split('|')[0] : null, CompChoice = moveTargets.TryGetValue(a.ApprovalId, out var tc) && tc.Contains('|', StringComparison.Ordinal) ? tc.Split('|')[1] : null }).ToList();
+        var approvals = snap.Approvals.Select(a =>
+        {
+            var view = ToView(a, now);
+            if (!moveTargets.TryGetValue(a.ApprovalId, out var packed)) return view;
+            var part = packed.Split('|'); // letter | choice (may be empty) | ids of the lines that move with the charge
+            var also = part.Length > 2 ? part[2].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => long.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToList() : [];
+            return view with { ToFolioLetter = part[0], CompChoice = part.Length > 1 && part[1].Length > 0 ? part[1] : null, AlsoChargeIds = also.Count > 0 ? also : null };
+        }).ToList();
         var h = snap.Header;
         return new FolioView(h.FolioId, h.ReservationId, h.ReservationStatus, h.BusinessDate, h.Version, lines, receipts, approvals,
             new FolioTotalsView(figures.Net.Value, figures.Tax.Value, figures.Total.Value, figures.Paid.Value, figures.Deposit.Value, figures.CompanyCredit.Value, figures.Balance.Value),

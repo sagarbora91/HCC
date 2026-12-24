@@ -12,7 +12,8 @@ namespace Hcc.Infrastructure.SqlServer.Groups;
 /// <summary>
 /// SQL adapter of company credit (migration 3500, DEC-076). Reads the company's exposure facts in one batch and writes only grp.company_payment.
 /// Live stays = Held / Confirmed / InHouse reservations with <c>company_id</c> = the company, except members (block pickups or attached) of an open
-/// group master billed to the same company — that master carries their company share.
+/// group master billed to a company account. DEC-335: those members come back as <see cref="CompanyMemberRow"/> — the master carries the share the
+/// routing sends it (the master's company), the rest of the stay is owed by the member's own company account, if it has one.
 /// </summary>
 public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : ICompanyCreditStore
 {
@@ -47,7 +48,9 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
         -- Agreed unposted nights count for the company folio only while room is routed to it (bill.folio_route, highest seq).
         -- SF2B-TWOCO (owner 2 Dec 2026, SFQ-14, migration 4957): a stay may have one live company folio PER COMPANY, so `cf` is THIS company's own folio
         -- (payer_company_id = @c); a stay whose live company folios all name other companies adds nothing to @c; a stay with no live company folio counts whole.
-        DECLARE @s TABLE(reservation_id BIGINT PRIMARY KEY, folio_id BIGINT NULL, room_routed BIT NOT NULL);
+        -- DEC-335: group_id NOT NULL = a member of an open company-billed group master (folio_id NULL, every folio of the stay); the other columns are read for members only.
+        DECLARE @s TABLE(reservation_id BIGINT PRIMARY KEY, folio_id BIGINT NULL, room_routed BIT NOT NULL, group_id BIGINT NULL, to_guest BIT NOT NULL DEFAULT 0,
+                         room_primary BIT NOT NULL DEFAULT 1, room_cap BIGINT NULL, extras_primary BIT NOT NULL DEFAULT 1);
         INSERT @s(reservation_id, folio_id, room_routed)
           SELECT r.reservation_id, cf.folio_id,
                  CASE WHEN cf.folio_id IS NULL THEN 1
@@ -61,9 +64,27 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
                   OR (r.company_id = @c
                       AND NOT EXISTS (SELECT 1 FROM bill.folio o WHERE o.reservation_id = r.reservation_id AND o.payer_kind = 'company' AND o.removed_utc IS NULL)
                       AND NOT EXISTS (SELECT 1 FROM grp.group_account g
-                                       WHERE g.company_id = @c AND g.property_id = @p AND g.status = 'Open'
+                                       WHERE g.company_id IS NOT NULL AND g.property_id = @p AND g.status = 'Open'
                                          AND ((g.group_block_id IS NOT NULL AND g.group_block_id = r.group_block_id)
                                               OR EXISTS (SELECT 1 FROM grp.member m WHERE m.group_id = g.group_id AND m.reservation_id = r.reservation_id)))));
+        -- DEC-335: live members of open group masters billed to a company: those of @c's masters, and members billed to @c themselves (their own share). A member
+        -- already in @s holds a company folio of @c (counted as that folio). room_primary / extras_primary: the split-folio route of the category is folio A (only folio A reaches a master).
+        INSERT @s(reservation_id, folio_id, room_routed, group_id, to_guest, room_primary, room_cap, extras_primary)
+          SELECT r.reservation_id, NULL, 1, g.group_id,
+                 CASE WHEN r.company_id = @c AND NOT EXISTS (SELECT 1 FROM bill.folio o WHERE o.reservation_id = r.reservation_id AND o.payer_kind = 'company' AND o.removed_utc IS NULL) THEN 1 ELSE 0 END,
+                 CASE WHEN ISNULL(rf.folio_seq, 1) = 1 THEN 1 ELSE 0 END, CASE WHEN rf.folio_seq > 1 THEN rf.night_cap_paise END,
+                 CASE WHEN ISNULL(ef.folio_seq, 1) = 1 THEN 1 ELSE 0 END
+            FROM grp.group_account g
+            JOIN inv.reservation r ON r.property_id = g.property_id
+                 AND ((g.group_block_id IS NOT NULL AND r.group_block_id = g.group_block_id)
+                      OR EXISTS (SELECT 1 FROM grp.member m WHERE m.group_id = g.group_id AND m.reservation_id = r.reservation_id))
+            OUTER APPLY (SELECT TOP (1) f.folio_seq, f.night_cap_paise FROM bill.folio_route fr JOIN bill.folio f ON f.folio_id = fr.folio_id
+                          WHERE fr.reservation_id = r.reservation_id AND fr.category = 'room' ORDER BY fr.seq DESC) rf
+            OUTER APPLY (SELECT TOP (1) f.folio_seq FROM bill.folio_route fr JOIN bill.folio f ON f.folio_id = fr.folio_id
+                          WHERE fr.reservation_id = r.reservation_id AND fr.category = 'extras' ORDER BY fr.seq DESC) ef
+           WHERE g.property_id = @p AND g.status = 'Open' AND g.company_id IS NOT NULL AND r.status IN ('Held', 'Confirmed', 'InHouse')
+             AND (g.company_id = @c OR (r.company_id = @c AND NOT EXISTS (SELECT 1 FROM bill.folio o WHERE o.reservation_id = r.reservation_id AND o.payer_kind = 'company' AND o.removed_utc IS NULL)))
+             AND NOT EXISTS (SELECT 1 FROM @s x WHERE x.reservation_id = r.reservation_id);
         SELECT r.reservation_id, r.public_no, r.guest_name, r.status,
                ISNULL((SELECT SUM(CASE rc.kind WHEN 'payment' THEN rc.amount_paise WHEN 'refund' THEN -rc.amount_paise ELSE 0 END)
                          FROM pay.receipt rc JOIN bill.folio f ON f.folio_id = rc.folio_id
@@ -72,10 +93,11 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
                          FROM pay.receipt rc JOIN bill.folio f ON f.folio_id = rc.folio_id
                         WHERE f.reservation_id = r.reservation_id AND rc.kind = 'company-credit' AND (s.folio_id IS NULL OR f.folio_id = s.folio_id)), 0)
           FROM @s s JOIN inv.reservation r ON r.reservation_id = s.reservation_id
+         WHERE s.group_id IS NULL
          ORDER BY r.public_no;
         SELECT f.reservation_id, c.charge_id, c.kind, c.service_date, c.label, c.amount_paise, c.tax_bps, c.tax_paise, c.reverses_charge_id
           FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id
-          JOIN @s s ON s.reservation_id = f.reservation_id AND (s.folio_id IS NULL OR f.folio_id = s.folio_id)
+          JOIN @s s ON s.reservation_id = f.reservation_id AND s.group_id IS NULL AND (s.folio_id IS NULL OR f.folio_id = s.folio_id)
          ORDER BY c.charge_id;
         -- SF2B-CAP (owner 2 Dec 2026, SFQ-2, migration 4964): an unposted night puts min(rate, the folio's per-night cap) on the company folio, GST at the slab of the FULL night (tax_bps); the guest's share is never company exposure
         SELECT n.reservation_id, n.night, CASE WHEN cfo.night_cap_paise IS NOT NULL AND cfo.night_cap_paise < n.rate_paise THEN cfo.night_cap_paise ELSE n.rate_paise END, n.tax_bps
@@ -85,14 +107,13 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
          -- unposted night of the company folio (no double count; single-folio stays unchanged: folio_id NULL).
          WHERE (s.folio_id IS NULL
             OR NOT EXISTS (SELECT 1 FROM bill.charge x JOIN bill.folio xf ON xf.folio_id = x.folio_id
-                            WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night
-                              AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id)))
+                            WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night))
            -- D31-3 (fix round 9): a night that will post FREE (the LAST complimentary record whose from-date has come is 'set': the rule of the night posting, InForceRecordAsync) adds no room money to any folio
            AND ISNULL((SELECT TOP (1) cs.kind FROM gst.stay_complimentary cs WHERE cs.reservation_id = n.reservation_id AND cs.from_date <= n.night ORDER BY cs.record_id DESC), '') <> 'set'
          ORDER BY n.reservation_id, n.night;
         -- F8-SF-DOMAIN end
         -- SF2B-ESTIMATE (meals20 audit finding 3): the meal-plan line of every night not yet posted, for THIS company folio only: a SEPARATE plan (MAP, AP) while the folio holds `extras`,
-        -- a BUNDLED plan (CP) while it holds `room` (routes = highest seq, as above). Nights with a live room line on any folio, or with a plan line already posted (bill.meal_plan_night), are
+        -- a BUNDLED plan (CP) while it holds `room` (routes = highest seq, as above). Nights with a room line on any folio (DEC-335: also a reversed one, as the prototype), or with a plan line already posted (bill.meal_plan_night), are
         -- not unposted. TN2 (inventory note 4): a single-folio company stay (folio_id NULL, the whole stay counts) takes the plan lines of every unposted night too, wherever the routes point. The price is the dated one (PostMealPlanNights); guests = max(1, adults + children). The GST is taken by the application layer (food rate / room slab of rate + add-on).
         SELECT n.reservation_id, n.night, ISNULL(pp.amount_paise, 0), CASE WHEN r.adults + r.children < 1 THEN 1 ELSE r.adults + r.children END,
                CASE WHEN m.gst_treatment = 'bundled' AND fz.is_free = 0 THEN 1 ELSE 0 END, n.rate_paise -- D31-3: on a FREE night even a bundled plan posts as its own food line (the restaurant slab), on the extras route
@@ -106,10 +127,10 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
          WHERE r.status <> 'Departed' AND pp.amount_paise > 0
            AND NOT EXISTS (SELECT 1 FROM bill.meal_plan_night mn WHERE mn.reservation_id = n.reservation_id AND mn.service_date = n.night)
            AND (
-                -- (a) an unposted night: no live room line on any folio; the plan line goes where the route of its category points
+                -- (a) an unposted night: no room line on any folio; the plan line goes where the route of its category points. DEC-335 (tn2 finding 5): a night reversed and not
+                -- re-posted brings no plan either (PlanNightCandidatesAsync never posts one without a live room line)
                 (NOT EXISTS (SELECT 1 FROM bill.charge x JOIN bill.folio xf ON xf.folio_id = x.folio_id
-                              WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night
-                                AND x.reverses_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge y WHERE y.reverses_charge_id = x.charge_id))
+                              WHERE xf.reservation_id = n.reservation_id AND x.kind = 'room' AND x.service_date = n.night)
                  AND (s.folio_id IS NULL OR (SELECT TOP (1) fr.folio_id FROM bill.folio_route fr WHERE fr.reservation_id = s.reservation_id AND fr.category = CASE WHEN m.gst_treatment = 'bundled' AND fz.is_free = 0 THEN 'room' ELSE 'extras' END
                        ORDER BY fr.seq DESC) = s.folio_id))
                 -- (b) a night POSTED but not yet given its plan line (by hand with PostRoomNight, or a close interrupted between the night step and the plan step): exactly what
@@ -128,6 +149,7 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
          ORDER BY n.reservation_id, n.night;
         -- /SF2B-ESTIMATE
         SELECT g.group_id FROM grp.group_account g WHERE g.company_id = @c AND g.property_id = @p AND g.status = 'Open' ORDER BY g.group_id;
+        SELECT reservation_id, group_id, to_guest, room_primary, room_cap, extras_primary FROM @s WHERE group_id IS NOT NULL ORDER BY reservation_id;
         """;
 
     public async Task<CompanyCreditFacts> LoadAsync(ICommandTransaction? tx, int propertyId, long companyId, CancellationToken ct = default)
@@ -178,10 +200,69 @@ public sealed class SqlCompanyCreditStore(SqlConnectionFactory connections) : IC
         await rd.NextResultAsync(ct).ConfigureAwait(false);
         var groups = new List<long>();
         while (await rd.ReadAsync(ct).ConfigureAwait(false)) groups.Add(rd.GetInt64(0));
+        await rd.NextResultAsync(ct).ConfigureAwait(false);
+        var members = new List<CompanyMemberRow>();
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var id = rd.GetInt64(0);
+            members.Add(new CompanyMemberRow(id, rd.GetInt64(1), rd.GetBoolean(2), rd.GetBoolean(3), rd.IsDBNull(4) ? null : new Paise(rd.GetInt64(4)), rd.GetBoolean(5),
+                nights.Where(n => n.ReservationId == id).Select(n => (n.Night, n.Rate, n.Bps)).ToList(), plans.Where(p => p.ReservationId == id).Select(p => p.Row).ToList()));
+        }
         var stays = heads.Select(h => new CompanyStayRow(h.Id, h.No, h.Guest, h.Status, lines.Where(l => l.ReservationId == h.Id).Select(l => l.Line).ToList(), h.Paid, h.Credit,
             nights.Where(n => n.ReservationId == h.Id).Select(n => (n.Night, n.Rate, n.Bps)).ToList(),
             plans.Where(p => p.ReservationId == h.Id).Select(p => p.Row).ToList())).ToList();
-        return new CompanyCreditFacts(businessDate, credits, payments, stays, groups);
+        return new CompanyCreditFacts(businessDate, credits, payments, stays, groups, members);
+    }
+
+    public async Task<(long GroupId, long CompanyId)?> BlockCompanyAsync(ICommandTransaction tx, int propertyId, long groupBlockId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("SELECT group_id, company_id FROM grp.group_account WHERE property_id = @p AND group_block_id = @b AND status = 'Open' AND company_id IS NOT NULL;");
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@b", SqlDbType.BigInt, groupBlockId);
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (rd.GetInt64(0), rd.GetInt64(1)) : null;
+    }
+
+    // FIX10 + DEC-335: every company whose FactsSql figure above can hold this reservation: the payers of its live company folios; without one, its own company (member of a
+    // master or not: a member's own share counts there); and the company of every open group master it belongs to (the master share). Rows come in company-id order (the lock order);
+    // a company may appear twice (folio and master) and WatchAsync judges it once. A company that is both the member's own and the master's is listed once, as "group".
+    private const string BilledSql = """
+        DECLARE @ids TABLE(reservation_id BIGINT PRIMARY KEY);
+        INSERT @ids(reservation_id) SELECT DISTINCT CAST(value AS BIGINT) FROM STRING_SPLIT(@r, ',');
+        DECLARE @g TABLE(reservation_id BIGINT NOT NULL, group_id BIGINT NOT NULL, company_id BIGINT NOT NULL);
+        INSERT @g(reservation_id, group_id, company_id)
+          SELECT r.reservation_id, g.group_id, g.company_id FROM @ids i JOIN inv.reservation r ON r.reservation_id = i.reservation_id
+            JOIN grp.group_account g ON g.property_id = r.property_id
+           WHERE g.property_id = @p AND g.status = 'Open' AND g.company_id IS NOT NULL
+             AND ((g.group_block_id IS NOT NULL AND g.group_block_id = r.group_block_id)
+                  OR EXISTS (SELECT 1 FROM grp.member m WHERE m.group_id = g.group_id AND m.reservation_id = r.reservation_id));
+        SELECT company_id, kind, subject_id FROM (
+            SELECT f.payer_company_id AS company_id, 'stay' AS kind, f.reservation_id AS subject_id
+              FROM @ids i JOIN inv.reservation r ON r.reservation_id = i.reservation_id JOIN bill.folio f ON f.reservation_id = r.reservation_id
+             WHERE r.property_id = @p AND f.payer_kind = 'company' AND f.removed_utc IS NULL AND f.payer_company_id IS NOT NULL
+            UNION
+            SELECT r.company_id, 'stay', r.reservation_id FROM @ids i JOIN inv.reservation r ON r.reservation_id = i.reservation_id
+             WHERE r.property_id = @p AND r.company_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM bill.folio o WHERE o.reservation_id = r.reservation_id AND o.payer_kind = 'company' AND o.removed_utc IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM @g x WHERE x.reservation_id = r.reservation_id AND x.company_id = r.company_id)
+            UNION
+            SELECT company_id, 'group', group_id FROM @g
+        ) t ORDER BY company_id, kind DESC, subject_id;
+        """;
+
+    public Task<IReadOnlyList<BilledCompany>> BilledAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+        => BilledManyAsync(tx, propertyId, [reservationId], ct);
+
+    public async Task<IReadOnlyList<BilledCompany>> BilledManyAsync(ICommandTransaction tx, int propertyId, IReadOnlyCollection<long> reservationIds, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(reservationIds);
+        await using var cmd = Sql(tx).Command(BilledSql);
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@r", SqlDbType.VarChar, string.Join(',', reservationIds));
+        var rows = new List<BilledCompany>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) rows.Add(new BilledCompany(rd.GetInt64(0), rd.GetString(1), rd.GetInt64(2)));
+        return rows;
     }
 
     public async Task<long> InsertPaymentAsync(ICommandTransaction tx, NewCompanyPayment payment, CancellationToken ct = default)

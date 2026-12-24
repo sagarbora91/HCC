@@ -138,7 +138,7 @@ public interface IBillingStore
     Task<IReadOnlyList<ChargeMoveLink>> ChargeMovesAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyList<ChargeMoveLink>>([]);
 
     /// <summary>SF2B-MOVE (SFQ-5): approval id -> letter of the target folio, for the 'line-move' approvals filed on this folio; empty for a store without moves.</summary>
-    /// <summary>DEC-328: the value is the letter, or "letter|choice" when the request carries the free / charge choice of a complimentary night moved to a company folio.</summary>
+    /// <summary>DEC-328 / FIX10: the value is "letter|choice|ids": the free / charge choice of a complimentary night (may be empty) and the ids of the lines that move with the charge (may be empty).</summary>
     Task<IReadOnlyDictionary<long, string>> MoveRequestTargetsAsync(long folioId, CancellationToken ct) => Task.FromResult<IReadOnlyDictionary<long, string>>(new Dictionary<long, string>());
 
     /// <summary>SF3-B1 (RPQ-3): receipt id -> (the method it reads as now, the method it was entered with) for the receipts of this folio that were corrected; empty for a store without corrections.</summary>

@@ -235,13 +235,13 @@ public sealed class GroupSplitFolioSqlTests : IAsyncLifetime
         await _w.CreditGroups.ApplyRoutingAsync(_w.Ctx("reception"), new ApplyGroupRoutingRequest(g.GroupId));   // two nights to the master: 2 × 2,10,000
         var cx = await CreditAsync(x);
         var cy = await CreditAsync(y);
-        // X = the master share only (4,20,000); the member (booking company X, a company folio for Y, a member of X's open master) adds nothing to X as a stay
-        Assert.Equal((420_000L, 0L, 420_000L), (cx.ExposurePaise, cx.OpenStaysPaise, cx.GroupMastersPaise));
+        // X = the master share only: both members' three nights (DEC-335: posted 2,10,000 + the two agreed nights each) = 12,60,000; the member (booking company X, a company folio for Y, a member of X's open master) adds nothing to X as a stay
+        Assert.Equal((1_260_000L, 0L, 1_260_000L), (cx.ExposurePaise, cx.OpenStaysPaise, cx.GroupMastersPaise));
         // Y = its own folio only: the laundry 59,000 (room is not routed to B, so no unposted night; no receipts on B)
         Assert.Equal((59_000L, 59_000L, 0L), (cy.ExposurePaise, cy.OpenStaysPaise, cy.GroupMastersPaise));
         // a master payment frees X's credit by that amount; Y is unaffected
         await _w.CreditGroups.RecordReceiptAsync(_w.Ctx("reception"), new RecordGroupReceiptRequest(g.GroupId, "payment", "Bank transfer", 100_000, "NEFT-X-1"));
-        Assert.Equal((320_000L, 59_000L), ((await CreditAsync(x)).ExposurePaise, (await CreditAsync(y)).ExposurePaise));
+        Assert.Equal((1_160_000L, 59_000L), ((await CreditAsync(x)).ExposurePaise, (await CreditAsync(y)).ExposurePaise));
         // without the split the same member would add its whole stay to nobody twice: X still counts the master only (the existing rule), so splitting never adds to X
         Assert.Equal(0L, (await CreditAsync(x)).OpenStaysPaise);
     }

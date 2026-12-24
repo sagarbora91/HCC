@@ -85,9 +85,24 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
                     throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.GroupSameCompany, SplitFolioRules.GroupSameCompanyMessage(company.Name));
             }
 
+            var before = company is null ? null : await credit!.ExposureAsync(tx, ctx.PropertyId, company.CompanyId, c).ConfigureAwait(false);
             var g = await store.InsertGroupAsync(tx, new NewGroup(ctx.PropertyId, req.GroupBlockId, details, ctx.PrincipalId, Now, company?.CompanyId), c).ConfigureAwait(false);
             foreach (var (category, target) in rules)
                 await store.SetRuleAsync(tx, g.GroupId, null, category, target, ctx.PrincipalId, Now, c).ConfigureAwait(false);
+            // DEC-335: from now on the master carries the block's agreed nights — refused when that takes the company beyond its limit
+            if (company is not null)
+            {
+                try
+                {
+                    await CompanyCreditCheck.ChangeAsync(credit!, tx, company, before!, "group", g.GroupId, $"group master {g.Code}", c).ConfigureAwait(false);
+                }
+                catch (HccException e) when (company.CreditLimitPaise == 0 && e.Details?.TryGetValue("reason", out var reason) == true && reason.GetString() == "CREDIT_LIMIT")
+                {
+                    // audit F6: a company that pays in advance has no credit; the order that works is master, deposit, rooms (the app has no group master, so this text is the server's alone)
+                    throw new HccException(e.Code, e.Message + " A company that pays in advance: create the group master before the rooms are picked up, take the deposit, then pick up the rooms. "
+                        + "For rooms already picked up the Owner raises the limit until the deposit is taken.", e.Details);
+                }
+            }
             var version = await store.TouchGroupAsync(tx, g.GroupId, c).ConfigureAwait(false);
             await tx.AuditAsync("GROUP_CREATED", Target(g.GroupId), $"{g.Code} · {details.Name} · bill to {details.BillingName}"
                 + (details.Gstin is null ? "" : " · GSTIN " + details.Gstin) + (company is null ? "" : $" · company account {company.Name} ({N(company.CompanyId)})")
@@ -134,7 +149,10 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
         {
             var s = await OpenGroupAsync(tx, ctx, req.GroupId, req.ExpectedVersion, c).ConfigureAwait(false);
             if (req.ReservationId is { } rid && s.Members.All(m => m.ReservationId != rid)) throw NotFound("That reservation is not a member of this group.");
+            var affected = req.ReservationId is { } one ? [one] : s.Members.Select(m => m.ReservationId).ToList();
+            var watch = await CreditBeforeAsync(tx, s.Group, affected, c).ConfigureAwait(false);
             await store.SetRuleAsync(tx, s.Group.GroupId, req.ReservationId, category, target, ctx.PrincipalId, Now, c).ConfigureAwait(false);
+            await CreditAfterAsync(tx, s.Group, watch, c).ConfigureAwait(false); // DEC-335: a rule that moves unposted nights or unrouted lines to the master
             var version = await store.TouchGroupAsync(tx, s.Group.GroupId, c).ConfigureAwait(false);
             var who = req.ReservationId is { } r ? "member " + (s.Members.First(m => m.ReservationId == r).PublicNo) : "group default";
             await tx.AuditAsync("GROUP_ROUTING_SET", Target(s.Group.GroupId),
@@ -169,7 +187,9 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
                 // SF2B-GRPSPLIT (SFQ-10): a split stay with a company folio for the group's own company may not join (that money already reaches the company through the master)
                 if (s.Group.CompanyId is { } groupCompany && facts.CompanyFolioCompanyIds is { } held && held.Contains(groupCompany))
                     throw SplitFolioRules.Refuse(HccErrorCode.INVALID_TRANSITION, SplitFolioRules.GroupSameCompany, SplitFolioRules.GroupSameCompanyMessage(null));
+                var watch = await CreditBeforeAsync(tx, s.Group, [req.ReservationId], c).ConfigureAwait(false);
                 await store.AttachMemberAsync(tx, s.Group.GroupId, req.ReservationId, ctx.PrincipalId, Now, c).ConfigureAwait(false);
+                await CreditAfterAsync(tx, s.Group, watch, c, $"member of group master {s.Group.Code}").ConfigureAwait(false); // DEC-335
                 publicNo = N(req.ReservationId);
             }
             else
@@ -178,7 +198,9 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
                 if (m.Source == "block") throw Invalid("A block pickup stays in its group; cancel or move the reservation in Reservations instead.");
                 if (s.Entries.Any(e => e.Kind == "transfer" && e.ReservationId == m.ReservationId))
                     throw Invalid("This member's master share was already transferred; it cannot leave the group.");
+                var watch = await CreditBeforeAsync(tx, s.Group, [req.ReservationId], c).ConfigureAwait(false);
                 await store.DetachMemberAsync(tx, s.Group.GroupId, req.ReservationId, c).ConfigureAwait(false);
+                await CreditAfterAsync(tx, s.Group, watch, c, "change of group members").ConfigureAwait(false);
                 publicNo = m.PublicNo;
             }
 
@@ -200,7 +222,7 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
         {
             var s = await OpenGroupAsync(tx, ctx, req.GroupId, null, c).ConfigureAwait(false);
             var ledger = GroupLedger.Build(s);
-            var watch = await CreditBeforeAsync(tx, s.Group, c).ConfigureAwait(false);
+            var watch = await CreditBeforeAsync(tx, s.Group, [], c).ConfigureAwait(false);
             var (routed, already) = await RouteAsync(tx, ledger, null, c).ConfigureAwait(false);
             if (routed > 0) await CreditAfterAsync(tx, s.Group, watch, c).ConfigureAwait(false);
             var version = s.Group.Version;
@@ -267,7 +289,7 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
             var next = GroupRouting.Shares(line.Charge.Line.Amount, line.Charge.Line.Tax, route);
             var newShare = member.MasterShare - line.Shares.Master + next.Master;
             GroupRouting.EnsureRerouteAllowed(member.FolioOpen, member.MasterShare, newShare, member.Transferred);
-            var watch = await CreditBeforeAsync(tx, s.Group, c).ConfigureAwait(false);
+            var watch = await CreditBeforeAsync(tx, s.Group, [member.Member.ReservationId], c).ConfigureAwait(false);
             var seq = await store.InsertRouteAsync(tx, new NewRoute(s.Group.GroupId, req.ChargeId, member.Member.ReservationId, route.Net, route.Tax, "reroute", reason,
                 ctx.PrincipalId, Now), c).ConfigureAwait(false);
             await CreditAfterAsync(tx, s.Group, watch, c).ConfigureAwait(false);
@@ -294,7 +316,7 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
             if (!folio.IsOpen) throw Invalid("The guest folio is no longer open; nothing can move off it.");
             var s = await store.LoadAsync(tx, ctx.PropertyId, req.GroupId, c).ConfigureAwait(false) ?? throw NotFound("Group not found."); // under the folio lock
             var ledger = GroupLedger.Build(s);
-            var watch = await CreditBeforeAsync(tx, s.Group, c).ConfigureAwait(false);
+            var watch = await CreditBeforeAsync(tx, s.Group, [], c).ConfigureAwait(false);
             if ((await RouteAsync(tx, ledger, req.ReservationId, c).ConfigureAwait(false)).Routed > 0) await CreditAfterAsync(tx, s.Group, watch, c).ConfigureAwait(false);
             var member = ledger.Members.First(x => x.Member.ReservationId == req.ReservationId);
             var amount = member.PendingTransfer;
@@ -529,19 +551,22 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
 
     // ── helpers ──
 
-    /// <summary>DEC-076: for a master billed to a company account, lock the company and read its exposure before new lines are routed to the master.</summary>
-    private async Task<(CompanyRow Company, CompanyExposure Before)?> CreditBeforeAsync(ICommandTransaction tx, GroupRow group, CancellationToken ct)
+    /// <summary>
+    /// DEC-076 / DEC-335: for a master billed to a company account, lock that company and the own companies of the members the command affects (audit F2: nights can come
+    /// back to them), in company-id order, and read their exposure before the change. Empty when the master has no company.
+    /// </summary>
+    private async Task<IReadOnlyList<CompanyWatch>> CreditBeforeAsync(ICommandTransaction tx, GroupRow group, IReadOnlyCollection<long> affected, CancellationToken ct)
     {
-        if (credit is null || group.CompanyId is not { } companyId) return null;
-        var co = await credit.LockAsync(tx, group.PropertyId, companyId, ct).ConfigureAwait(false);
-        return (co, await credit.ExposureAsync(tx, group.PropertyId, companyId, ct).ConfigureAwait(false));
+        if (credit is null || group.CompanyId is not { } companyId) return [];
+        var billed = new List<BilledCompany> { new(companyId, "group", group.GroupId) };
+        if (affected.Count > 0) billed.AddRange(await credit.BilledManyAsync(tx, group.PropertyId, affected, ct).ConfigureAwait(false));
+        return await CompanyCreditCheck.WatchBilledAsync(credit, tx, group.PropertyId, billed, null, ct).ConfigureAwait(false);
     }
 
-    /// <summary>After the routes are written: refused (rolled back) when the routing raised the company's exposure beyond its credit limit.</summary>
-    private async Task CreditAfterAsync(ICommandTransaction tx, GroupRow group, (CompanyRow Company, CompanyExposure Before)? watch, CancellationToken ct)
+    /// <summary>After the change is written: refused (rolled back) when it raised a watched company's exposure beyond its credit limit.</summary>
+    private async Task CreditAfterAsync(ICommandTransaction tx, GroupRow group, IReadOnlyList<CompanyWatch> watches, CancellationToken ct, string? what = null)
     {
-        if (watch is not { } w) return;
-        await CompanyCreditCheck.ChangeAsync(credit!, tx, w.Company, w.Before, "group", group.GroupId, $"routing to group master {group.Code}", ct).ConfigureAwait(false);
+        if (watches.Count > 0) await CompanyCreditCheck.EnsureWatchedAsync(credit!, tx, watches, what ?? $"routing to group master {group.Code}", ct).ConfigureAwait(false);
     }
 
     private async Task OpenDayAsync(ICommandTransaction tx, CancellationToken ct)

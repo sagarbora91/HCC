@@ -137,11 +137,96 @@ export function register({test,M,assert}){
     assert.equal(M.grpSlice(n).overrides.length,0);assert.equal(M.grpCredit(n,co(n,'CO-2')).exposure,8800000+4*378000);
   });
 
+  // DEC-335 audit F5: HCC-1044 is in CO-1's bill-to-company block GB-1. Billed to CO-3 as well, CO-1 keeps the room and CO-3 gets only the rest.
+  test('[CREDIT] a block member billed to another company counts only its own share there (F5)',()=>{
+    let s=seed();
+    s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}); // ₹1,000 + 18 % = ₹1,180, the guest's side of the master
+    const before=M.grpCredit(s,co(s,'CO-1')).exposure;
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-3'});
+    // CO-1 keeps the room: 3 × ₹2,100 = ₹6,300 (the ₹2,000 paid is the guest's side). CO-3: ₹1,180 − ₹2,000 paid → nothing owed.
+    assert.equal(M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-1'),630000);
+    assert.equal(M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-3'),0);
+    assert.equal(M.grpCredit(s,co(s,'CO-1')).exposure,before-(630000+118000-200000)+630000);
+    s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}); // ₹2,360 of extras − ₹2,000 paid = ₹360 on CO-3
+    assert.equal(M.grpCredit(s,co(s,'CO-3')).exposure,36000);
+    // Company credit for the folio balance (₹2,100 + ₹2,360 − ₹2,000 = ₹2,460) is CO-3's: used elsewhere ₹0; refused one paisa under the balance, accepted at it.
+    const low=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-3',limit:245999});
+    assert.match(fails(()=>execute(low,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'})).message,/already used by other business ₹0, headroom ₹2,459\.99; this stay on company credit needs ₹2,460\./);
+    const at=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-3',limit:246000});
+    assert.equal(execute(at,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'}).approvals.at(-1).amount,246000);
+  });
+
+  // DEC-335 audit F1 in the app: the app has no group master transfer, so room and laundry both stay in the figure and the credit is refused.
+  test('[CREDIT] a member billed to the block company: room and laundry both count against its limit (F1)',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-1'});
+    s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000});
+    const used=M.grpCredit(s,co(s,'CO-1')).exposure-M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-1'),balance=totals(bk(s,'HCC-1044')).balance;
+    const low=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:used+balance-1});
+    assert.match(fails(()=>execute(low,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'})).message,/Credit limit exceeded for Deccan Pharma/);
+  });
+
+  // DEC-335 audit N1: company credit of a block member billed to another company is that company's receivable, on the statement as in the figure.
+  test('[CREDIT] the company statement closes at the receivable for a block member billed to another company (N1)',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-3'});
+    s=structuredClone(s); // the company-credit receipt a checkout leaves
+    bk(s,'HCC-1044').receipts.push({id:'RCPT-N1',amount:246000,method:'Company credit',date:s.date,kind:'company-credit',reference:'demo',actor:'reception'});
+    for(const id of ['CO-1','CO-3'])assert.equal(M.companyStatement(s,id).at(-1).cells.balance,M.grpReceivable(s,co(s,id)),id);
+  });
+
+  // DEC-335 audit N2: a date change of a member raises the block company's figure even though the booking names no account of its own.
+  test('[CREDIT] a date change of a block member is held to the block company limit (N2)',()=>{
+    let s=seed();
+    s=execute(s,'reception',{type:'GRP_ROOMING',block:'GB-2',rows:[{guest:'Dealer Guest 1',type:'Classic',people:1}]});
+    const m=s.bookings.at(-1),used=M.grpCredit(s,co(s,'CO-2')).exposure;
+    s=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-2',limit:used});
+    const move={type:'CHANGE_DATES',id:m.id,room:m.room,arrival:m.arrival,departure:'2026-11-02'};
+    assert.match(fails(()=>execute(s,'reception',move)).message,/Credit limit exceeded for Godavari Agro/);
+    assert.ok(execute(s,'reception',{...move,departure:'2026-10-31'})); // fewer nights always pass
+  });
+
   test('[CREDIT] refusal text matches the server (CompanyCreditRules.Message)',()=>{
     const c={name:'Deccan Pharma',creditLimit:440000};
     assert.equal(M.grpCreditRefusal(c,430000,10000,'stay on company credit'),undefined); // exactly the limit passes
     assert.equal(M.grpCreditRefusal(c,430000,10001,'stay on company credit'),
       'Credit limit exceeded for Deccan Pharma: limit ₹4,400, already used by other business ₹4,300, headroom ₹100; this stay on company credit needs ₹100.01.'+LIMIT_TAIL);
     assert.equal(M.grpCreditRefusal(c,900000,0,'booking'),undefined); // nothing added: never refused
+  });
+  // DEC-335: app/server parity. The same world as the server's GroupNightExposureSqlTests: two members of a bill-to-company block, 3 nights at ₹2,000 + 5 %,
+  // the first night posted, nothing paid → ₹12,600 on both sides (the server's master figure; the app counts the member stays).
+  test('[CREDIT] DEC-335 parity: a bill-to-company block counts both members’ posted and agreed nights: ₹12,600, as the server',()=>{
+    const s=seed();
+    for(const id of ['HCC-1044','HCC-1048'])bk(s,id).receipts=[];
+    const c=M.grpCredit(s,co(s,'CO-1'));
+    assert.equal(c.stays,1260000);
+  });
+
+  // DEC-335 / tn2 finding 6: CP (bundled, ₹300 a night) across the ₹7,500 slab, as the server's A_bundled_plan_takes_the_slab_of_rate_plus_add_on test.
+  for(const [rate,want] of [[730000,1793600],[720000,1575000]])test('[CREDIT] DEC-335 slab: CP night at ₹'+rate/100+' + ₹300, two nights = '+want,()=>{
+    let s=execute(seed(),'owner',{type:'BOOK',guest:'Slab Test Guest',room:'105',arrival:seed().date,departure:new Date(Date.parse(seed().date+'T00:00:00Z')+2*864e5).toISOString().slice(0,10),people:1,plan:'CP'});
+    const b=s.bookings.at(-1);b.rate=rate;
+    assert.equal(M.grpBookingExposure(s,b),want);
+    // tn2 finding 5: a night reversed and not posted again brings neither room nor plan, on both sides
+    b.lines.push({id:'L-R',kind:'room',date:b.arrival,label:'Room night',amount:0,taxBps:500});
+    assert.equal(M.grpBookingExposure(s,b),want/2);
+  });
+
+  // DEC-335 with FIX10 point 11: cases 1 and 2 of the server's Dec335GroupRateTests. An in-house rate increase of a member of a bill-to-company block is held to the block company's limit.
+  for(const capped of [false,true])test('[CREDIT] DEC-335 rate rise of a group member'+(capped?', room on a capped second-company folio':'')+': one paisa over the block company limit is refused, exactly at it passes',()=>{
+    let s=structuredClone(seed());
+    const b=bk(s,'HCC-1044');b.receipts=[];b.lines=[];b.rate=300000;
+    if(capped){
+      s=M.execute(s,'owner',{type:'GRP_COMPANY_SAVE',name:'Cap Co (fictional)',gstin:'27AABCM4521K1ZI',city:'Latur',creditLimit:50000000});
+      s=M.execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:s.groupsX.companies.at(-1).id},routes:['room'],capPerNight:250000,reason:'Company pays to a cap'});
+    }
+    const x=bk(s,'HCC-1044'),nights=(Date.parse(x.departure)-Date.parse(x.arrival))/864e5,used=M.grpExposure(s,co(s,'CO-1')),limit=used+nights*105000;
+    const RISE={type:'STAY_RATE_CHANGE',booking:'HCC-1044',rate:400000,scope:'today-next',reason:'Rate corrected'};
+    const at=n=>M.execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:n});
+    const over=at(limit-1);
+    assert.throws(()=>M.execute(over,'owner',RISE),/Credit limit exceeded/);
+    assert.equal(bk(over,'HCC-1044').rate,300000);
+    const ok=M.execute(at(limit),'owner',RISE);
+    assert.equal(M.grpExposure(ok,co(ok,'CO-1')),limit);
   });
 }
