@@ -50,6 +50,8 @@ public sealed class Sf3QrSurveyServiceTests
         public Dictionary<int, int> RetiredAttempts { get; } = [];
         public Dictionary<int, (int Accepted, int Refused)> Day { get; } = [];
         public int Lookups { get; private set; }
+        public List<DateOnly> SlotDays { get; } = [];
+        public DateOnly CardsDay { get; private set; }
 
         public Task<SurveyTokenHit?> FindAsync(int propertyId, string token, CancellationToken ct = default)
         {
@@ -65,14 +67,18 @@ public sealed class Sf3QrSurveyServiceTests
 
         public Task<bool> TakeDaySlotAsync(ICommandTransaction tx, int roomId, DateOnly day, int cap, DateTime nowUtc, CancellationToken ct = default)
         {
+            SlotDays.Add(day);
             var d = Day.GetValueOrDefault(roomId);
             if (d.Accepted < cap) { Day[roomId] = (d.Accepted + 1, d.Refused); return Task.FromResult(true); }
             Day[roomId] = (d.Accepted, d.Refused + 1);
             return Task.FromResult(false);
         }
 
-        public Task<IReadOnlyList<MeasSurveyCardView>> CardsAsync(int propertyId, DateOnly today, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<MeasSurveyCardView>>([.. Current.Select(kv => new MeasSurveyCardView(kv.Value.RoomId.ToString(System.Globalization.CultureInfo.InvariantCulture), kv.Value.Type, kv.Key))]);
+        public Task<IReadOnlyList<MeasSurveyCardView>> CardsAsync(int propertyId, DateOnly today, CancellationToken ct = default)
+        {
+            CardsDay = today;
+            return Task.FromResult<IReadOnlyList<MeasSurveyCardView>>([.. Current.Select(kv => new MeasSurveyCardView(kv.Value.RoomId.ToString(System.Globalization.CultureInfo.InvariantCulture), kv.Value.Type, kv.Key))]);
+        }
 
         public Task<(int Created, int Rotated, IReadOnlyList<string> Unknown)> IssueAsync(ICommandTransaction tx, IReadOnlyList<string> rotate, Func<string> newToken, int by, CancellationToken ct = default) =>
             Task.FromResult<(int, int, IReadOnlyList<string>)>((1, rotate.Count(r => r is "105"), [.. rotate.Where(r => r is not ("105" or "106"))]));
@@ -420,6 +426,22 @@ public sealed class Sf3QrSurveyServiceTests
         _settings.Numbers[GuestRules.QrDailyCapKey] = 100000;
         Assert.Equal(500, await _svc.DailyCapAsync(1, Ct));
         Assert.Equal(20, GuestRules.QrDailyCapDefault);
+    }
+
+    [Theory]
+    [InlineData("2026-12-19T18:29:59Z", "2026-12-19")]   // 23:59:59 in the hotel
+    [InlineData("2026-12-19T18:30:00Z", "2026-12-20")]   // 00:00 in the hotel: the new day
+    [InlineData("2026-12-19T23:59:59Z", "2026-12-20")]   // 05:29:59 in the hotel
+    [InlineData("2026-12-20T00:00:00Z", "2026-12-20")]   // 05:30 in the hotel (UTC midnight): still the same day
+    public async Task SF3_QRSURVEY_the_cap_day_is_the_hotel_day_for_counting_and_for_the_card_list(string utc, string day)
+    {
+        SwitchOn();
+        _clock.Now = DateTimeOffset.Parse(utc, System.Globalization.CultureInfo.InvariantCulture);
+        await Send(Body(Good));
+        await _svc.CardsForAsync(1, Owner, Ct);
+        var expected = DateOnly.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(expected, Assert.Single(_tokens.SlotDays));
+        Assert.Equal(expected, _tokens.CardsDay);
     }
 
     [Fact]
