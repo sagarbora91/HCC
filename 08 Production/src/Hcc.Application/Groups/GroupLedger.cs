@@ -91,8 +91,8 @@ public sealed class GroupLedger
                 else if (c.Line.ReversesChargeId is { } orig && effective.TryGetValue(orig, out var o)) e = (o.Route, false, 0);
                 else if (c.Line.ReversesChargeId is not null) e = (new LineRoute(RouteTarget.Guest, RouteTarget.Guest), false, 0);
                 else if (c.Line.Kind == ChargeKind.Correction)
-                    // a credit note, bill correction or paper round-off has no reversed line: it goes like the charge it names, else to the guest
-                    e = (c.Line.AdjustsChargeId is { } adjusted && effective.TryGetValue(adjusted, out var ad) ? ad.Route : new LineRoute(RouteTarget.Guest, RouteTarget.Guest), false, 0);
+                    // a credit note, bill correction or paper round-off has no reversed line: always to the guest side, so a master share never drops below what was transferred
+                    e = (new LineRoute(RouteTarget.Guest, RouteTarget.Guest), false, 0);
                 else e = (GroupRouting.ForLine(s.Rules, m.ReservationId, c.Line.Kind), false, 0);
                 effective[c.Line.ChargeId] = e;
                 var shares = GroupRouting.Shares(c.Line.Amount, c.Line.Tax, e.Route);

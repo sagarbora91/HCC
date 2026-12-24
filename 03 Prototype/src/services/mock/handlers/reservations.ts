@@ -18,7 +18,7 @@ import {yldStayViolations} from '../../../domain/streams/yield';
 import {catCheckPlan} from '../../../domain/streams/catalogue';
 import {fdmSourceOf} from '../../../domain/streams/frontdesk-master';
 import {mstFail} from '../../../domain/streams/masters';
-import {grpCompany,grpExposure,sfStayExposureFor,grpCreditRefusal} from '../../../domain/streams/groups';
+import {grpCompany,grpExposure,sfStayExposureFor,grpCreditRefusal,grpRiseWatch} from '../../../domain/streams/groups';
 import type {GRPCompany} from '../../../domain/streams/groups';
 import {deskBook} from './desk'; // LF-DESK
 
@@ -152,10 +152,10 @@ export const handlers:Record<string,Handler>={
     resSweepHolds(s);
     const detail=`${x.id} · room ${x.room} → ${r!.id}; ${x.arrival}–${x.departure} → ${cmd.arrival}–${cmd.departure}; agreed tariff preserved${overridden}`;
     if(overridden)x.notes=[x.notes,overridden.slice(3)].filter(Boolean).join(' · ');
-    const account=x.company?.account?grpCompany(s,x.company.account):undefined,before=account?grpExposure(s,account):0;
+    const rise=grpRiseWatch(s,x); // DEC-335 audit N2: every company that carries the stay (its own account, the block company)
     // Agreed nightly rate is kept (WF-BOOK-001). A hold keeps its original expiry: changing dates never extends it.
     x.room=r!.id;x.arrival=cmd.arrival;x.departure=cmd.departure;x.version++;
-    if(account)creditCheck(k,account,x,before);
+    const refusal=rise();if(refusal)fail('INVALID_TRANSITION',refusal);
     return detail;
   },
   BOOKING_COMPANY:k=>{

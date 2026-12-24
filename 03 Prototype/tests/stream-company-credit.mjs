@@ -166,6 +166,26 @@ export function register({test,M,assert}){
     assert.match(fails(()=>execute(low,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'})).message,/Credit limit exceeded for Deccan Pharma/);
   });
 
+  // DEC-335 audit N1: company credit of a block member billed to another company is that company's receivable, on the statement as in the figure.
+  test('[CREDIT] the company statement closes at the receivable for a block member billed to another company (N1)',()=>{
+    let s=seed();
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-3'});
+    s=structuredClone(s); // the company-credit receipt a checkout leaves
+    bk(s,'HCC-1044').receipts.push({id:'RCPT-N1',amount:246000,method:'Company credit',date:s.date,kind:'company-credit',reference:'demo',actor:'reception'});
+    for(const id of ['CO-1','CO-3'])assert.equal(M.companyStatement(s,id).at(-1).cells.balance,M.grpReceivable(s,co(s,id)),id);
+  });
+
+  // DEC-335 audit N2: a date change of a member raises the block company's figure even though the booking names no account of its own.
+  test('[CREDIT] a date change of a block member is held to the block company limit (N2)',()=>{
+    let s=seed();
+    s=execute(s,'reception',{type:'GRP_ROOMING',block:'GB-2',rows:[{guest:'Dealer Guest 1',type:'Classic',people:1}]});
+    const m=s.bookings.at(-1),used=M.grpCredit(s,co(s,'CO-2')).exposure;
+    s=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-2',limit:used});
+    const move={type:'CHANGE_DATES',id:m.id,room:m.room,arrival:m.arrival,departure:'2026-11-02'};
+    assert.match(fails(()=>execute(s,'reception',move)).message,/Credit limit exceeded for Godavari Agro/);
+    assert.ok(execute(s,'reception',{...move,departure:'2026-10-31'})); // fewer nights always pass
+  });
+
   test('[CREDIT] refusal text matches the server (CompanyCreditRules.Message)',()=>{
     const c={name:'Deccan Pharma',creditLimit:440000};
     assert.equal(M.grpCreditRefusal(c,430000,10000,'stay on company credit'),undefined); // exactly the limit passes

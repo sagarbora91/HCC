@@ -169,6 +169,7 @@ export * from '../../domain/streams/folio-split'; // F8 SF split folio: SFFolio 
 // F8-SETUP end
 // F8-SF-DOMAIN
 export {sfFolioExposure,sfStayExposureFor} from '../../domain/streams/groups'; // F8 SF: D7 exposure per company folio (SF-CONTRACT §7)
+export {companyStatement} from '../../domain/reports/p2-b/company-credit';
 export {sfFail,sfAfterCommand} from './handlers/folio-split';
 // F8-SF-DOMAIN end
 // F8-SF-TESTS

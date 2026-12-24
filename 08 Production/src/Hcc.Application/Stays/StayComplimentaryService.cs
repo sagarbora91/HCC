@@ -231,6 +231,14 @@ public sealed class StayComplimentaryService(ICommandRunner runner, IAccessPolic
         var now = Now;
         // D7 (fix round 9, audit A): the company folio's exposure BEFORE the revoke record exists. Taken after the insert, "before" already counted the nights as charged (the record decides which nights are free), so
         // before = after and a revoke could take a company over its limit without a refusal. A set (making a stay free) can only lower the exposure and needs no watch.
+        // Lock order: the stay, then EVERY company that carries it in company-id order, before d7 and the watches lock their own ones again (audit N4)
+        if (p.Direction != Rules.Set && credit is not null)
+        {
+            if (split is not null) await split.LockStayAsync(tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
+            foreach (var b in await credit.BilledAsync(tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false))
+                await credit.LockAsync(tx, propertyId, b.CompanyId, c).ConfigureAwait(false);
+        }
+
         var d7 = p.Direction == Rules.Set ? null : await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, p.Res.ReservationId, c).ConfigureAwait(false);
         // The same for every other company that carries the stay (its own company, the company of a group master it is a member of): taken ahead of the record. The company folios stay with d7.
         var watches = p.Direction != Rules.Set && credit is not null

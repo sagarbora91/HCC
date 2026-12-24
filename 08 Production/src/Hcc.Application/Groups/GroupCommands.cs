@@ -96,7 +96,7 @@ public sealed class GroupCommands(ICommandRunner runner, IGroupStore store, IAcc
                 {
                     await CompanyCreditCheck.ChangeAsync(credit!, tx, company, before!, "group", g.GroupId, $"group master {g.Code}", c).ConfigureAwait(false);
                 }
-                catch (HccException e) when (company.CreditLimitPaise == 0)
+                catch (HccException e) when (company.CreditLimitPaise == 0 && e.Details?.TryGetValue("reason", out var reason) == true && reason.GetString() == "CREDIT_LIMIT")
                 {
                     // audit F6: a company that pays in advance has no credit; the order that works is master, deposit, rooms (the app has no group master, so this text is the server's alone)
                     throw new HccException(e.Code, e.Message + " A company that pays in advance: create the group master before the rooms are picked up, take the deposit, then pick up the rooms. "

@@ -242,9 +242,14 @@ export function grpAccountOf(s:State,b:Booking):GRPCompany|undefined{
 }
 /** Money received from the company (DEC-076). */
 export const grpPaid=(s:State,c:GRPCompany)=>(grpSlice(s).payments??[]).filter(p=>p.company===c.id).reduce((a,p)=>a+p.amount+(p.tds??0),0); // ACC-2 tds: TDS deducted settles too (A9)
+/** Whether a receipt of a booking billed to `c` is company credit `c` owes (receivable and statement alike): on a booking without folios the company it is billed to (DEC-335 F5);
+ *  SF2B-TWOCO: on a split stay with company folios only the receipts of THIS company's folio. */
+export function grpCreditOwedBy(s:State,c:GRPCompany,b:Booking,r:Booking['receipts'][number]){
+  return r.kind==='company-credit'&&(!!b.folios?.length||(grpAccountOf(s,b)?.id??c.id)===c.id)&&(!sfIsSplit(b)||sfReceiptCompanyOf(s,b,r)===c.id||!sfCompanyFolios(b).length);
+}
 /** Company-credit receivable: opening outstanding + company credit given at checkout on its bookings − payments received (never below 0). */
 export function grpReceivable(s:State,c:GRPCompany){
-  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>r.kind==='company-credit'&&(b.folios?.length||(grpAccountOf(s,b)?.id??c.id)===c.id)&&(!sfIsSplit(b)||sfReceiptCompanyOf(s,b,r)===c.id||!sfCompanyFolios(b).length)).reduce((x,r)=>x+r.amount,0),0); // SF2B-TWOCO: on a split stay with company folios only the receipts of THIS company's folio
+  const credit=grpCompanyBookings(s,c).reduce((a,b)=>a+b.receipts.filter(r=>grpCreditOwedBy(s,c,b,r)).reduce((x,r)=>x+r.amount,0),0);
   return Math.max(0,c.openingOutstanding+credit-grpPaid(s,c));
 }
 /**

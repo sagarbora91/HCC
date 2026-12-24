@@ -350,4 +350,20 @@ public sealed class GroupNightExposureSqlTests : IAsyncLifetime
         await _w.ExecAsync($"UPDATE inv.reservation SET status = '{status}' WHERE reservation_id = {_w.Res["HCC-1044"]};");
         Assert.Equal(status == "Departed" ? One : Two, await TotalAsync(id)); // the credit is the guest's; a departed member keeps only routed lines
     }
+
+    /// <summary>
+    /// N3 (pins the rule): a credit note goes to the guest side even when it names a line routed to the master. The master share must not drop below what was
+    /// transferred; how such a credit reaches the company is an owner question.
+    /// </summary>
+    [Fact]
+    public async Task N3_a_credit_note_naming_a_routed_night_leaves_the_master_share_as_it_is()
+    {
+        var id = await CompanyAsync(50_000_000);
+        await GroupAsync(id);
+        var folio = _w.Folio["HCC-1044"];
+        var night = await _w.LongAsync($"SELECT TOP (1) charge_id FROM bill.charge WHERE folio_id = {folio} AND kind = 'room' ORDER BY charge_id;");
+        var before = await TotalAsync(id);
+        await _w.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, adjusts_charge_id, principal_id, posted_utc) VALUES ({folio}, 'correction', '2026-10-23', N'Credit note CN-2', -50000, 500, -2500, {night}, {_w.Users["owner"]}, '2026-10-23T20:00:00');");
+        Assert.Equal(before, await TotalAsync(id));
+    }
 }

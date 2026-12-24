@@ -220,4 +220,36 @@ public sealed class Dec335GroupRateTests
         await held.RollbackAsync(Ct);
         await extend;
     }
+
+    /// <summary>
+    /// N4: a revoke of a free stay locks every company that carries the stay in company-id order. While another transaction holds the lower one (the master's),
+    /// the waiting revoke must not yet hold the higher one (the company folio's).
+    /// </summary>
+    [Fact]
+    public async Task N4_stopping_a_free_stay_locks_the_companies_in_id_order()
+    {
+        await using var s = await HccServer.StartAsync(Seed, Ct);
+        var w = await WorldAsync(s, "9800000327");
+        var extrasCo = await CompanyAsync(w.Staff, "Extras Co (fictional)", "27AABCK5678M1Z9");
+        Assert.True(extrasCo > w.Master);
+        await Wire.CommandAsync<FolioCommandResult>(w.Staff.Owner, "OpenFolio",
+            new OpenFolioRequest(w.Booking.ReservationId, "company", extrasCo, null, null, null, ["extras"], "Company pays the extras"), Ct);
+        await Wire.CommandAsync<StayComplimentaryResult>(w.Staff.Owner, "MarkStayComplimentary", new MarkStayComplimentaryRequest(w.Booking.ReservationId, "guest of the house (test)"), Ct);
+
+        await using var holder = await s.Platform.Connections.OpenAsync(Ct);
+        await using var held = (SqlTransaction)await holder.BeginTransactionAsync(Ct);
+        await using (var lockCmd = new SqlCommand($"SELECT name FROM grp.company_account WITH (UPDLOCK, HOLDLOCK) WHERE company_id = {w.Master}", holder, held))
+            await lockCmd.ExecuteScalarAsync(Ct);
+
+        var revoke = Wire.CommandAsync<StayComplimentaryResult>(w.Staff.Owner, "RevokeStayComplimentary", new RevokeStayComplimentaryRequest(w.Booking.ReservationId, "guest will pay from tonight"), Ct);
+        for (var i = 0; i < 100 && await s.CountAsync("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id <> 0", Ct) == 0; i++)
+            await Task.Delay(100, Ct);
+        Assert.False(revoke.IsCompleted, "the revoke did not wait for the company");
+
+        // would raise error 1222 (lock request time out) when the waiting revoke already holds the higher company
+        Assert.Equal(1, await s.CountAsync($"SET LOCK_TIMEOUT 0; SELECT COUNT(*) FROM grp.company_account WITH (UPDLOCK) WHERE company_id = {extrasCo}; SET LOCK_TIMEOUT -1;", Ct));
+
+        await held.RollbackAsync(Ct);
+        await revoke;
+    }
 }

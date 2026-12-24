@@ -44,13 +44,23 @@ Block of two rooms billed to a company, 3 nights at Rs 2,000 + 5 %, first night 
 | F1 company credit after a transfer | Fixed. Only the master share still in the folio balance (posted less transferred) is taken out of "used"; unposted nights are not in the balance |
 | F2 member's own company | Fixed. Routing, attach, detach and reroute watch the master's company and the own companies of the affected members, locked in id order (one query) |
 | F3 rise on another item | Fixed. A change needs the larger of its item and the whole rise. Amending dates and the complimentary revoke watch every company that carries the stay |
-| F4 correction line with no reversed line | Fixed. It routes like the charge it names, else to the guest |
+| F4 correction line with no reversed line | Fixed. It always goes to the guest side, also when it names a routed line (N3) |
 | F5 app: block member billed to another company | Fixed in the app: the block company gets the room, the own company the rest less guest payments (`groups.ts` `sfStayExposureFor`; the same share in `handlers/folio.ts` and `reservations.ts`, the latter as leftovers2 `2056c2b0`). The F1 case does not reproduce in the app (no master transfer there); its test passes with and without the change |
 | F6 prepaying company, rooms already picked up | Rule unchanged. The server refusal says the order that works (limit 0 only); the app has no group master command |
 | F7 lock order on move and extend | Fixed. The test reproduced the held nights (lock time-out) before the fix |
 | F8 GST queries per meal-plan night | Not changed, listed below |
 
 Order for a company that pays in advance: create the group master, take the deposit, then pick up the rooms. For rooms already picked up the Owner raises the limit until the deposit is taken.
+
+## Opus re-check (PASS WITH NOTES at c88e6e8e)
+
+| Point | State |
+|---|---|
+| N1 company statement | Fixed. Statement and receivable use one filter (`grpCreditOwedBy`). The other readers of `grpCompanyBookings` count by `sfStayExposureFor` |
+| N2 app date change | Fixed. `CHANGE_DATES` uses `grpRiseWatch`, so the block company is checked too |
+| N3 credit note | Dead branch removed (the column is not loaded, on purpose). The rule is pinned by a test; it passed before, as it describes what the code already did |
+| N4 revoke lock order | Fixed. The stay, then every company in id order, before the folio check |
+| N5 prepayment text | Added only when the reason is `CREDIT_LIMIT`. No other reason can be produced there, so no test |
 
 ## Merge with fix10
 
@@ -78,19 +88,28 @@ The existing guards read the same figure. Routing posted lines no longer raises 
 - Old tests changed because they asserted the old rule (master = routed lines only): `CompanyCreditSqlTests` (routing case: refusal now at creation; reroute refusal kept and one more added), `GroupsHttpTests` (refusal at `CreateGroup`), `GroupSplitFolioSqlTests` (6: master Rs 12,600), `Fix9BlockMemberRevokeSqlTests` (stopping a block member's free stay now checks the block company: refused one paisa under the two nights, accepted at them; before the audit fix it passed).
 - Audit fix tests: new cases for F1-F4 and F6 in `GroupNightExposureSqlTests` (19 in all), F3 and F7 in `Dec335GroupRateTests`, two app cases in `stream-company-credit.mjs`. F1-F5 and F7 tests failed before their fix (except the app F1 case, which the app never had).
 
-## Checks after the audit fixes (head `dd5b3c4e`, 24 Dec 2026)
+## Checks after the re-check fixes (24 Dec 2026)
 
 - `dotnet build Hcc.slnx -warnaserror`: 0 warnings, 0 errors.
-- Server test projects, all passed: Groups 82, Billing 182, Stays 116, Inventory 46, Counter 114, Accounting 332, Reporting 267, Closing 120, Hall 38; Integration (company-credit, split and complimentary classes plus EndToEnd) 98.
-- `npx tsc --noEmit`: clean. Prototype tests (company credit, sync-zz-fix9/fix10, groups, split folio): 458/458. The new F5 test fails without the change.
+- Groups 83 of 83; Integration (Dec335, Sf3CompStay, Fix9FreeNight, Fix10Company) 31 of 31.
+- At `dd5b3c4e` also passed: Billing 182, Stays 116, Inventory 46, Counter 114, Accounting 332, Reporting 267, Closing 120, Hall 38.
+- `npx tsc --noEmit` clean; selected prototype tests 460 of 460. The N1, N2 and N4 tests failed before their fix.
 - Not run: the full `npm test`, the full server run and no gate; no browser or emulator.
 
 ## Open points
 
-1. **Extension without a higher rate, and a meal-plan change, of a group member** are not checked against the group's company. Read from the guard call sites, not tested.
-2. A group that is **settled** gives its members back to their own companies; settling is not checked against those limits. Not tested.
-3. F8: every exposure read runs 1-2 GST queries per unposted meal-plan night. Loading the GST master once needs a change to `IGstRateResolver` or a caching store; not small.
-4. App differences, not changed: for a block member with NO company of their own (or billed to the block company) the app counts the whole stay, including unrouted extras and meal plans the guest pays (Rs 1,180 laundry: app counts it, server Rs 0), and takes guest payments off it. The app has no routing or master receipts. Aligning needs the payment rule changed, so it is not as small as F5.
+**Owner questions, older than this change**
+
+1. Extension without a higher rate, and a meal-plan change, of a group member are not checked against the group's company. Read from the guard call sites, not tested.
+2. For a block member with no company of their own (or billed to the block company) the app counts the whole stay, including extras and meal plans the guest pays (Rs 1,180 laundry: app counts it, server Rs 0), and takes guest payments off it. The app has no routing or master receipts.
+
+**Owner question, new**
+
+3. A credit note that names a line routed to the master stays on the guest side. How should such a credit reach the company?
+
+**Other**
+
+4. F8: every exposure read runs 1-2 GST queries per unposted meal-plan night. Loading the GST master once needs a change to `IGstRateResolver` or a caching store; not small.
 5. A group master with no company account: a member billed to its own company still counts whole, as before.
-6. A bill correction on a member's invoice: its correction lines carry no link to the charges they replace, so they count on the guest side while the original lines keep their route. Read from the code, not tested.
+6. A bill correction on a member's invoice: its correction lines count on the guest side while the original lines keep their route. Read from the code, not tested.
 7. The night audit and room-night posting are never stopped by the limit (unchanged).
