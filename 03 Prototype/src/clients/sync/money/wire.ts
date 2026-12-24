@@ -2,7 +2,6 @@
 // prototype's state shapes. No I/O here (sync/money.ts does the reads and commands). Money stays integer paise; GST is NEVER recomputed:
 // every line keeps the server's posted taxBps snapshot, and folioFromServer refuses a folio whose posted tax or totals the prototype's own
 // selectors (lineTax / totals) would show differently.
-import {PAPER_ROUNDOFF_LABEL} from '../../../domain/streams/paper-invoice'; // DEC-332
 import type {Booking,Line,Receipt,Approval,CompRecord} from '../../../services/mock';
 import {totals,lineTax} from '../../../services/mock';
 import type {ShiftRecord} from '../../../domain/streams/closing';
@@ -16,7 +15,8 @@ export type SrvFolioLine={chargeId:number;kind:string;serviceDate:string;label:s
   /** SF2B-MOVE (SFQ-5): bill.charge_move links of a moved charge (reversal → new line, new line → original) and the approver's user id. */ movedToChargeId?:number|null;movedFromChargeId?:number|null;moveNote?:string|null;moveApprovedBy?:number|null;
   /** SF2B-MEALS20 (SFQ-20): the charge this discount / credit line reduces (bill.charge.adjusts_charge_id). */ adjustsChargeId?:number|null;
   /** SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id). */ nightRestOfChargeId?:number|null;
-  /** SF3-C1 (DEC-266): on the Rs 0 room line of a complimentary night, the agreed rate that was not charged (bill.charge_memo). */ memoPaise?:number|null};
+  /** SF3-C1 (DEC-266): on the Rs 0 room line of a complimentary night, the agreed rate that was not charged (bill.charge_memo). */ memoPaise?:number|null;
+  /** DEC-332: the paper bill's round-off line or its reversal (bill.charge_round_off). */ roundOff?:boolean};
 export type SrvFolioReceipt={receiptId:number;kind:string;tender:string;amountPaise:number;businessDate:string;reference:string;refundOf:number|null;refundedPaise:number;refundablePaise:number;
   /** SF3-B1: the method the receipt was entered with when its payment type was corrected (then `tender` is the current method). */correctedFrom?:string|null};
 export type SrvApproval={approvalId:number;action:string;targetKind:string;targetId:number;amountPaise:number;status:string;reason:string;requestedBy:number;
@@ -66,7 +66,7 @@ export function lineFromServer(l:SrvFolioLine):Line{
   const kind=LINE_KIND[l.kind];if(!kind)throw new HccClientError('PROTOCOL',`Unknown folio line kind ${l.kind}.`);
   const out:Line={id:protoId(l.chargeId),label:l.label,amount:paise(l.amountPaise,'amountPaise'),date:isoDate(l.serviceDate,'serviceDate'),kind,taxBps:l.taxBps};
   if(l.reversesChargeId!=null)out.reversalOf=protoId(l.reversesChargeId);
-  if(kind==='adjustment'&&l.label.includes(PAPER_ROUNDOFF_LABEL))out.roundOff=true; // DEC-332: the paper round-off line (and its reversal) is no revenue and no part of HCC's paper figures
+  if(l.roundOff)out.roundOff=true; // DEC-332: the paper round-off line (and its reversal, marked by the server) is no revenue and no part of HCC's paper figures
   if(l.movedToChargeId!=null)out.movedTo=protoId(l.movedToChargeId); // SF2B-MOVE
   if(l.movedFromChargeId!=null)out.movedFrom=protoId(l.movedFromChargeId);
   if(l.nightRestOfChargeId!=null)out.nightRestOf=protoId(l.nightRestOfChargeId); // SF2B-CAP: a rest line adds money, not a night

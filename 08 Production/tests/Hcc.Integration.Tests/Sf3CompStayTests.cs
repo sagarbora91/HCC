@@ -104,9 +104,20 @@ public sealed class Sf3CompStayTests
         var night = Assert.Single((await Wire.GetAsync<FolioView>(staff.Owner, $"/folios/{stay.FolioId}", Ct)).Lines, l => l.Kind == "room");
         var memo = night.MemoPaise!.Value;
         Assert.True(memo > 0);
+        // LEFTOVERS2 (tn2 finding 1): the flash "Comps" row, before and after the move
+        async Task<long> CompsAsync()
+        {
+            using var resp = await staff.Owner.GetAsync(ApiConventions.BasePath + "/reports/rpt.guests.manager-flash?from=2026-10-27&all=true", Ct);
+            var body = await resp.Content.ReadAsStringAsync(Ct);
+            Assert.True(resp.IsSuccessStatusCode, body);
+            return Assert.Single(System.Text.Json.Nodes.JsonNode.Parse(body)!["rows"]!.AsArray(), x => (string?)x!["cells"]!["kpi"] == "Comps")!["cells"]!["cntActual"]!.GetValue<long>();
+        }
+
+        Assert.Equal(1L, await CompsAsync());
 
         var guestB = await Wire.CommandAsync<FolioCommandResult>(staff.Owner, "OpenFolio", new OpenFolioRequest(booking.ReservationId, "guest", null, null, "Brother (fictional)", null, [], "Brother pays the night"), Ct);
         Assert.Equal("Moved", (await Wire.CommandAsync<MoveFolioChargeResult>(staff.Owner, "MoveFolioCharge", new MoveFolioChargeRequest(booking.ReservationId, night.ChargeId, guestB.Seq, "Brother pays the night"), Ct)).Status);
+        Assert.Equal(1L, await CompsAsync());
 
         // the readers' own test of a live complimentary night: a memo row on a line that is neither a reversal nor reversed (SqlAnalyticsInputSource, MeasDaily, the Owner digest)
         const string live = "SELECT COUNT(*) FROM bill.charge_memo m JOIN bill.charge c ON c.charge_id = m.charge_id JOIN bill.folio f ON f.folio_id = c.folio_id WHERE f.reservation_id = {0} AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL";

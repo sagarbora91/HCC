@@ -29,7 +29,8 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
         """;
     // F8-INT (SF-CONTRACT §3 receipts, §7): the company of a folio = its payer company on a company folio; NULL on the other folios of a stay
     // that has a live company folio (company credit only on the company folio); otherwise the reservation's company account, as before.
-    private const string LineColumns = "charge_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, adjusts_charge_id, night_rest_of_charge_id"; // SF2B-MEALS20: adjusts_charge_id (4961); SF2B-CAP: night_rest_of_charge_id (4964)
+    private const string LineColumns = "charge_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id, adjusts_charge_id, night_rest_of_charge_id, "
+        + "CASE WHEN EXISTS (SELECT 1 FROM bill.charge_round_off ro WHERE ro.charge_id IN (charge.charge_id, charge.reverses_charge_id)) THEN 1 ELSE 0 END"; // 4991: round_off; SF2B-MEALS20: adjusts_charge_id (4961); SF2B-CAP: night_rest_of_charge_id (4964)
     private const string ReceiptColumns = "receipt_id, kind, method, amount_paise, business_date, refund_of, reference";
     private const string ApprovalColumns = """
         approval_id, property_id, action, folio_id, shift_id, target_kind, target_id, amount_paise, target_version, expected_paise, counted_paise,
@@ -171,7 +172,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
             """);
         cmd.Parameters.Add("@c", SqlDbType.BigInt).Value = chargeId;
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (ReadLine(rd), rd.GetInt64(10)) : null;
+        return await rd.ReadAsync(ct).ConfigureAwait(false) ? (ReadLine(rd), rd.GetInt64(11)) : null;
     }
 
     // SF2B-INV (SFQ-8 with SFQ-5): charges of this folio that were moved away (original on the source folio, its reversal), in the command transaction
@@ -301,6 +302,13 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
             touch.Parameters.Add("@f", SqlDbType.BigInt).Value = folioId;
             await touch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
+        if (c.RoundOff) // 4991: the paper bill's round-off line carries its own mark
+        {
+            await using var roundOff = Cmd(tx, "INSERT bill.charge_round_off(charge_id) VALUES (@c);");
+            roundOff.Parameters.Add("@c", SqlDbType.BigInt).Value = id;
+            await roundOff.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
         if (c.ReversesChargeId is { } original) // 4686: the original is marked reversed (the one update the append-only trigger allows)
         {
             await using var mark = Cmd(tx, "UPDATE bill.charge SET reversed_by_charge_id = @r WHERE charge_id = @o AND reversed_by_charge_id IS NULL;");
@@ -810,7 +818,7 @@ public sealed class SqlBillingStore(SqlConnectionFactory connections) : IBilling
             .ConfigureAwait(false)).SingleOrDefault();
 
     private static PostedLine ReadLine(SqlDataReader rd) => new(rd.GetInt64(0), BillingCodes.ParseChargeKind(rd.GetString(1)), rd.GetFieldValue<DateOnly>(2),
-        rd.GetString(3), SqlValues.ReadPaise(rd, 4), rd.GetInt32(5), SqlValues.ReadPaise(rd, 6), rd.IsDBNull(7) ? null : rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetInt64(8), rd.IsDBNull(9) ? null : rd.GetInt64(9));
+        rd.GetString(3), SqlValues.ReadPaise(rd, 4), rd.GetInt32(5), SqlValues.ReadPaise(rd, 6), rd.IsDBNull(7) ? null : rd.GetInt64(7), rd.IsDBNull(8) ? null : rd.GetInt64(8), rd.IsDBNull(9) ? null : rd.GetInt64(9), rd.GetInt32(10) == 1);
 
     private static PostedReceipt ReadReceipt(SqlDataReader rd, int o) => new(rd.GetInt64(o), FolioTotals.ParseKind(rd.GetString(o + 1)), rd.GetString(o + 2),
         SqlValues.ReadPaise(rd, o + 3), rd.GetFieldValue<DateOnly>(o + 4), rd.IsDBNull(o + 5) ? null : rd.GetInt64(o + 5), rd.GetString(o + 6));

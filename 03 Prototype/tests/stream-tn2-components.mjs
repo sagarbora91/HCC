@@ -5,15 +5,16 @@
 //   · the desktop Open-folio submit path (SplitBillModal, features/folio/Split.tsx)
 // Fictional data on the BASE fixture; company GSTIN 27AAPFU0939F1ZV (fictional). Money is integer paise.
 import {build} from 'esbuild';
+import {loadKeepingGlobals,withTimeLimit} from './_harness-guard.mjs';
 export async function register({test,assert}){
   await build({entryPoints:['tests/react-harness-entry.tsx'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/react-harness.mjs',logLevel:'error',
     jsx:'transform',loader:{'.tsx':'tsx'}});
-  const H=await import('./.generated/react-harness.mjs?'+Date.now());
+  const H=await loadKeepingGlobals(()=>import('./.generated/react-harness.mjs?'+Date.now()));
   const T='[TN2-UI] ',React=H.React;
   // the runner starts async tests together; they share one fake document and React's act() cannot overlap, so these tests run one after another
   let chain=Promise.resolve();
   let queued=0,done=0;
-  const tt=(name,fn)=>{queued++;test(T+name,()=>{const r=chain.then(fn).finally(()=>{if(++done===queued)H.uninstallDom();});chain=r.catch(()=>{});return r;});}; // the fake browser globals go away after the last of these tests
+  const tt=(name,fn)=>{queued++;test(T+name,()=>{const r=chain.then(()=>withTimeLimit(T+name,Promise.resolve().then(fn))).finally(()=>{if(++done===queued)H.uninstallDom();});chain=r.catch(()=>{});return r;});}; // the fake browser globals go away after the last of these tests
   const addDays=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
   const bk=(s,id)=>s.bookings.find(b=>b.id===id);
   /** In-house stay (3 nights, room 105), one folio, and a company account with a Rs 50,000 limit. */

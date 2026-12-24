@@ -25,7 +25,8 @@ public sealed class RoomWiseRevenueReport(SqlPlatform platform) : IReportSelecto
     private static readonly string Sql = $"""
         SELECT rm.room_no, COALESCE(rt.name, rt.code), COALESCE(fl.name, 'Floor ' + CAST(rm.floor_id AS NVARCHAR(20))), c.kind, c.label, c.amount_paise,
                CASE WHEN c.kind = 'room' AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END,
-               CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL AND EXISTS (SELECT 1 FROM bill.charge_memo cm WHERE cm.charge_id = c.charge_id) AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END -- SF3-C1: a live complimentary night
+               CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL AND EXISTS (SELECT 1 FROM bill.charge_memo cm WHERE cm.charge_id = c.charge_id) AND NOT EXISTS (SELECT 1 FROM bill.charge x WHERE x.reverses_charge_id = c.charge_id) THEN 1 ELSE 0 END, -- SF3-C1: a live complimentary night
+               CASE WHEN EXISTS (SELECT 1 FROM bill.charge_round_off ro WHERE ro.charge_id IN (c.charge_id, c.reverses_charge_id)) THEN 1 ELSE 0 END -- 4991: the paper bill's round-off
           FROM bill.charge c
           JOIN bill.folio f ON f.folio_id = c.folio_id
           JOIN inv.reservation r ON r.reservation_id = f.reservation_id
@@ -52,7 +53,7 @@ public sealed class RoomWiseRevenueReport(SqlPlatform platform) : IReportSelecto
             await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await rd.ReadAsync(ct).ConfigureAwait(false))
             {
-                var col = RoomColumn(rd.GetString(3), rd.GetString(4));
+                var col = RoomColumn(rd.GetString(3), rd.GetString(4), rd.GetInt32(8) == 1);
                 if (col is null) continue;
                 var key = by == "room" ? GuestsSql.Str(rd, 0) : by == "room type" ? GuestsSql.Str(rd, 1) : GuestsSql.Str(rd, 2);
                 if (key.Length == 0) key = "Unassigned";

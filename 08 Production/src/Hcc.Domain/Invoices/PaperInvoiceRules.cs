@@ -73,7 +73,6 @@ public static partial class PaperInvoiceRules
         return $"For a paper check-out the guest pays HCC's figure {Money(hccTotalPaise)} exactly, or the whole rupee within 0.50 of it. Received {Money(hccTotalPaise - balancePaise)}: {fix}, or settle to the nearest whole rupee.";
     }
 
-    public static bool IsRoundOffLabel(string? label) => label is not null && label.Contains(RoundOffLabel, StringComparison.Ordinal);
 
     public const string RoundSettleText = "The money received does not fit the paper bill: the folio must be paid exactly at the paper total (or exactly at HCC's figure). Correct the payment, or refund the difference, then enter the bill.";
 

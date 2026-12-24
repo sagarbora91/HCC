@@ -82,7 +82,9 @@ public sealed record FolioLineView(long ChargeId, string Kind, DateOnly ServiceD
     // SF2B-CAP (SFQ-2): on the guest's REST line of a capped night, the charge id of the cap line (bill.charge.night_rest_of_charge_id); null on any other line.
     long? NightRestOfChargeId = null,
     // SF3-C1 (DEC-266): on the Rs 0 room line of a complimentary night, the memo value (the agreed rate that was not charged; bill.charge_memo, 4984); null on every other line. Never revenue.
-    long? MemoPaise = null);
+    long? MemoPaise = null,
+    // DEC-332: the paper bill's round-off line or its reversal (bill.charge_round_off, 4991): no revenue.
+    bool RoundOff = false);
 
 public sealed record FolioReceiptView(long ReceiptId, string Kind, string Tender, long AmountPaise, DateOnly BusinessDate, string Reference,
     long? RefundOf, long RefundedPaise, long RefundablePaise,

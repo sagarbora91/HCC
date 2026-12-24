@@ -125,7 +125,7 @@ public sealed class QrSurveyService(IMeasSurveyTokenStore tokens, IMeasGuestStor
             }
 
             var now = clock.GetUtcNow().UtcDateTime;
-            if (!await tokens.TakeDaySlotAsync(tx, hit.RoomId, DateOnly.FromDateTime(now), cap, now, c).ConfigureAwait(false))
+            if (!await tokens.TakeDaySlotAsync(tx, hit.RoomId, HotelDay(now), cap, now, c).ConfigureAwait(false))
             {
                 // the guest still gets the thanks (no oracle); staff see the dropped count next to the card; every command audits (SqlCommandRunner), the line has no room and no token
                 await tx.AuditAsync("MEAS_SURVEY_CAP", Tgt(cid), $"{cid} · over the daily cap of a card: not stored", c).ConfigureAwait(false);
@@ -164,6 +164,9 @@ public sealed class QrSurveyService(IMeasSurveyTokenStore tokens, IMeasGuestStor
         catch (Exception e) when (e is not OperationCanceledException) { return null; }
     }
 
+    /// <summary>The day a card's cap counts and shows: the hotel's calendar day (IST, fixed +05:30), so it changes at midnight in the hotel, not at 05:30.</summary>
+    private static DateOnly HotelDay(DateTime utc) => DateOnly.FromDateTime(utc.AddMinutes(330));
+
     private static string Tgt(string cid) => ("survey:" + cid)[..Math.Min(60, 7 + cid.Length)];
 
     private static HccException Reasoned(HccErrorCode code, string reason, string message) =>
@@ -177,7 +180,7 @@ public sealed class QrSurveyService(IMeasSurveyTokenStore tokens, IMeasGuestStor
     public async Task<IReadOnlyList<MeasSurveyCardView>?> CardsForAsync(int propertyId, int principalId, CancellationToken ct = default)
     {
         var roles = await common.RoleCodesAsync(propertyId, principalId, clock.GetUtcNow().UtcDateTime, ct).ConfigureAwait(false);
-        return CardRole(roles) ? await tokens.CardsAsync(propertyId, DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime), ct).ConfigureAwait(false) : null;
+        return CardRole(roles) ? await tokens.CardsAsync(propertyId, HotelDay(clock.GetUtcNow().UtcDateTime), ct).ConfigureAwait(false) : null;
     }
 
     public async Task<CommandResult<MeasCaptureResult>> IssueCardsAsync(CommandContext ctx, MeasSurveyCardsIssueRequest r, CancellationToken ct = default)

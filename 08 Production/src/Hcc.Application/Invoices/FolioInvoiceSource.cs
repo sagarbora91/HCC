@@ -56,7 +56,7 @@ public sealed class FolioInvoiceSource(IBillingStore billing, IGstChargeSnapshot
         var moves = await billing.ChargeMovesAsync(tx, f.FolioId, ct).ConfigureAwait(false); // SF3-A1: "Moved to / from folio X" under a moved line
         foreach (var l in lines)
         {
-            if (Hcc.Domain.Invoices.PaperInvoiceRules.IsRoundOffLabel(l.Label)) continue; // DEC-332: the paper round-off line (and its reversal) is no invoice line: the paper figures carry it
+            if (l.RoundOff) continue; // DEC-332: the paper round-off line (and its reversal) is no invoice line: the paper figures carry it
             var snap = await gst.FindAsync(tx, l.ChargeId, ct).ConfigureAwait(false);
             var category = snap?.Category ?? (l.Kind is ChargeKind.Room or ChargeKind.Discount ? GstCategory.Room : GstCategories.OfLabel(l.Label));
             var description = l.Kind == ChargeKind.Room && party.RoomNo is { } room ? $"{l.Label} · Room {room}" : l.Label;

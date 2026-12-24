@@ -76,7 +76,7 @@ public sealed record FolioHeader(long FolioId, int PropertyId, long ReservationI
 
 public sealed record NewCharge(long FolioId, ChargeKind Kind, DateOnly ServiceDate, string Label, Paise Amount, int TaxBps, Paise Tax,
     long? ReversesChargeId, long? ApprovalId, int PrincipalId, DateTime PostedUtc, bool ExplicitFolio = false,
-    long? AdjustsChargeId = null, Hcc.Domain.Billing.MealPlanLine MealPlan = Hcc.Domain.Billing.MealPlanLine.None, long? NightRestOfChargeId = null) // SF2B-CAP: the guest's rest line of a capped night names its cap line; // SF2B-MEALS20: AdjustsChargeId = the charge a discount / credit line reduces (SFQ-20); MealPlan = the kind of plan line (separate: routed as extras, bundled: with its night, SFQ-3)
+    long? AdjustsChargeId = null, Hcc.Domain.Billing.MealPlanLine MealPlan = Hcc.Domain.Billing.MealPlanLine.None, long? NightRestOfChargeId = null, bool RoundOff = false) // RoundOff: DEC-332, marked in bill.charge_round_off; SF2B-CAP: the guest's rest line of a capped night names its cap line; // SF2B-MEALS20: AdjustsChargeId = the charge a discount / credit line reduces (SFQ-20); MealPlan = the kind of plan line (separate: routed as extras, bundled: with its night, SFQ-3)
 {
     // F8-SF-SERVER: ExplicitFolio = true posts on FolioId exactly. False (the default): when FolioId is the primary folio of a reservation that has
     // more than one live folio, the store routes the charge (FolioRouting.Resolve: reversal -> the original's folio, else the category route).
