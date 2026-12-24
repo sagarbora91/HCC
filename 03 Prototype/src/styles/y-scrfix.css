@@ -50,3 +50,13 @@
 @media (max-height:200px){
   .modal.m-sheet .modal-actions,.m-sheet .fit-form-actions{position:static}
 }
+
+/* FIX10 (APK v32 report, D32-2…D32-7): 48 px targets on phones and touch screens; no text is made smaller. */
+.modal.m-sheet .tabs button,.m-shell .tabs button{min-height:48px;min-width:48px}                          /* D32-2: Move / extend stay tabs were 32 */
+@media screen and (pointer:coarse),screen and (max-width:899.98px){
+  :root .dk-alerts .dk-act .btn,:root .dk-alerts .dk-more .text-btn{min-width:48px;min-height:48px}       /* D32-4: wake-up banner Done / Snooze were 29 */
+  :root .pmc-arrow{min-width:48px;min-height:48px;justify-content:center}                                  /* D32-3: PM calendar month arrows were 45 wide */
+  .toast button{min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;margin:-8px -10px -8px 0}  /* D32-6: 28 x 18 on a 600 px tablet */
+}
+/* FIX10: paper form: the focus ring (3 px, 3 px out) no longer covers the bottom of the field's label */
+.paper-f{gap:8px}

@@ -124,7 +124,7 @@ public sealed class PaperRoundingReport(SqlPlatform platform) : IReportSelector
 
     public ReportDefinition Definition { get; } = new(Id, "Paper invoice rounding report", "tax", "P1", "built", true, "PERM-ACC-013", ["PERM-ACC-013"], [], "PERM-RPT-003", ReportDateClass.Business,
         [new("from", "From", "date", ReportDateClass.Business), new("to", "To", "date", ReportDateClass.Business), new("status", "Status", "enum", null, ["all", "Pending", "Confirmed"], "all")], Columns,
-        "One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC's own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The paper total is HCC's folio total rounded to the nearest rupee (at most 0.50 apart either way); slab differences stay inside the 5-paise band unless the Owner accepted a reason.",
+        "One row per rate slab of each paper invoice dated in the range where the paper figures differ from HCC's own (per-line GST, half away from zero) or the paper carries a round-off line; difference = paper minus HCC. The paper total is HCC's folio total rounded to the nearest rupee (at most 0.50 apart either way); a rate slab whose taxable value, CGST or SGST differs from HCC's by more than 5 paise needs a written reason and is confirmed by the Owner only.",
         [ReportFormat.Screen, ReportFormat.Xlsx, ReportFormat.Pdf, ReportFormat.Csv], ReportPhone.No, false, []);
 
     public async Task<ReportResult> SelectAsync(Caller caller, BoundParams parameters, CancellationToken ct = default)

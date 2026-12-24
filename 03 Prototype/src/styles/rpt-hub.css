@@ -9,7 +9,7 @@
 .rpt-item{flex:1;min-width:0;display:flex;align-items:center;gap:8px;text-align:left;background:var(--surface);border:0;border-radius:8px;padding:8px 10px;min-height:44px;color:var(--ink)}
 .rpt-item.on{background:var(--primary-fill);color:var(--on-primary)}
 .rpt-item span{flex:1;min-width:0;overflow-wrap:anywhere}
-.rpt-fav{background:var(--surface);border:0;min-width:44px;min-height:44px;color:var(--muted)}
+.rpt-fav{background:var(--surface);border:0;min-width:48px;min-height:48px;color:var(--muted)}
 .rpt-fav[aria-pressed=true]{color:var(--primary)}
 .rpt-view-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .rpt-view-head h2{margin:0}
