@@ -320,7 +320,6 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         var now = Now;
         var d7 = await CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, stay.ReservationId, ct).ConfigureAwait(false);
         var moved = new List<ChargeMoved>();
-        var chargedAny = false;
         long touchedRest = 0;
         var chargedText = new List<string>();
         var freeText = new List<string>();
@@ -352,7 +351,6 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
                     copy = copy with { Label = Clip(nightLabel + " · company share"), Amount = new Paise(cutN.CapAmount), Tax = GstMath.LineTax(new Paise(cutN.CapAmount), slab.Bps) };
                     guestRest = new NewCharge(nc.PrimaryFolioId, l.Kind, l.ServiceDate, Clip(nightLabel + " · guest share"), new Paise(cutN.Remainder), slab.Bps, GstMath.LineTax(new Paise(cutN.Remainder), slab.Bps), null, ownApproval, requestedBy, now, ExplicitFolio: true);
                 }
-                chargedAny = true;
                 chargedText.Add($"{copy.Label} charged to the company {new Paise(memoPaise)} + GST {GstMath.LineTax(rate, slab.Bps)}"
                     + (guestRest is null ? string.Empty : $" (company {copy.Amount}, guest {guestRest.Amount} on folio A)") + $" (was free, memo {new Paise(memoPaise)})");
             }
@@ -399,7 +397,7 @@ public sealed class FolioChargeMoveService(ICommandRunner runner, IAccessPolicy 
         }
 
         foreach (var fid in plan.Lines.Select(x => x.Folio.FolioId).Append(plan.To.FolioId).Append(touchedRest).Where(f => f != 0).Distinct()) await billing.TouchFolioAsync(tx, fid, ct).ConfigureAwait(false);
-        if (!chargedAny) await CompanyFolioPostingGuard.AfterAsync(split, tx, propertyId, d7, ct).ConfigureAwait(false); // D7: a move onto a company folio over its limit is refused, no override; DEC-328: a free night charged to the company is a night posting, which the limit never refuses (the high balance shows red, the credit is judged at check-out)
+        await CompanyFolioPostingGuard.AfterAsync(split, tx, propertyId, d7, ct).ConfigureAwait(false); // D7: a move onto a company folio over its limit is refused, no override. FIX10: also "charge the company" for a free night (DEC-328): it is a person's choice, not a night posting, and the app refuses it (the whole command rolls back; an approval stays Pending)
         await tx.AuditAsync("CHARGE_MOVED", "reservation-" + N(stay.ReservationId),
             $"{string.Join(" + ", plan.Lines.Select(x => $"{x.Line.Label} {x.Line.Amount}"))} · folio {plan.From.Letter} → {plan.To.Letter} · approval {N(approvalId)} · requested by {requestedBy}, approved by {approvedBy} · {plan.Reason}"
             + (chargedText.Count + freeText.Count > 0 ? " · complimentary: " + string.Join("; ", chargedText.Concat(freeText)) : string.Empty), ct).ConfigureAwait(false); // DEC-328: the audit says which was chosen and the amount
