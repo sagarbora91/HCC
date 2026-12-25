@@ -33,7 +33,8 @@ namespace Hcc.Application.Catalogue;
 public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy policy, ICatalogueStore store, IMastersStore history, IBillingStore billing,
     IGstRateResolver gst, TimeProvider clock, IGstChargeSnapshots? snapshots = null,
     Hcc.Application.Billing.ISplitFolioStore? split = null, // F8-FIX M2: D7 on a split stay's company folio when an extra is posted
-    Hcc.Application.Stays.IStayComplimentaryStore? complimentary = null) // SF3-C1 fix S2: a bundled plan on a free night
+    Hcc.Application.Stays.IStayComplimentaryStore? complimentary = null, // SF3-C1 fix S2: a bundled plan on a free night
+    Hcc.Application.Groups.ICompanyCreditGuard? credit = null) // DEC-336: a meal-plan change is held to the company limit
 {
     public const string OpSaveMealPlan = "SaveMealPlan";
     public const string OpRetireMealPlan = "RetireMealPlan";
@@ -378,7 +379,10 @@ public sealed class CatalogueCommands(ICommandRunner runner, IAccessPolicy polic
             }
 
             if (plan?.Id == res.MealPlanId) throw HccException.Validation("Nothing changed.");
+            // DEC-336: a dearer plan (or a bundled one that moves the night to a higher slab) is held to the limit of every company that carries the stay; companies locked before the write
+            var watches = credit is null ? [] : await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, ctx.PropertyId, res.ReservationId, null, c).ConfigureAwait(false);
             await store.SetReservationPlanAsync(tx, res.ReservationId, plan?.Id, ctx.PrincipalId, Now, c).ConfigureAwait(false);
+            if (watches.Count > 0) await Hcc.Application.Groups.CompanyCreditCheck.EnsureWatchedAsync(credit!, tx, watches, "booking", c).ConfigureAwait(false);
             await tx.AuditAsync("CAT_MEAL_PLAN_SET", "reservation:" + res.ReservationId.ToString(CultureInfo.InvariantCulture),
                 $"meal plan {res.MealPlanCode ?? "none"} → {plan?.Code ?? "none"}{(res.Status == "InHouse" ? " (from the next room night posted)" : "")}", c).ConfigureAwait(false);
             await tx.PublishAsync("ReservationMealPlanChanged", res.ReservationId, new { reservationId = res.ReservationId, mealPlan = plan?.Code }, c).ConfigureAwait(false);

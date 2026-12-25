@@ -75,10 +75,11 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
             // Inventory: nights before the business date stay in the old room, the rest move (release + re-add through the allocator).
             var current = await store.RoomNightsAsync(tx, s.ReservationId, c).ConfigureAwait(false);
             var desired = current.Where(n => n.Night < bd).Concat(Range(to.RoomId, to.RoomTypeId, bd, s.Departure)).ToList();
-            await LockRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false);
+            var increase = rate.Change && rate.NewRatePaise > agreed;
+            await LockRiseAsync(tx, ctx, s, increase, c).ConfigureAwait(false);
             await ReplanAsync(tx, ctx.PropertyId, s.ReservationId, current, desired, c).ConfigureAwait(false);
 
-            var rises = await WatchRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false); // FIX10
+            var rises = await WatchRiseAsync(tx, ctx, s, increase, c).ConfigureAwait(false); // FIX10
             if (rate.Change) await RepriceAsync(tx, ctx.PropertyId, s.ReservationId, bd, s.Departure, posted, rate.NewRatePaise!.Value, c).ConfigureAwait(false);
             await EnsureRiseAsync(tx, rises, c).ConfigureAwait(false);
             var version = await store.ApplyMoveAsync(tx, s, to, bd, rate.NewRatePaise, c).ConfigureAwait(false);
@@ -127,19 +128,14 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
 
             var current = await store.RoomNightsAsync(tx, s.ReservationId, c).ConfigureAwait(false);
             var desired = current.Concat(Range(room.RoomId, room.RoomTypeId, s.Departure, newDeparture)).ToList();
-            await LockRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false);
+            await LockRiseAsync(tx, ctx, s, true, c).ConfigureAwait(false);
             await ReplanAsync(tx, ctx.PropertyId, s.ReservationId, current, desired, c).ConfigureAwait(false);
 
-            if (rate.Change)
-            {
-                // FIX10: only the rate increase is judged: the added nights are written at the agreed rate first, so the exposure read here already holds them.
-                if (credit is not null && rate.NewRatePaise > agreed)
-                    await store.WriteNightPricesAsync(tx, s.ReservationId, await pricer.PriceAsync(ctx.PropertyId, s.Departure, newDeparture, agreed, c).ConfigureAwait(false), c).ConfigureAwait(false);
-                var rises = await WatchRiseAsync(tx, ctx, s, rate, agreed, c).ConfigureAwait(false);
-                await RepriceAsync(tx, ctx.PropertyId, s.ReservationId, bd, newDeparture, posted, rate.NewRatePaise!.Value, c).ConfigureAwait(false);
-                await EnsureRiseAsync(tx, rises, c).ConfigureAwait(false);
-            }
+            // DEC-336: added nights are a rise like a higher rate. Read BEFORE any night price is written (the agreed nights of the exposure come from the price rows).
+            var rises = await WatchRiseAsync(tx, ctx, s, true, c).ConfigureAwait(false);
+            if (rate.Change) await RepriceAsync(tx, ctx.PropertyId, s.ReservationId, bd, newDeparture, posted, rate.NewRatePaise!.Value, c).ConfigureAwait(false);
             else await store.WriteNightPricesAsync(tx, s.ReservationId, await pricer.PriceAsync(ctx.PropertyId, s.Departure, newDeparture, agreed, c).ConfigureAwait(false), c).ConfigureAwait(false);
+            await EnsureRiseAsync(tx, rises, c).ConfigureAwait(false);
             var version = await store.ApplyDeparturesAsync(tx, s, newDeparture, rate.NewRatePaise, c).ConfigureAwait(false);
             await store.InsertChangeAsync(tx, ctx.PropertyId, new StayChangeLog(s.StayId, "extend", bd, room.RoomId, room.RoomId, s.Departure, newDeparture,
                 rate.Change ? RateDecisions.Change : RateDecisions.Keep, agreed, rate.NewRatePaise, loss, reason), ctx.PrincipalId, UtcNow, c).ConfigureAwait(false);
@@ -292,16 +288,16 @@ public sealed class StayChangeCommands(ICommandRunner runner, IAccessPolicy poli
     private static int Unposted(DateOnly bd, DateOnly to, IReadOnlySet<DateOnly> posted)
         => Enumerable.Range(0, Math.Max(0, to.DayNumber - bd.DayNumber)).Count(i => !posted.Contains(bd.AddDays(i)));
 
-    /// <summary>FIX10: before the re-pricing of a RATE INCREASE, the exposure of every company that carries the stay (empty when the rate does not rise).</summary>
-    private async Task<IReadOnlyList<Hcc.Application.Groups.CompanyWatch>> WatchRiseAsync(ICommandTransaction tx, CommandContext ctx, StayChangeContext s, RateChoice rate, long agreed, CancellationToken c)
-        => credit is not null && rate.Change && rate.NewRatePaise > agreed
+    /// <summary>FIX10 / DEC-336: before a change that can raise a figure (a rate increase, added nights), the exposure of every company that carries the stay (empty otherwise).</summary>
+    private async Task<IReadOnlyList<Hcc.Application.Groups.CompanyWatch>> WatchRiseAsync(ICommandTransaction tx, CommandContext ctx, StayChangeContext s, bool canRise, CancellationToken c)
+        => credit is not null && canRise
             ? await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, ctx.PropertyId, s.ReservationId, null, c).ConfigureAwait(false)
             : [];
 
-    /// <summary>The companies of a rate increase are locked BEFORE any night is written: a booking locks the company first and writes nights after (deadlock otherwise).</summary>
-    private async Task LockRiseAsync(ICommandTransaction tx, CommandContext ctx, StayChangeContext s, RateChoice rate, long agreed, CancellationToken c)
+    /// <summary>The companies of such a change are locked BEFORE any night is written: a booking locks the company first and writes nights after (deadlock otherwise).</summary>
+    private async Task LockRiseAsync(ICommandTransaction tx, CommandContext ctx, StayChangeContext s, bool canRise, CancellationToken c)
     {
-        if (credit is null || !rate.Change || rate.NewRatePaise <= agreed) return;
+        if (credit is null || !canRise) return;
         foreach (var b in await credit.BilledAsync(tx, ctx.PropertyId, s.ReservationId, c).ConfigureAwait(false))
             await credit.LockAsync(tx, ctx.PropertyId, b.CompanyId, c).ConfigureAwait(false);
     }
