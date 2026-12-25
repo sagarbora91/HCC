@@ -10,7 +10,10 @@ public static class MinimalPdfWriter
 {
     public const double A4W = 595.28, A4H = 841.89, Margin = 36;
 
-    /// <summary>One positioned text run or a horizontal rule on a page.</summary>
+    /// <summary>The distance between the lines of a wrapped text.</summary>
+    public const double Leading = 8;
+
+    /// <summary>One positioned text or a horizontal rule on a page. A wrapped text holds its lines separated by '\n' and is written as one text object.</summary>
     public sealed record Op(double X, double Y, string? Text, bool Bold = false, double Size = 8, double RuleTo = 0, bool RightAlign = false,
         string? Raw = null); // F12-STUDY-PACK extension point: ready-made path operators (ChartBlock shapes), written as they are
 
@@ -32,8 +35,18 @@ public static class MinimalPdfWriter
         return [.. o];
     }
 
-    /// <summary>Approximate Helvetica width (points) for right alignment: 0.5 em average, digits 0.556 em.</summary>
-    public static double Width(string text, double size) => WinAnsi(text).Sum(b => b is >= (byte)'0' and <= (byte)'9' ? 0.556 : b == (byte)' ' ? 0.278 : 0.5) * size;
+    // Adobe font metrics of Helvetica and Helvetica-Bold, characters 32..126, in 1/1000 em.
+    private static readonly short[] Regular =
+    [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
+    private static readonly short[] Heavy =
+    [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584];
+
+    /// <summary>Width (points) of a text in Helvetica: used for right alignment, column widths and wrapping.</summary>
+    public static double Width(string text, double size, bool bold = false)
+    {
+        var t = bold ? Heavy : Regular;
+        return WinAnsi(text).Sum(b => b is >= 32 and <= 126 ? t[b - 32] : b == 0xB7 ? 278 : b == 0x97 ? 1000 : 556) * size / 1000.0;
+    }
 
     private static string Lit(string text)
     {
@@ -69,8 +82,18 @@ public static class MinimalPdfWriter
             {
                 if (op.Raw is { } raw) { sb.Append(raw); continue; } // F12-STUDY-PACK
                 if (op.Text is null) { sb.Append(CultureInfo.InvariantCulture, $"0.5 w {N(op.X)} {N(op.Y)} m {N(op.RuleTo)} {N(op.Y)} l S\n"); continue; }
-                var x = op.RightAlign ? op.X - Width(op.Text, op.Size) : op.X;
-                sb.Append(CultureInfo.InvariantCulture, $"BT /{(op.Bold ? "F2" : "F1")} {N(op.Size)} Tf {N(x)} {N(op.Y)} Td {Lit(op.Text)} Tj ET\n");
+                sb.Append(CultureInfo.InvariantCulture, $"BT /{(op.Bold ? "F2" : "F1")} {N(op.Size)} Tf ");
+                double atX = 0, atY = 0;
+                var lines = op.Text.Split('\n');
+                for (var l = 0; l < lines.Length; l++)
+                {
+                    var x = op.RightAlign ? op.X - Width(lines[l].TrimEnd(), op.Size, op.Bold) : op.X;
+                    var yl = op.Y - Leading * l;
+                    sb.Append(CultureInfo.InvariantCulture, $"{N(x - atX)} {N(yl - atY)} Td {Lit(lines[l])} Tj "); // Td is relative to the line before
+                    (atX, atY) = (x, yl);
+                }
+
+                sb.Append("ET\n");
             }
 
             var content = sb.ToString();
@@ -100,8 +123,9 @@ public static class PdfText
         var s = Encoding.Latin1.GetString(pdf);
         var pages = System.Text.RegularExpressions.Regex.Matches(s, "/Type /Page /").Count;
         var lines = new List<string>();
-        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(s, @"Td \(((?:\\.|[^\\)])*)\) Tj"))
-            lines.Add(Unescape(m.Groups[1].Value));
+        // one entry per text object: the lines of a wrapped cell are read back as the one text they are
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(s, @"Tf (?:-?[\d.]+ -?[\d.]+ Td \(((?:\\.|[^\\)])*)\) Tj )+ET"))
+            lines.Add(string.Concat(m.Groups[1].Captures.Select(c => Unescape(c.Value))));
         return (pages, lines);
     }
 
