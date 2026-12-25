@@ -244,11 +244,11 @@ export function createSyncRuntime(o:SyncRuntimeOptions){
   }
 
   /** Loads the given slices (owners, then patches, in `needs` order). Never throws. */
-  async function runBatch(slices:Set<SliceKey>):Promise<void>{
+  async function runBatch(slices:Set<SliceKey>,quiet=false):Promise<void>{
     if(!me)return;
     const batch=loaders.filter(x=>slices.has(x.l.slice));
     if(!batch.length)return;
-    loading++;emit();
+    if(!quiet){loading++;emit();} // a background poll never flashes the "Loading" strip
     const fresh:Partial<Record<SliceKey,unknown>>={},done=new Set<typeof batch[number]>(),stamp=now().toISOString();
     const loadedOk=new Set<SliceKey>(),patchFailed=new Set<SliceKey>();let sessionLost=false,mustChange=false;
     const sliceDone=(k:SliceKey)=>batch.filter(x=>x.l.slice===k).every(x=>done.has(x));
@@ -283,7 +283,7 @@ export function createSyncRuntime(o:SyncRuntimeOptions){
       await Promise.all(wave.map(runOne));
       wave.forEach(x=>done.add(x));pending=pending.filter(x=>!done.has(x));
     }
-    loading--;
+    if(!quiet)loading--;
     if(sessionLost){endSession('Your session has ended. Sign in again.');return;}
     if(mustChange&&me&&!me.mustChange){me={...me,mustChange:true};emit();return;} // A06-01 answered by the server: the change screen
     const cached:Record<string,CachedSlice>={};
@@ -292,12 +292,18 @@ export function createSyncRuntime(o:SyncRuntimeOptions){
     for(const k of loadedOk){values[k]=fresh[k];asOf[k]=stamp;cached[k]={value:fresh[k],asOf:stamp};}
     if(loadedOk.size)fromCache=false;
     emit();
-    if(loadedOk.size)await persist(cached);
+    if(loadedOk.size&&!quiet)await persist(cached); // a poll is not staff activity: it leaves the offline copy and its idle time alone
   }
   /** Queue a load (serialised, so a reload after a command never races an older full load). */
   function reload(slices:Iterable<SliceKey>):Promise<void>{
     const set=new Set(slices);
     chain=chain.then(()=>runBatch(set)).catch(()=>undefined);
+    return chain;
+  }
+  /** Background refresh of some slices (the key screens). Queued like every load; skipped while signed out, read-only or a credential change is due. */
+  function poll(slices:Iterable<SliceKey>):Promise<void>{
+    const set=new Set(slices);
+    chain=chain.then(()=>status==='ready'&&!connection.readOnly&&!me?.mustChange?runBatch(set,true):undefined).catch(()=>undefined);
     return chain;
   }
   const allSlices=()=>new Set(loaders.map(x=>x.l.slice));
@@ -473,7 +479,7 @@ export function createSyncRuntime(o:SyncRuntimeOptions){
       recovering=true;
       return this.refresh().catch(()=>undefined).finally(()=>{recovering=false;});
     },
-    reload,run,
+    reload,poll,run,
     /** Typed-client flow finished (see CommandMapper.track): remember ids, then reload that command's slices. */
     async flowDone(type:string,result:unknown){const m=mappers.get(type);if(!m)return;m.track?.(result,ids);generation++;await reload(m.reload);},
     mapped:(type:string)=>mappers.has(type),

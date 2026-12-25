@@ -188,7 +188,7 @@ export function closingPreflight(s:State):PreflightIssue[]{
       items:posOpenOrders(s).map(o=>({label:`${posSpot(o)} · ${o.id}${o.guest?' · '+o.guest:''} · ${money(posOrderTotals(s,o).total)} open`,page:'pos'}))},
     // SF2A-CLOSEBLOCK (owner answer QWQ-1, 2 Dec 2026): key cards of departed rooms and the backup block the close like the open POS checks above;
     // an Owner or Manager may pass these three with a written reason (closing-override.ts). Server twin: CloseRules keys / backup.
-    {id:'keys',title:'Key cards cancelled for departed rooms',hint:'Cancel the key cards of the rooms listed (Room keys), then close again.',page:'keys',
+    {id:'keys',title:'Key cards cancelled for departed rooms',hint:'Cancel the key cards of the rooms listed, or record them with Key returned / cancelled by hand (Room keys), then close again.',page:'keys',
       items:naDepartedWithKeys(s).map(b=>({label:`Room ${b.room} · ${b.guest} · departed, key card still active`,booking:b.id}))},
     {id:'backup',title:'Backup OK today',hint:'Check the backup (System health): run it again or fix its destination, then close again.',page:'syshealth',
       items:(bk=>bk.ok?[]:[{label:bk.detail,page:'syshealth'}])(naBackupToday(s))},

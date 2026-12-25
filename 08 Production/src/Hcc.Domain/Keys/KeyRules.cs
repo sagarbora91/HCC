@@ -76,6 +76,41 @@ public static class KeyRules
     /// <summary>A queued job waits at most two minutes (spec §6.2).</summary>
     public static readonly TimeSpan QueueTtl = TimeSpan.FromMinutes(2);
 
+    /// <summary>At most this many cards per job, asked for or reported.</summary>
+    public const int MaxCards = 4;
+
+    /// <summary>Size of key_job.payload_json and result_json.</summary>
+    public const int MaxJobJson = 1000;
+
+    public const int MaxReadNote = 100;
+
+    /// <summary>Time the agent allows itself for the first card of a job, and for each further one.</summary>
+    public const int AgentFirstCardSeconds = 20;
+
+    public const int AgentExtraCardSeconds = 60;
+
+    /// <summary>Spare time after the agent's own limit, to report the result, before the server gives the job up.</summary>
+    public const int AbandonedMarginSeconds = 60;
+
+    /// <summary>How long the agent may work on a job of <paramref name="cards"/> cards (AgentJob.timeoutSec).</summary>
+    public static int AgentSeconds(int cards) => AgentFirstCardSeconds + (AgentExtraCardSeconds * (Math.Max(1, cards) - 1));
+
+    /// <summary>A picked job with no result this long after pick-up fails with UiTimeout.</summary>
+    public static TimeSpan AbandonedAfter(int cards) => TimeSpan.FromSeconds(AgentSeconds(cards) + AbandonedMarginSeconds);
+
+    /// <summary>Shown with the agent's message when BIS says the room is occupied (the agent only says yes for an extra card).</summary>
+    public const string RoomOccupiedHint = "Same guest: use Extra card. New guest: check the previous guest out in BIS first.";
+
+    public static bool IsRoomOccupied(string? agentMessage) => agentMessage?.Contains("occupied", StringComparison.OrdinalIgnoreCase) == true;
+
+    public const string PartWrittenWarning = "The job failed after cards were written, check the cards.";
+
+    /// <summary>A card written with a wrong room or date (VerifyFailed): recorded with status 'failed', never a valid card of the stay.</summary>
+    public const string WrongCardWarning = "Wrong dates or room: cancel this card.";
+
+    /// <summary>Shown when the agent reported a written card after the server had already failed the job.</summary>
+    public const string WrittenLateWarning = "Written late, check the card.";
+
     /// <summary>An encoder with no heartbeat for 30 seconds is offline (spec §6.1).</summary>
     public static readonly TimeSpan HeartbeatStale = TimeSpan.FromSeconds(30);
 
@@ -135,6 +170,19 @@ public static class KeyRules
         KeyStates.Picked => to is KeyStates.WaitingCard or KeyStates.Done or KeyStates.Failed,
         KeyStates.WaitingCard => to is KeyStates.Done or KeyStates.Failed,
         _ => false,
+    };
+
+    /// <summary>A software cancel that did not happen: the card is cancelled outside HCC and recorded by hand.</summary>
+    public const string CancelByHandHint = "Cancel the card in BIS by hand, then use Key returned / cancelled by hand here.";
+
+    public const string NoLockCancelHint = "This room has no electronic lock: collect the key, then use Key returned / cancelled by hand here.";
+
+    /// <summary>What staff should do about a failed job of this kind.</summary>
+    public static string Hint(string kind, string code) => (kind, code) switch
+    {
+        (KeyKinds.Cancel, KeyCodes.NotSupported or KeyCodes.EncoderOffline or KeyCodes.LoginRequired) => CancelByHandHint,
+        (KeyKinds.Cancel, KeyCodes.NoLockRoom) => NoLockCancelHint,
+        _ => ManualOnly(code),
     };
 
     public static string ManualOnly(string code) => code switch

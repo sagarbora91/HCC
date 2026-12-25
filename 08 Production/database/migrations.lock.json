@@ -123,7 +123,8 @@
     {"version": 4350, "file": "4350_sf_folio_payer.sql", "reason": "F8 sf-domain: reserved range (wave plan 1.4)"},
     {"version": 4351, "file": "4351_sf_folio_route.sql", "reason": "F8 sf-domain: reserved range (wave plan 1.4)"},
     {"version": 4990, "file": "4990_charge_company_charged.sql", "reason": "4990 is the next free number below the paper range 5010-5016, named by the orchestrator for fix round 8 (nothing applied anywhere yet; table is new and independent)"},
-    {"version": 4991, "file": "4991_charge_round_off.sql", "reason": "leftovers2: 4991 is the reserved next number below the 5010-5016 paper range; it creates its own table and needs nothing of 50xx"}
+    {"version": 4991, "file": "4991_charge_round_off.sql", "reason": "leftovers2: 4991 is the reserved next number below the 5010-5016 paper range; it creates its own table and needs nothing of 50xx"},
+    {"version": 4992, "file": "4992_key_card_job_index.sql", "reason": "keys2x: 499x range, below the paper lane's 50xx; index only"}
   ],
   "migrations": [
     {"version": 1, "file": "0001_platform.sql", "sha256": "2CB8FB349156F501295E1148366BDFE406EC097C136093F09C6F0817542F46CC"},
@@ -390,6 +391,7 @@
     {"version": 5015, "file": "5015_paper_money.sql", "sha256": "AE5A97D7F7F15C45F7EC861AF9FB5E4D6A3A89A56B5494AE35D2A107EAB9EFAF"},
     {"version": 5016, "file": "5016_paper_receipt_cash.sql", "sha256": "8CE24ADAC2276FE5F64DF94ECD2647F710295064759464A45B9EDF88B471FD41"},
     {"version": 4990, "file": "4990_charge_company_charged.sql", "sha256": "2613AE5ED1045C14B0F389BE0DF40ADD1F42BA32E5BE253E89D2E728415E9361"},
-    {"version": 4991, "file": "4991_charge_round_off.sql", "sha256": "F1072D9E7150025D7243E05E13CE04E32070EFC4B8EA1948A5749E065BA71B0F"}
+    {"version": 4991, "file": "4991_charge_round_off.sql", "sha256": "F1072D9E7150025D7243E05E13CE04E32070EFC4B8EA1948A5749E065BA71B0F"},
+    {"version": 4992, "file": "4992_key_card_job_index.sql", "sha256": "A3A37BA277192F1E95A9F9FE9D56862317599557B171F43028730B7E74AE939E"}
   ]
 }

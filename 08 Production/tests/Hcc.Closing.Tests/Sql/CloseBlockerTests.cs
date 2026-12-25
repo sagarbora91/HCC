@@ -92,6 +92,22 @@ public sealed class CloseBlockerTests
     }
 
     [Fact]
+    public async Task A_wrongly_written_card_of_a_departed_room_blocks_until_it_is_recorded_as_cancelled_by_hand()
+    {
+        await using var h = await Hotel.CreateAsync(Ct);
+        await DepartedWithCardAsync(h, "101", "failed");
+        Assert.Equal("CLOSE_KEYS_OPEN", ReasonOf(await RefusedAsync(h, h.Manager, null)));
+
+        // What "Key returned / cancelled by hand" writes: a done manual job of event 'cancelled' for this booking and room; the card keeps its status.
+        await h.ScalarAsync($"""
+            INSERT ops.key_job(job_id, property_id, kind, event_type, reservation_id, room_id, payload_json, requested_by, requested_utc, state, timeout_utc, finished_utc)
+            SELECT NEWID(), property_id, 'manual', 'cancelled', reservation_id, room_id, '', issued_by, SYSUTCDATETIME(), 'done', SYSUTCDATETIME(), SYSUTCDATETIME() FROM ops.key_card;
+            SELECT 1;
+            """, Ct);
+        Assert.Equal("Completed", (await CloseWithAsync(h, h.Manager, null)).Value.Status);
+    }
+
+    [Fact]
     public async Task A_backup_that_is_not_OK_blocks_the_close_alone_missing_failed_or_older_than_the_business_date()
     {
         await using var h = await Hotel.CreateAsync(Ct);

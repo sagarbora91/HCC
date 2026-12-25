@@ -158,7 +158,7 @@ public static class CloseRules
                 (data.Expenses ?? []).Select(e => new PreflightItem($"{e.Vendor} · {e.Amount} · EXP-{e.ExpenseId}", "expense:" + e.ExpenseId))),
             Check(Pos, "Restaurant checks settled", "Settle each open check, charge it to the room, or void it (with approval above the limit)." + OverrideHint, data.PosChecks ?? []),
             Check(PosVoidRequests, "POS void requests decided", "Approve or reject each pending void request.", data.PosVoids ?? []),
-            Check(Keys, "Key cards cancelled for departed rooms", "Cancel the key cards of the rooms listed (Room keys), then close again." + OverrideHint, data.KeyCards ?? []),
+            Check(Keys, "Key cards cancelled for departed rooms", "Cancel the key cards of the rooms listed, or record them with Key returned / cancelled by hand (Room keys), then close again." + OverrideHint, data.KeyCards ?? []),
             Check(Backup, "Backup OK today", "Check the backup (System health): run it again or fix its destination, then close again." + OverrideHint, data.BackupIssues ?? []),
             Check(Shift, "Cash shifts reconciled", "Count every drawer and submit the shift; a difference must be decided.",
                 data.Shifts.Select(s => new PreflightItem(s.Status == "Submitted"

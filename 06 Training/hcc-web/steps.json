@@ -1926,7 +1926,7 @@
     {
      "id": "2.40",
      "say": "Suppose the guest loses the card. Open the room key panel and click Lost card.",
-     "why": "A lost card is cancelled and a new one issued, so the old card cannot open the door.",
+     "why": "A lost card is reported to the Manager and the lost-card procedure is followed. This button asks for a new card.",
      "form": "",
      "menu": "",
      "key": "",
@@ -1953,7 +1953,7 @@
     {
      "id": "2.41",
      "say": "Click Finish job again on the Encoder tab to write the new card.",
-     "why": "The old card is cancelled; only the new card opens room 203.",
+     "why": "The new card is for room 203. Tell the Manager about the lost card and follow the lost-card procedure.",
      "form": "",
      "menu": "",
      "key": "",

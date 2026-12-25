@@ -27,3 +27,6 @@ export {MST_SERVER} from './masters';
 export {orderFromServer} from './pos';
 export {gstr1FromServer,loadServerGstr1} from './gstr1';
 export * from './accounting-reports'; // ACC-2 acc2-parity: report readers for any range (contract §8)
+export {keyRegisterNext} from './keys';
+export {createKeyPoller,KEY_POLL_TICK_MS,KEY_POLL_IDLE_MS,KEY_POLL_UNATTENDED_MS} from './keyPoll';
+export {keyActiveCards,keyWrongCards,keyCounts,keyExtraBase,keyPanelNotice} from '../../domain/streams/keys';

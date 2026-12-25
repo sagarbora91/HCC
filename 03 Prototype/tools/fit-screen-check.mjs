@@ -49,7 +49,8 @@ const PAGES=opt('--pages')?opt('--pages').split(','):[...ALL_PAGES,...EXTRA_PAGE
 // Sub-screens from src/app/subscreens.ts (lane fit-shell); absent or empty before the wave.
 const subPath=join(ROOT,'src','app','subscreens.ts');
 const SUBS=existsSync(subPath)?[...readFileSync(subPath,'utf8').matchAll(/^\s*\{\s*page:\s*'([^']+)'\s*,\s*id:\s*'([^']+)'(?:\s*,\s*label:\s*'([^']+)')?/gm)].map(m=>({page:m[1],id:m[2],label:m[3]})):[];
-// Modal openers: [{page, opener:"button text" | selector:"css", label?, roles?:[..], tab?}]. Module lanes add theirs; the integrator appends them.
+// Modal openers: [{page, opener:"button text" | selector:"css", label?, roles?:[..], tab?, then?:"button in that dialog that opens the dialog to check",
+//   noBodyScroll?:true (on the laptop / desktop viewports the dialog itself must not scroll: its lists scroll in their own areas)}]. Module lanes add theirs; the integrator appends them.
 const MODALS=!flag('--no-modals')&&!RECORD&&existsSync(join(HERE,'fit-modals.json'))?JSON.parse(readFileSync(join(HERE,'fit-modals.json'),'utf8')):[];
 // Contract §8 check 6: key = the name in the baseline file, value = the selector actually measured (first visible match).
 // Review B1: a plain count (.stat>strong) and the old small tiles (.small-stats) are kinds of their own, so a count turned into a money-stat shows.
@@ -234,7 +235,11 @@ for(const pass of PASSES){
         if(!await b.count()&&md.prep){await clickEl(page,md.prep);await sleep(350);}
         if(!await b.count()){rows.push(tag({page:md.page,tab:name,result:'FAIL',fails:['opener-missing']}));continue;}
         await b.click({timeout:4000}).catch(()=>b.evaluate(e=>e.click()).catch(()=>{}));await sleep(450);
+        if(md.then){const t=page.locator('.modal').getByRole('button',{name:md.then}).first();
+          if(!await t.count()){rows.push(tag({page:md.page,tab:name,result:'FAIL',fails:['opener-missing']}));await page.keyboard.press('Escape');await sleep(250);continue;}
+          await t.click({timeout:4000});await sleep(450);}
         const m=await measure(page,vp.touch);const f=[];
+        if(md.noBodyScroll&&!vp.touch){const over=await page.evaluate(()=>{const b=document.querySelector('.modal>.modal-body');return b?b.scrollHeight-b.clientHeight:0;});if(over>1)f.push(`modal-scroll ${over}px`);}
         if(m.docH>m.vh+1)f.push(`page-scroll ${m.docH}/${m.vh}`);
         if(m.docW>m.vw+1)f.push(`page-sideways ${m.docW}/${m.vw}`);
         const hidden=m.actions.filter(a=>!a.ok);if(hidden.length)f.push(`hidden-action ${hidden.map(a=>a.t).join('|')}`);

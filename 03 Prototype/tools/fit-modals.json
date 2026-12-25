@@ -11,6 +11,7 @@
   {"page":"arrivals","opener":"Walk-in","lane":"fit-front-b","roles":["owner","reception","manager"]},
   {"page":"guests","opener":"New guest","lane":"fit-front-b","roles":["owner","reception","manager"]},
   {"page":"folios","selector":"button.icon-btn[aria-label^='Open folio for']","label":"folio dialog","lane":"fit-cash-a","roles":["owner","manager","reception","cashier","accountant"]},
+  {"page":"folios","selector":"tr:has-text('In house') button.icon-btn[aria-label^='Open folio for']","prep":"main button:text-is('In house')","then":"Room key","noBodyScroll":true,"label":"key panel","lane":"keys","roles":["owner","manager","reception"]},
   {"page":"cashier","opener":"Till transfer","lane":"fit-cash-a","roles":["owner"]},
   {"page":"cashier","opener":"Owner drawing","lane":"fit-cash-a","roles":["owner"]},
   {"page":"pos","selector":".pos-spot","label":"POS table (open check)","lane":"fit-cash-b","roles":["owner","manager","reception","cashier"]},

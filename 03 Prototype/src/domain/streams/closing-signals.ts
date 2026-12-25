@@ -3,12 +3,12 @@
 // (They lived in night-audit.ts, which imports closing.ts; closingPreflight needs them, so they sit here with no import of closing.ts.)
 import type {State,Booking} from '../types';
 import {isProductionBuild} from '../build';
-import {keyActiveCards} from './keys';
+import {keyActiveCards,keyWrongCards} from './keys';
 import {sysHealthView} from './syshealth';
 
-/** Departed today (or still marked checked-out on the business date) with a key card that is still active or manual. */
+/** Departed today (or still marked checked-out on the business date) with a card that is still active, manual, or wrongly written and not cancelled. */
 export function naDepartedWithKeys(s:State):Booking[]{
-  return s.bookings.filter(b=>b.status==='Departed'&&b.departure===s.date&&keyActiveCards(s,b.id).length>0);
+  return s.bookings.filter(b=>b.status==='Departed'&&b.departure===s.date&&(keyActiveCards(s,b.id).length>0||keyWrongCards(s,b.id).length>0));
 }
 
 export type NABackup={ok:boolean;at?:string;/** the latest run failed after the last good one (or no good one exists) */failed:boolean;/** false = this client cannot see the backup record (server mode without the System health slice): not checked, never blocks here */known:boolean;detail:string};

@@ -202,7 +202,7 @@ public sealed partial class KeysWorld : IAsyncDisposable
     public async Task<FakeAgent> OnlineAgentAsync(string id = "FRONTDESK-1", CancellationToken ct = default)
     {
         var res = (await Commands.RegisterEncoderAsync(Ctx("manager"), new RegisterKeyEncoderRequest(id, "FRONT-PC"), ct)).Value;
-        var agent = new FakeAgent(Agent, res.EncoderId, res.Token, new FakeEncoder());
+        var agent = new FakeAgent(Agent, res.EncoderId, res.Token!, new FakeEncoder());
         await agent.HeartbeatAsync(true, ct);
         return agent;
     }

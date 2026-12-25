@@ -1,12 +1,13 @@
 using System.Data;
 using Hcc.Application.Closing;
 using Hcc.Infrastructure.SqlServer.Connection;
+using Hcc.Infrastructure.SqlServer.Keys;
 
 namespace Hcc.Infrastructure.SqlServer.Closing;
 
 /// <summary>
 /// F8 (f8-int, QW-NA wiring): the two extra night-audit signals the pure rules need. Keys: rooms of stays checked out on the business date
-/// that still hold an <c>active</c> or <c>manual</c> card (<c>ops.key_card</c>, migration 4720; the prototype's <c>naDepartedWithKeys</c>).
+/// that still hold an <c>active</c> or <c>manual</c> card, or a wrongly written one not yet cancelled (<c>ops.key_card</c>, migration 4720; the prototype's <c>naDepartedWithKeys</c>).
 /// Backup: the last successful backup (<c>plat.backup_run</c>, migration 3920, same query as System health) in hotel local time.
 /// SF2A-CLOSEBLOCK (QWQ-1): these two signals now block the close (an Owner or Manager may pass them with a written reason); the same reads feed the
 /// close preflight (<see cref="ICloseSignalSource"/>) and the night-audit lines. Backup: <c>LastRunFailed</c> = the latest non-drill run failed.
@@ -26,17 +27,17 @@ public sealed class SqlNightAuditSignals(SqlConnectionFactory connections) : ICl
         await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = connections.Command("""
             SELECT DISTINCT rm.room_no
-              FROM ops.key_card kc
-              JOIN gst.stay s ON s.reservation_id = kc.reservation_id
-              JOIN inv.room rm ON rm.room_id = kc.room_id
-             WHERE kc.property_id = @p AND kc.status IN ('active', 'manual')
+              FROM ops.key_card c
+              JOIN gst.stay s ON s.reservation_id = c.reservation_id
+              JOIN inv.room rm ON rm.room_id = c.room_id
+             WHERE c.property_id = @p AND {LIVE}
                AND s.status = 'CheckedOut' AND s.checked_out_date = @d
              ORDER BY rm.room_no;
             -- One row per database that has backup runs (Hcc, HccDocuments, ...; migration 4671): its last good run and whether its own latest run failed.
             SELECT (SELECT MAX(g.finished_utc) FROM plat.backup_run g WHERE g.database_name = d.database_name AND g.kind <> 'RestoreDrill' AND g.succeeded = 1),
                    (SELECT TOP (1) l.succeeded FROM plat.backup_run l WHERE l.database_name = d.database_name AND l.kind <> 'RestoreDrill' ORDER BY l.finished_utc DESC, l.run_id DESC)
               FROM (SELECT DISTINCT database_name FROM plat.backup_run WHERE kind <> 'RestoreDrill') d;
-            """, conn);
+            """.Replace("{LIVE}", SqlKeyStore.LiveCard, StringComparison.Ordinal), conn);
         cmd.Parameters.Add("@p", SqlDbType.Int).Value = propertyId;
         cmd.Parameters.Add("@d", SqlDbType.Date).Value = businessDate.ToDateTime(TimeOnly.MinValue);
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);

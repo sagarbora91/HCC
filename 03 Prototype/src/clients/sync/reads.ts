@@ -92,7 +92,7 @@ export const READS={
   // AF-SYNC-OPS (integration): room keys, tariff card, report favourites / schedules / runs (server permission checks in KeysEndpoints, TariffCardEndpoints, ReportService).
   'GET /keys/log':one(wide('PERM-KEY-001')),
   'GET /keys/encoder':one(wide('PERM-KEY-001')),
-  'GET /keys/panel/:id':one(wide('PERM-KEY-001')),
+  'GET /keys/cards':one(wide('PERM-KEY-001')),
   'GET /keys/locks':one(wide('PERM-KEY-004')),
   'GET /tariff-card':one(wide('PERM-TRF-001')),
   'GET /reports/favourites':always, // server answers every signed-in role (ReportService.FavouritesAsync has no permission gate)

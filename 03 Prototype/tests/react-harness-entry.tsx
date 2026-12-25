@@ -11,6 +11,8 @@ import type {Ctx} from '../src/app/context';
 export {MfBillRouting} from '../src/mobile/frontdesk/BillRouting';
 export {SplitBillModal} from '../src/features/folio/Split';
 export {PaperPage} from '../src/features/paper/PaperPage';
+export {KeyEncoderModal} from '../src/features/keys/KeyEncoder';
+export {KeyPanelModal} from '../src/features/keys/KeyPanel';
 export {HccContext,React,installDom,uninstallDom};
 export {seed,execute,can,sfFolios} from '../src/services/mock';
 

@@ -1,12 +1,14 @@
-// Room keys — page 'keys' (nav "Room keys"): tabs Key log (report with filters and totals) · Lock mapping (Manager / Owner) · Encoder (Manager / Owner).
+// Room keys — page 'keys' (nav "Room keys"): tabs Key log (report with filters and totals) · Lock mapping (Manager / Owner) · Encoder (status for all; register / new token for Manager / Owner).
 import React,{useState} from 'react';
-import {Printer,Save,FlaskConical,Play,Clock} from 'lucide-react';
+import {Printer,Save} from 'lucide-react';
 import {useHcc} from '../../app/context';
 import {printDocument} from '../../app/native';
-import {keyCanRead,keyCanConfigure,keyLog,keySlice,keyLockOf,keyBisDoor,keyEncoderOnline,KEY_EVENTS,KEY_EVENT_LABEL,KEY_REASON_LABEL,KEY_RESULT_HINT} from '../../services/mock';
+import {keyCanRead,keyCanConfigure,keyLog,keySlice,keyLockOf,keyBisDoor,KEY_EVENTS,KEY_EVENT_LABEL,KEY_REASON_LABEL,keyEventText,keyCardsText,keyRowNote} from '../../services/mock';
 import {Empty,Pill} from '../../components/ui';
 import {FitPage,FitTabs,ScrollPanel,useFitTab} from '../../components/fit';
-import {EncoderBadge,KeyStatePill,keyKey,keyUserName} from './KeyPanel';
+import {EncoderBadge,KeyStatePill,keyUserName} from './KeyPanel';
+import {useKeyRefresh} from './useKeyRefresh';
+import {EncoderTab} from './KeyEncoder';
 
 type Tab='log'|'locks'|'encoder';
 const when=(at:string)=>at.slice(0,10)+' '+at.slice(11,16);
@@ -35,10 +37,13 @@ function LogTab(){
       <div><span>Reactivated</span><strong className="number">{t.reactivated}</strong></div>
       <div><span>Cancelled</span><strong className="number">{t.cancelled}</strong></div>
       <div><span>Read</span><strong className="number">{t.read}</strong></div>
+      <div><span>Extra cards</span><strong className="number">{t.extraCards}</strong></div>
+      <div><span>Cards written</span><strong className="number">{t.cards}</strong></div>
+      <div><span>To check</span><strong className="number">{t.late}</strong></div>
       <div><span>Rows shown</span><strong className="number">{r.total}</strong></div>
     </div>
     {r.rows.length?<div className="table-wrap key-log-table"><table><thead><tr><th>When</th><th>Event</th><th>Reason</th><th>Room</th><th>Booking</th><th>By</th><th>State</th><th>Card</th></tr></thead>
-      <tbody>{r.rows.map(j=><tr key={j.id}><td>{when(j.at)}</td><td>{KEY_EVENT_LABEL[j.event]}{j.kind==='manual'?' (manual)':''}</td><td>{j.reason?KEY_REASON_LABEL[j.reason]:'—'}</td><td>{j.room??'—'}</td><td>{j.booking??'—'}</td><td>{keyUserName(s,j.by)}</td><td><KeyStatePill j={j}/></td><td>{j.cardNo??'—'}</td></tr>)}</tbody></table></div>
+      <tbody>{r.rows.map(j=><tr key={j.id}><td>{when(j.at)}</td><td>{keyEventText(j)}</td><td>{j.reason?KEY_REASON_LABEL[j.reason]:'—'}</td><td>{j.room??'—'}</td><td>{j.booking??'—'}</td><td>{keyUserName(s,j.by)}</td><td><KeyStatePill j={j}/>{keyRowNote(s,j)&&<small className="key-row-note">{keyRowNote(s,j)}</small>}</td><td>{keyCardsText(j)}</td></tr>)}</tbody></table></div>
       :<Empty title="No key events match" body="Change the filters, or issue a key from a booking."/>}
   </ScrollPanel></>;}
 
@@ -54,38 +59,17 @@ function LocksTab(){
           <td><input aria-label={`Door name ${r.id}`} value={e.doorName} maxLength={20} onChange={x=>up({doorName:x.target.value})}/></td>
           <td><input aria-label={`Lock number ${r.id}`} inputMode="numeric" value={e.lockNo} maxLength={3} onChange={x=>up({lockNo:x.target.value.replace(/\D/g,'')})}/></td>
           <td><input aria-label={`Note ${r.id}`} value={e.note} maxLength={200} onChange={x=>up({note:x.target.value})}/></td>
-          <td><button className="btn" disabled={busy||!dirty} onClick={()=>run({type:'KEY_LOCK_SAVE',room:r.id,hasLock:e.hasLock,doorName:e.doorName,lockNo:e.lockNo,note:e.note,key:keyKey(s,'lock',r.id)},`Room ${r.id} mapping saved`,{}).then(()=>{const n={...edit};delete n[r.id];setEdit(n);})}><Save size={14}/>Save</button></td></tr>;})}</tbody></table></div>
+          <td><button className="btn" disabled={busy||!dirty} onClick={()=>run({type:'KEY_LOCK_SAVE',room:r.id,hasLock:e.hasLock,doorName:e.doorName,lockNo:e.lockNo,note:e.note},`Room ${r.id} mapping saved`,{}).then(()=>{const n={...edit};delete n[r.id];setEdit(n);})}><Save size={14}/>Save</button></td></tr>;})}</tbody></table></div>
   </div></ScrollPanel>;}
-
-function EncoderTab(){
-  const {s,run,busy}=useHcc();const x=keySlice(s),on=keyEncoderOnline(s);
-  const queued=x.jobs.filter(j=>j.state==='queued'||j.state==='picked'||j.state==='waiting_card').length;
-  return <ScrollPanel label="Encoder"><div className="key-enc-card"><div className="padded key-enc">
-    <p><EncoderBadge/> Front-desk agent FRONTDESK-1 · last heartbeat {x.encoderSeen?when(x.encoderSeen):'never'} · {queued} job{queued===1?'':'s'} waiting</p>
-    <p className="muted">{on?'The agent is polling the server.':KEY_RESULT_HINT.EncoderOffline}</p>
-    <h3><FlaskConical size={15}/> Simulated encoder (demo only, the keyagent mock)</h3>
-    <div className="key-actions">
-      <button className="btn" disabled={busy} onClick={()=>run({type:'KEY_ENCODER',online:!on,key:keyKey(s,'enc')},on?'Agent offline':'Agent online',{})}>{on?'Take agent offline':'Bring agent online'}</button>
-      <button className="btn" disabled={busy} onClick={()=>run({type:'KEY_AGENT_STEP',stage:'pick',key:keyKey(s,'pick')},'Picked',{})}><Play size={14}/>Pick up job</button>
-      <button className="btn" disabled={busy} onClick={()=>run({type:'KEY_AGENT_STEP',stage:'wait',key:keyKey(s,'wait')},'Waiting for card',{})}>Wait for card</button>
-      <button className="btn primary" disabled={busy} onClick={()=>run({type:'KEY_AGENT_STEP',key:keyKey(s,'step')},'Encoder ran the job',{})}>Finish job</button>
-      <button className="btn" disabled={busy} onClick={()=>run({type:'KEY_CLOCK',minutes:3,key:keyKey(s,'clock')},'Clock +3 min',{})}><Clock size={14}/>+3 min</button>
-    </div>
-    <div className="key-actions">
-      <label className="key-check"><input type="checkbox" checked={x.sim.cardPresent} onChange={e=>run({type:'KEY_SIM',cardPresent:e.target.checked,key:keyKey(s,'sim1',e.target.checked)},'Saved',{})}/>Card on the encoder</label>
-      <label className="key-check"><input type="checkbox" checked={x.sim.failNext} onChange={e=>run({type:'KEY_SIM',failNext:e.target.checked,key:keyKey(s,'sim2',e.target.checked)},'Saved',{})}/>Fail the next write</label>
-      <label className="key-check"><input type="checkbox" checked={x.sim.supportsExtend} onChange={e=>run({type:'KEY_SIM',supportsExtend:e.target.checked,key:keyKey(s,'sim3',e.target.checked)},'Saved',{})}/>Extend is mapped in BIS</label>
-    </div>
-    <small>Real adapter: extend / reactivate through the BIS screen is not mapped yet and returns NotSupported until it is mapped at the front desk. Everything else works against this simulated encoder.</small>
-  </div></div></ScrollPanel>;}
 
 const KEY_TABS=['log','locks','encoder'] as const;
 export function KeysPage(){
   const {s,uid}=useHcc();
   const cfg=keyCanConfigure(s,uid);
+  useKeyRefresh(keyCanRead(s,uid));
   const [tab,setTab]=useFitTab<Tab>('keys',KEY_TABS,'log');
   if(!keyCanRead(s,uid))return <FitPage title="Room keys" sub="Key cards, counts and log"><Empty title="No access" body="Room keys are for front-desk staff and managers."/></FitPage>;
-  const tabs:{id:Tab;label:string}[]=[{id:'log',label:'Key log'},...(cfg?[{id:'locks' as Tab,label:'Lock mapping'},{id:'encoder' as Tab,label:'Encoder'}]:[])];
+  const tabs:{id:Tab;label:string}[]=[{id:'log',label:'Key log'},...(cfg?[{id:'locks' as Tab,label:'Lock mapping'}]:[]),{id:'encoder',label:'Encoder'}];
   const cur=tabs.some(t=>t.id===tab)?tab:'log';
   return <FitPage title="Room keys" sub={`${s.date} · issue, re-issue, reactivate and cancel from the booking · counts come from this log`} actions={<EncoderBadge/>}
     tabs={<FitTabs page="keys" tabs={tabs} value={cur} onChange={setTab}/>}>

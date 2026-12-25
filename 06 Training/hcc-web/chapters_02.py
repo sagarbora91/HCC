@@ -68,9 +68,9 @@ step('Back at Reception, open the room key panel again and click Issue key to ma
      target='dialog:', auto=OPEN_KEY + ['click:modalbtn:Issue key'], action='click', expect='A key request is sent and shown as waiting.', msgText='Key request sent')
 step('At the encoder, the job runs. In the training Meera clicks Finish job on the Encoder tab.', 'When the card is written the job turns to Done and the card is listed under Active cards.',
      target='btn:Finish job', auto=['key:Escape'] + FINISH_JOB, action='click', expect='The encoder ran the job.', msgText='Encoder ran the job')
-step('Suppose the guest loses the card. Open the room key panel and click Lost card.', 'A lost card is cancelled and a new one issued, so the old card cannot open the door.',
+step('Suppose the guest loses the card. Open the room key panel and click Lost card.', 'A lost card is reported to the Manager and the lost-card procedure is followed. This button asks for a new card.',
      target='dialog:', auto=['key:Escape'] + OPEN_KEY + ['click:modalbtn:Lost card'], action='click', expect='A re-issue request is sent.', msgText='Key request sent')
-step('Click Finish job again on the Encoder tab to write the new card.', 'The old card is cancelled; only the new card opens room 203.', target='btn:Finish job',
+step('Click Finish job again on the Encoder tab to write the new card.', 'The new card is for room 203. Tell the Manager about the lost card and follow the lost-card procedure.', target='btn:Finish job',
      auto=['key:Escape'] + FINISH_JOB, action='click', expect='The encoder ran the job.', msgText='Encoder ran the job')
 step('Open the Key log tab. It lists every key action with its time, room and user.', 'The log lets the manager see who made which card and when.', target='sel:table',
      auto=['click:btn:Key log'], action='click', expect='The key log shows the issue and the re-issue for room 203.', check="has('203')")

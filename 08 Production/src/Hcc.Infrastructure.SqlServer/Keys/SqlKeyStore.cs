@@ -18,8 +18,27 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
 {
     private const string JobSelect = """
         SELECT j.job_id, j.property_id, j.kind, j.event_type, j.reason, j.reservation_id, j.room_id, rm.room_no, j.payload_json, j.requested_by, COALESCE(u.display_name, N''),
-               j.requested_utc, j.encoder_id, j.state, j.error_code, j.result_json, j.timeout_utc, j.finished_utc, j.warning
+               j.requested_utc, j.encoder_id, j.state, j.error_code, j.result_json, j.timeout_utc, j.finished_utc, j.warning,
+               k.cards, k.numbers, k.wrong
           FROM ops.key_job j LEFT JOIN inv.room rm ON rm.room_id = j.room_id LEFT JOIN plat.app_user u ON u.user_id = j.requested_by
+        """ + CardList;
+
+    /// <summary>The cards written by a job. Card rows on a failed job = written late, or part-written (then result_json lists them).</summary>
+    private const string CardList = " OUTER APPLY (SELECT COUNT(*) AS cards, ISNULL(SUM(CASE WHEN c.status = 'failed' THEN 1 ELSE 0 END), 0) AS wrong, STRING_AGG(c.card_no, ',') WITHIN GROUP (ORDER BY c.card_id) AS numbers FROM ops.key_card c WHERE c.job_id = j.job_id) k";
+
+    // A damaged document reads as empty (JSON_VALUE on it would fail the whole statement).
+    private const string Payload = "CASE WHEN ISJSON(j.payload_json) = 1 THEN j.payload_json END";
+    private const string Result = "CASE WHEN ISJSON(j.result_json) = 1 THEN j.result_json END";
+
+    /// <summary>The room the booking's stay is in now (last segment, else the reservation's room).</summary>
+    private const string CurrentRoom = "COALESCE((SELECT TOP (1) g.room_id FROM gst.stay s JOIN gst.stay_segment g ON g.stay_id = s.stay_id WHERE s.reservation_id = r.reservation_id ORDER BY g.seq DESC), r.room_id)";
+
+    /// <summary>A card (alias c) that still counts: active, recorded by hand, or written wrongly with no later done cancel of its room
+    /// (at the encoder, or by hand for its booking). Also used by the night-audit / Close-day signal.</summary>
+    internal const string LiveCard = """
+        (c.status IN ('active', 'manual') OR (c.status = 'failed' AND NOT EXISTS (SELECT 1 FROM ops.key_job x
+           WHERE x.property_id = c.property_id AND x.room_id = c.room_id AND x.state = 'done' AND x.finished_utc >= c.issued_utc
+             AND (x.kind = 'cancel' OR (x.kind = 'manual' AND x.event_type = 'cancelled' AND x.reservation_id = c.reservation_id)))))
         """;
 
     private static SqlCommandTransaction Sql(ICommandTransaction tx) => tx as SqlCommandTransaction ?? throw new InvalidOperationException("The key store needs the SQL command transaction.");
@@ -37,7 +56,7 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
     private static DateTime? UtcN(SqlDataReader rd, int i) => rd.IsDBNull(i) ? null : Utc(rd, i);
 
     private static KeyJobRec Job(SqlDataReader rd) => new(rd.GetGuid(0), rd.GetInt32(1), rd.GetString(2), rd.GetString(3), Str(rd, 4), rd.IsDBNull(5) ? null : rd.GetInt64(5), rd.IsDBNull(6) ? null : rd.GetInt32(6),
-        Str(rd, 7), rd.GetString(8), rd.GetInt32(9), rd.GetString(10), Utc(rd, 11), Str(rd, 12), rd.GetString(13), Str(rd, 14), Str(rd, 15), Utc(rd, 16), UtcN(rd, 17), Str(rd, 18));
+        Str(rd, 7), rd.GetString(8), rd.GetInt32(9), rd.GetString(10), Utc(rd, 11), Str(rd, 12), rd.GetString(13), Str(rd, 14), Str(rd, 15), Utc(rd, 16), UtcN(rd, 17), Str(rd, 18), rd.GetString(13) == KeyStates.Failed && rd.GetInt32(19) > 0, Str(rd, 20), rd.GetInt32(19), rd.GetInt32(21));
 
     private async Task<T> ReadAsync<T>(Func<SqlConnection, Task<T>> f, CancellationToken ct)
     {
@@ -227,6 +246,62 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
         return await rd.ReadAsync(ct).ConfigureAwait(false) ? Encoder(rd) : null;
     }
 
+    public async Task<DateTime?> CurrentCardEndAsync(ICommandTransaction tx, int propertyId, long reservationId, int roomId, DateTime nowLocal, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("""
+            SELECT TOP (1) c.end_at FROM ops.key_card c
+             WHERE c.property_id = @p AND c.reservation_id = @res AND c.room_id = @room AND c.status IN ('active', 'manual') AND c.end_at > @now
+               AND NOT EXISTS (SELECT 1 FROM ops.key_card o WHERE o.property_id = @p AND o.reservation_id = @res AND o.room_id <> @room AND o.card_id > c.card_id)
+             ORDER BY c.card_id DESC;
+            """);
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@res", SqlDbType.BigInt, reservationId);
+        P(cmd, "@room", SqlDbType.Int, roomId);
+        P(cmd, "@now", SqlDbType.DateTime2, nowLocal);
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as DateTime?;
+    }
+
+    public async Task<IReadOnlyList<KeyCardRoom>> CardRoomsAsync(ICommandTransaction tx, int propertyId, long reservationId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("""
+            SELECT c.room_id, rm.room_no, COUNT(*), CAST(MIN(CASE WHEN c.status = 'manual' THEN 1 ELSE 0 END) AS BIT)
+              FROM ops.key_card c JOIN inv.room rm ON rm.room_id = c.room_id
+             WHERE c.property_id = @p AND c.reservation_id = @res AND {LIVE}
+             GROUP BY c.room_id, rm.room_no ORDER BY MAX(c.card_id) DESC;
+            """.Replace("{LIVE}", LiveCard, StringComparison.Ordinal));
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@res", SqlDbType.BigInt, reservationId);
+        var list = new List<KeyCardRoom>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(new KeyCardRoom(rd.GetInt32(0), rd.GetString(1), rd.GetInt32(2), rd.GetBoolean(3)));
+        return list;
+    }
+
+    public async Task<bool> HasOtherGuestAsync(ICommandTransaction tx, int propertyId, int roomId, long reservationId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("SELECT COUNT(*) FROM inv.reservation r WHERE r.property_id = @p AND r.reservation_id <> @res AND r.status = 'InHouse' AND {ROOM} = @room;".Replace("{ROOM}", CurrentRoom, StringComparison.Ordinal));
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@res", SqlDbType.BigInt, reservationId);
+        P(cmd, "@room", SqlDbType.Int, roomId);
+        return (int)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))! > 0;
+    }
+
+    public async Task CloseCardsAsync(ICommandTransaction tx, int propertyId, long reservationId, int roomId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("UPDATE ops.key_card SET status = 'checked_out' WHERE property_id = @p AND reservation_id = @res AND room_id = @room AND status IN ('active', 'manual');");
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@res", SqlDbType.BigInt, reservationId);
+        P(cmd, "@room", SqlDbType.Int, roomId);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<bool> HasRunningJobAsync(ICommandTransaction tx, string encoderId, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("SELECT COUNT(*) FROM ops.key_job WHERE encoder_id = @e AND state IN ('picked', 'waiting_card');");
+        P(cmd, "@e", SqlDbType.VarChar, encoderId, 40);
+        return (int)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))! > 0;
+    }
+
     public async Task InsertEncoderAsync(ICommandTransaction tx, int propertyId, string encoderId, string pcName, string tokenHash, CancellationToken ct = default)
     {
         await using var cmd = Sql(tx).Command("""
@@ -245,6 +320,16 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
         {
             throw HccException.Validation("This encoder ID is already registered.");
         }
+    }
+
+    public async Task<bool> ReplaceEncoderTokenAsync(ICommandTransaction tx, int propertyId, string encoderId, string pcName, string tokenHash, CancellationToken ct = default)
+    {
+        await using var cmd = Sql(tx).Command("UPDATE ops.key_encoder SET token_hash = @h, pc_name = @pc, status = 'offline' WHERE encoder_id = @id AND property_id = @p;");
+        P(cmd, "@id", SqlDbType.VarChar, encoderId, 40);
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        P(cmd, "@pc", SqlDbType.NVarChar, pcName, 80);
+        P(cmd, "@h", SqlDbType.Char, tokenHash, 64);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
     public Task<IReadOnlyList<KeyEncoderRec>> EncodersAsync(int propertyId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<KeyEncoderRec>>(async conn =>
@@ -306,13 +391,16 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task InsertManualCardAsync(ICommandTransaction tx, int propertyId, Guid jobId, string ev, string? reason, long reservationId, int roomId, DateTime beginAt, DateTime endAt, int by, DateTime utc, CancellationToken ct = default)
+    public async Task InsertManualCardAsync(ICommandTransaction tx, int propertyId, Guid jobId, string ev, string? reason, long reservationId, int roomId, DateTime beginAt, DateTime endAt, int by, DateTime utc, int cards, bool extraCard, CancellationToken ct = default)
     {
         await using var cmd = Sql(tx).Command("""
-            UPDATE ops.key_card SET status = 'superseded' WHERE property_id = @p AND room_id = @room AND status IN ('active', 'manual');
+            IF @extra = 0
+              UPDATE ops.key_card SET status = CASE WHEN @r = 'lost' THEN 'lost' ELSE 'superseded' END WHERE property_id = @p AND room_id = @room AND status IN ('active', 'manual');
             INSERT ops.key_card(property_id, job_id, event_type, reason, reservation_id, room_id, begin_at, end_at, issued_by, issued_utc, status)
-            VALUES (@p, @j, @e, @r, @res, @room, @b, @en, @by, @utc, 'manual');
+            SELECT TOP (@n) @p, @j, @e, @r, @res, @room, @b, @en, @by, @utc, 'manual' FROM (VALUES (1), (2), (3), (4)) v(n);
             """);
+        P(cmd, "@n", SqlDbType.Int, cards);
+        P(cmd, "@extra", SqlDbType.Bit, extraCard);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         P(cmd, "@j", SqlDbType.UniqueIdentifier, jobId);
         P(cmd, "@e", SqlDbType.VarChar, ev, 12);
@@ -326,14 +414,6 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> HasActiveCardAsync(ICommandTransaction tx, int propertyId, int roomId, CancellationToken ct = default)
-    {
-        await using var cmd = Sql(tx).Command("SELECT COUNT(*) FROM ops.key_card WHERE property_id = @p AND room_id = @r AND status = 'active';");
-        P(cmd, "@p", SqlDbType.Int, propertyId);
-        P(cmd, "@r", SqlDbType.Int, roomId);
-        return (int)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))! > 0;
-    }
-
     public Task<int> ExpireAsync(int propertyId, DateTime utcNow, CancellationToken ct = default) => ReadAsync(async conn =>
     {
         await using var cmd = connections.Command("""
@@ -341,11 +421,14 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
              WHERE property_id = @p AND state = 'queued' AND timeout_utc <= @now;
             DECLARE @a INT = @@ROWCOUNT;
             UPDATE ops.key_job SET state = 'failed', error_code = 'UiTimeout', finished_utc = @now, result_json = N'{"code":"UiTimeout","message":"The agent did not report a result. A card may or may not have been written: read it."}'
-             WHERE property_id = @p AND state IN ('picked', 'waiting_card') AND picked_utc < DATEADD(second, -120, @now);
+             WHERE property_id = @p AND state IN ('picked', 'waiting_card') -- the limit is KeyRules.AbandonedAfter(cards), counted from pick-up
+               AND ISNULL(picked_utc, timeout_utc) < DATEADD(second, -(@one + @extra * (ISNULL(TRY_CAST(JSON_VALUE(CASE WHEN ISJSON(payload_json) = 1 THEN payload_json END, '$.cards') AS INT), 1) - 1)), @now);
             SELECT @a + @@ROWCOUNT;
             """, conn);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         P(cmd, "@now", SqlDbType.DateTime2, utcNow);
+        P(cmd, "@one", SqlDbType.Int, (int)KeyRules.AbandonedAfter(1).TotalSeconds);
+        P(cmd, "@extra", SqlDbType.Int, KeyRules.AgentExtraCardSeconds);
         return (int)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }, ct);
 
@@ -389,13 +472,160 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
         return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
     }, ct);
 
-    public async Task<KeyJobRec> CompleteAsync(KeyJobRec job, string encoderId, string code, string? message, string? cardNo, string? guestSn, string? agentVersion, DateTime utcNow, CancellationToken ct = default)
+    private static bool IsExtraCard(KeyJobRec job) => KeyJson.Read(job.PayloadJson).Flag("extraCard");
+
+    private static (DateTime From, DateTime To) Validity(KeyJobRec job)
+    {
+        var p = KeyJson.Read(job.PayloadJson);
+        return (DateTime.Parse(p.Text("validFrom")!, CultureInfo.InvariantCulture), DateTime.Parse(p.Text("validTo")!, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Card writes of one room run one after the other (two encoders finishing together); taken before any row lock.</summary>
+    private async Task LockRoomAsync(SqlConnection conn, SqlTransaction tx, int roomId, CancellationToken ct)
+    {
+        await using var cmd = connections.Command("DECLARE @r INT; EXEC @r = sp_getapplock @Resource = @res, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000; IF @r < 0 THROW 51021, 'Room key lock not granted.', 1;", conn, tx);
+        P(cmd, "@res", SqlDbType.NVarChar, "keyroom:" + roomId.ToString(CultureInfo.InvariantCulture), 255);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A card just recorded for a stay that has left the room (check-out, room change) gets a software cancel, unless another guest is in
+    /// that room now (the cancel is per room and would end their key). Once per job (idem_key).</summary>
+    private async Task CancelIfStayLeftAsync(SqlConnection conn, SqlTransaction tx, KeyJobRec job, DateTime utcNow, CancellationToken ct)
+    {
+        await using var cmd = connections.Command("""
+            IF EXISTS (SELECT 1 FROM ops.key_card WHERE job_id = @j AND status = 'active')
+               AND EXISTS (SELECT 1 FROM inv.reservation r WHERE r.reservation_id = @res AND (r.status <> 'InHouse' OR {ROOM} <> @room))
+               AND NOT EXISTS (SELECT 1 FROM inv.reservation r WHERE r.property_id = @p AND r.reservation_id <> @res AND r.status = 'InHouse' AND {ROOM} = @room)
+               AND NOT EXISTS (SELECT 1 FROM ops.key_job WHERE property_id = @p AND idem_key = @ik)
+            BEGIN
+              DECLARE @on BIT = CASE WHEN EXISTS (SELECT 1 FROM ops.key_encoder WHERE property_id = @p AND enabled = 1 AND status = 'online' AND last_seen_utc >= @since) THEN 1 ELSE 0 END;
+              INSERT ops.key_job(job_id, property_id, kind, event_type, reservation_id, room_id, payload_json, requested_by, requested_utc, state, error_code, result_json, timeout_utc, finished_utc, idem_key)
+              VALUES (NEWID(), @p, 'cancel', 'cancelled', @res, @room, @pl, @by, @now, CASE WHEN @on = 1 THEN 'queued' ELSE 'failed' END,
+                      CASE WHEN @on = 0 THEN 'EncoderOffline' END, CASE WHEN @on = 0 THEN N'{"code":"EncoderOffline"}' END, @to, CASE WHEN @on = 0 THEN @now END, @ik);
+              INSERT plat.audit_event(property_id, principal_id, action, target, detail, operation) VALUES (@p, @by, 'KEY_CANCEL', @t, @d, 'KeyAgent');
+            END
+            """.Replace("{ROOM}", CurrentRoom, StringComparison.Ordinal), conn, tx);
+        P(cmd, "@p", SqlDbType.Int, job.PropertyId);
+        P(cmd, "@j", SqlDbType.UniqueIdentifier, job.JobId);
+        P(cmd, "@res", SqlDbType.BigInt, job.ReservationId);
+        P(cmd, "@room", SqlDbType.Int, job.RoomId);
+        P(cmd, "@pl", SqlDbType.NVarChar, KeyJson.Payload(new { room = job.RoomNo, doorName = KeyJson.Read(job.PayloadJson).Text("doorName"), guestRef = KeyJson.Read(job.PayloadJson).Text("guestRef") }), 1000);
+        P(cmd, "@by", SqlDbType.Int, job.RequestedBy);
+        P(cmd, "@now", SqlDbType.DateTime2, utcNow);
+        P(cmd, "@since", SqlDbType.DateTime2, utcNow - KeyRules.HeartbeatStale);
+        P(cmd, "@to", SqlDbType.DateTime2, utcNow + KeyRules.QueueTtl);
+        P(cmd, "@ik", SqlDbType.VarChar, "stray-" + job.JobId.ToString("N"), 80);
+        P(cmd, "@t", SqlDbType.VarChar, "key-job-" + job.JobId.ToString("N")[..12], 60);
+        P(cmd, "@d", SqlDbType.NVarChar, $"room {job.RoomNo} · card written after the guest left the room: cancel sent", 1000);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task RecordLateCardAsync(KeyJobRec job, string encoderId, IReadOnlyList<AgentCard> cards, bool wrong, DateTime utcNow, CancellationToken ct = default)
+    {
+        await using var conn = await connections.OpenAsync(ct).ConfigureAwait(false);
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await LockRoomAsync(conn, tx, job.RoomId!.Value, ct).ConfigureAwait(false);
+        // A card issued for the room after this request stays the current one. A newer extra card replaces nothing, so it does not count.
+        bool newer;
+        await using (var cmd = connections.Command("""
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM ops.key_card k LEFT JOIN ops.key_job o ON o.job_id = k.job_id
+               WHERE k.property_id = @p AND k.room_id = @room AND k.status <> 'failed' AND k.issued_utc > @req AND ISNULL(k.job_id, 0x0) <> @j
+                 AND ISNULL(JSON_VALUE(CASE WHEN ISJSON(o.payload_json) = 1 THEN o.payload_json END, '$.extraCard'), 'false') <> 'true') THEN 1 ELSE 0 END;
+            """, conn, tx))
+        {
+            P(cmd, "@p", SqlDbType.Int, job.PropertyId);
+            P(cmd, "@room", SqlDbType.Int, job.RoomId);
+            P(cmd, "@req", SqlDbType.DateTime2, job.RequestedUtc);
+            P(cmd, "@j", SqlDbType.UniqueIdentifier, job.JobId);
+            newer = (int)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false))! == 1;
+        }
+
+        var added = await InsertCardsAsync(conn, tx, job, encoderId, cards, wrong ? "failed" : newer ? "superseded" : "active", utcNow, ct).ConfigureAwait(false);
+        if (added.Count > 0)
+        {
+            if (!newer && !wrong) await SupersedeAsync(conn, tx, job, job.RequestedUtc, ct).ConfigureAwait(false);
+            await using var audit = connections.Command("INSERT plat.audit_event(property_id, principal_id, action, target, detail, operation) VALUES (@p, @by, 'KEY_RESULT_LATE', @t, @d, 'KeyAgent');", conn, tx);
+            P(audit, "@p", SqlDbType.Int, job.PropertyId);
+            P(audit, "@by", SqlDbType.Int, job.RequestedBy);
+            P(audit, "@t", SqlDbType.VarChar, "key-job-" + job.JobId.ToString("N")[..12], 60);
+            P(audit, "@d", SqlDbType.NVarChar, $"{job.Event} · room {job.RoomNo} · card {string.Join(", ", added.Select(c => c.CardNo ?? "?"))} {(wrong ? "written with wrong dates or room, cancel the card" : "written late, check the card")} · encoder {encoderId}", 1000);
+            await audit.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await CancelIfStayLeftAsync(conn, tx, job, utcNow, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>One key_card row per card. A number the job already has is not added again; a card without a number only when the job has no card yet.</summary>
+    private async Task<List<AgentCard>> InsertCardsAsync(SqlConnection conn, SqlTransaction tx, KeyJobRec job, string encoderId, IReadOnlyList<AgentCard> cards, string status, DateTime utcNow, CancellationToken ct)
+    {
+        var (fromAt, toAt) = Validity(job);
+        var added = new List<AgentCard>();
+        var hadCards = false;
+        await using (var had = connections.Command("SELECT COUNT(*) FROM ops.key_card WHERE job_id = @j;", conn, tx))
+        {
+            P(had, "@j", SqlDbType.UniqueIdentifier, job.JobId);
+            hadCards = (int)(await had.ExecuteScalarAsync(ct).ConfigureAwait(false))! > 0;
+        }
+
+        foreach (var card in cards)
+        {
+            await using var cmd = connections.Command("""
+                IF (@cn IS NULL AND @had = 0) OR (@cn IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ops.key_card WHERE job_id = @j AND card_no = @cn))
+                  INSERT ops.key_card(property_id, job_id, event_type, reason, card_no, reservation_id, room_id, guest_sn, begin_at, end_at, issued_by, issued_utc, encoder_id, status)
+                  VALUES (@p, @j, @ev, @rs, @cn, @res, @room, @sn, @b, @en, @by, @now, @e, @st);
+                """, conn, tx);
+            P(cmd, "@p", SqlDbType.Int, job.PropertyId);
+            P(cmd, "@j", SqlDbType.UniqueIdentifier, job.JobId);
+            P(cmd, "@ev", SqlDbType.VarChar, job.Event, 12);
+            P(cmd, "@rs", SqlDbType.VarChar, job.Reason, 12);
+            P(cmd, "@cn", SqlDbType.VarChar, card.CardNo, 20);
+            P(cmd, "@res", SqlDbType.BigInt, job.ReservationId);
+            P(cmd, "@room", SqlDbType.Int, job.RoomId);
+            P(cmd, "@sn", SqlDbType.VarChar, card.GuestSn, 20);
+            P(cmd, "@b", SqlDbType.DateTime2, fromAt);
+            P(cmd, "@en", SqlDbType.DateTime2, toAt);
+            P(cmd, "@by", SqlDbType.Int, job.RequestedBy);
+            P(cmd, "@now", SqlDbType.DateTime2, utcNow);
+            P(cmd, "@e", SqlDbType.VarChar, encoderId, 40);
+            P(cmd, "@st", SqlDbType.VarChar, status, 12);
+            P(cmd, "@had", SqlDbType.Bit, hadCards);
+            if (await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0) added.Add(card);
+        }
+
+        return added;
+    }
+
+    /// <summary>The older cards of the room stop being current. An extra card replaces nothing. A late result passes <paramref name="issuedUpTo"/> (its request time):
+    /// cards written after it stay.</summary>
+    private async Task SupersedeAsync(SqlConnection conn, SqlTransaction tx, KeyJobRec job, DateTime? issuedUpTo, CancellationToken ct)
+    {
+        if (IsExtraCard(job)) return;
+        await using var cmd = connections.Command("""
+            UPDATE ops.key_card SET status = CASE WHEN @lost = 1 THEN 'lost' ELSE 'superseded' END
+             WHERE property_id = @p AND room_id = @room AND status IN ('active', 'manual') AND (job_id IS NULL OR job_id <> @j)
+               AND (@upTo IS NULL OR issued_utc <= @upTo);
+            """, conn, tx);
+        P(cmd, "@upTo", SqlDbType.DateTime2, issuedUpTo);
+        P(cmd, "@p", SqlDbType.Int, job.PropertyId);
+        P(cmd, "@room", SqlDbType.Int, job.RoomId);
+        P(cmd, "@j", SqlDbType.UniqueIdentifier, job.JobId);
+        P(cmd, "@lost", SqlDbType.Bit, job.Reason == KeyReasons.Lost);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<KeyJobRec> CompleteAsync(KeyJobRec job, string encoderId, string code, string? message, string? cardNo, string? guestSn, string? agentVersion, DateTime utcNow, IReadOnlyList<AgentCard>? cards = null, CancellationToken ct = default)
     {
         var ok = code == KeyCodes.Ok;
-        var result = JsonSerializer.Serialize(new { code, message = Clip(message, 300), cardNo, guestSn, agentVersion = Clip(agentVersion, 40) }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var result = KeyJson.Result(code, message, cardNo, guestSn, agentVersion, cards);
+        // Every written card gets a row, also those of a job that failed part-way.
+        var written = KeyJson.Cards(cards);
+        if (ok) written ??= [new AgentCard(KeyJson.Number(cardNo), KeyJson.Number(guestSn))];
+        var wrong = code == KeyCodes.VerifyFailed; // written with a wrong room or date: on record, never valid, replaces nothing
         await using (var conn = await connections.OpenAsync(ct).ConfigureAwait(false))
         {
             await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            if (job.RoomId is { } lockRoom) await LockRoomAsync(conn, tx, lockRoom, ct).ConfigureAwait(false);
             int rows;
             await using (var cmd = connections.Command("""
                 UPDATE ops.key_job SET state = @st, error_code = @ec, result_json = @rj, finished_utc = @now, encoder_id = @e
@@ -411,40 +641,17 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
                 rows = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
-            if (rows > 0 && ok && job.RoomId is { } room)
+            if (rows > 0 && job.RoomId is { } room)
             {
-                if (job.Kind is KeyKinds.IssueGuest or KeyKinds.Extend)
+                if (written is not null && job.Kind is KeyKinds.IssueGuest or KeyKinds.Extend)
                 {
-                    using var doc = JsonDocument.Parse(job.PayloadJson);
-                    var fromAt = DateTime.Parse(doc.RootElement.GetProperty("validFrom").GetString()!, CultureInfo.InvariantCulture);
-                    var toAt = DateTime.Parse(doc.RootElement.GetProperty("validTo").GetString()!, CultureInfo.InvariantCulture);
-                    await using var cmd = connections.Command("""
-                        DECLARE @new BIGINT;
-                        INSERT ops.key_card(property_id, job_id, event_type, reason, card_no, reservation_id, room_id, guest_sn, begin_at, end_at, issued_by, issued_utc, encoder_id, status)
-                        VALUES (@p, @j, @ev, @rs, @cn, @res, @room, @sn, @b, @en, @by, @now, @e, 'active');
-                        SET @new = SCOPE_IDENTITY();
-                        UPDATE ops.key_card SET status = CASE WHEN @lost = 1 THEN 'lost' ELSE 'superseded' END
-                         WHERE property_id = @p AND room_id = @room AND status IN ('active', 'manual') AND card_id <> @new;
-                        """, conn, tx);
-                    P(cmd, "@p", SqlDbType.Int, job.PropertyId);
-                    P(cmd, "@j", SqlDbType.UniqueIdentifier, job.JobId);
-                    P(cmd, "@ev", SqlDbType.VarChar, job.Event, 12);
-                    P(cmd, "@rs", SqlDbType.VarChar, job.Reason, 12);
-                    P(cmd, "@cn", SqlDbType.VarChar, cardNo, 20);
-                    P(cmd, "@res", SqlDbType.BigInt, job.ReservationId);
-                    P(cmd, "@room", SqlDbType.Int, room);
-                    P(cmd, "@sn", SqlDbType.VarChar, guestSn, 20);
-                    P(cmd, "@b", SqlDbType.DateTime2, fromAt);
-                    P(cmd, "@en", SqlDbType.DateTime2, toAt);
-                    P(cmd, "@by", SqlDbType.Int, job.RequestedBy);
-                    P(cmd, "@now", SqlDbType.DateTime2, utcNow);
-                    P(cmd, "@e", SqlDbType.VarChar, encoderId, 40);
-                    P(cmd, "@lost", SqlDbType.Bit, job.Reason == KeyReasons.Lost);
-                    await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                    await InsertCardsAsync(conn, tx, job, encoderId, written, wrong ? "failed" : "active", utcNow, ct).ConfigureAwait(false);
+                    if (!wrong) await SupersedeAsync(conn, tx, job, null, ct).ConfigureAwait(false);
+                    await CancelIfStayLeftAsync(conn, tx, job, utcNow, ct).ConfigureAwait(false);
                 }
-                else if (job.Kind == KeyKinds.Cancel)
+                else if (ok && job.Kind == KeyKinds.Cancel)
                 {
-                    await using var cmd = connections.Command("UPDATE ops.key_card SET status = 'checked_out' WHERE property_id = @p AND room_id = @room AND status = 'active';", conn, tx);
+                    await using var cmd = connections.Command("UPDATE ops.key_card SET status = 'checked_out' WHERE property_id = @p AND room_id = @room AND status IN ('active', 'manual');", conn, tx);
                     P(cmd, "@p", SqlDbType.Int, job.PropertyId);
                     P(cmd, "@room", SqlDbType.Int, room);
                     await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -484,37 +691,94 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
         return list;
     }, ct);
 
+    private const string CardRead = """
+        SELECT {TOP} c.card_id, c.card_no, c.room_id, r.room_no, c.event_type, c.reason, c.begin_at, c.end_at, c.status, c.issued_by, c.issued_utc,
+               CAST(CASE WHEN j.state = 'failed' THEN 1 ELSE 0 END AS BIT),
+               CAST(CASE WHEN JSON_VALUE(CASE WHEN ISJSON(j.payload_json) = 1 THEN j.payload_json END, '$.extraCard') = 'true' THEN 1 ELSE 0 END AS BIT),
+               CAST(CASE WHEN c.status <> 'failed' AND j.state = 'failed' AND JSON_QUERY(CASE WHEN ISJSON(j.result_json) = 1 THEN j.result_json END, '$.cards') IS NOT NULL THEN 1 ELSE 0 END AS BIT),
+               c.reservation_id
+          FROM ops.key_card c JOIN inv.room r ON r.room_id = c.room_id LEFT JOIN ops.key_job j ON j.job_id = c.job_id
+         WHERE c.property_id = @p AND {LIVE}
+        """;
+
+    private static KeyCardRec Card(SqlDataReader rd) => new(rd.GetInt64(0), Str(rd, 1), rd.GetInt32(2), rd.GetString(3), rd.GetString(4), Str(rd, 5), rd.GetDateTime(6), rd.GetDateTime(7), rd.GetString(8), rd.GetInt32(9), Utc(rd, 10), rd.GetBoolean(11), rd.GetBoolean(12), rd.GetBoolean(13));
+
     public Task<IReadOnlyList<KeyCardRec>> ActiveCardsAsync(int propertyId, long reservationId, CancellationToken ct = default) => ReadAsync<IReadOnlyList<KeyCardRec>>(async conn =>
     {
-        await using var cmd = connections.Command("""
-            SELECT c.card_id, c.card_no, c.room_id, r.room_no, c.event_type, c.reason, c.begin_at, c.end_at, c.status, c.issued_by, c.issued_utc
-              FROM ops.key_card c JOIN inv.room r ON r.room_id = c.room_id
-             WHERE c.property_id = @p AND c.reservation_id = @r AND c.status IN ('active', 'manual') ORDER BY c.card_id;
-            """, conn);
+        await using var cmd = connections.Command(CardRead.Replace("{TOP}", string.Empty, StringComparison.Ordinal).Replace("{LIVE}", LiveCard, StringComparison.Ordinal)
+            + " AND c.reservation_id = @r ORDER BY c.card_id;", conn);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         P(cmd, "@r", SqlDbType.BigInt, reservationId);
         var list = new List<KeyCardRec>();
         await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await rd.ReadAsync(ct).ConfigureAwait(false))
-            list.Add(new KeyCardRec(rd.GetInt64(0), Str(rd, 1), rd.GetInt32(2), rd.GetString(3), rd.GetString(4), Str(rd, 5), rd.GetDateTime(6), rd.GetDateTime(7), rd.GetString(8), rd.GetInt32(9), Utc(rd, 10)));
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(Card(rd));
         return list;
     }, ct);
 
+    public Task<IReadOnlyList<KeyLiveCardRec>> LiveCardsAsync(int propertyId, int limit, CancellationToken ct = default) => ReadAsync<IReadOnlyList<KeyLiveCardRec>>(async conn =>
+    {
+        await using var cmd = connections.Command(CardRead.Replace("{TOP}", "TOP (@lim)", StringComparison.Ordinal).Replace("{LIVE}", LiveCard, StringComparison.Ordinal)
+            + " ORDER BY c.card_id DESC;", conn);
+        P(cmd, "@lim", SqlDbType.Int, limit);
+        P(cmd, "@p", SqlDbType.Int, propertyId);
+        var list = new List<KeyLiveCardRec>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false)) list.Add(new KeyLiveCardRec(rd.IsDBNull(14) ? null : rd.GetInt64(14), Card(rd)));
+        list.Reverse();
+        return list;
+    }, ct);
+
+    private const string ExtraCardsKey = "extra", LateKey = "late", CardsKey = "cards";
+
+    /// <summary>Grouped columns for the counts: event, extra card, written late, succeeded, rows, cards.</summary>
+    private static readonly string CountColumns = "SELECT g.event_type, g.extra, g.late, g.ok, COUNT(*), SUM(g.cards) FROM (SELECT j.event_type, "
+        + "CASE WHEN JSON_VALUE(" + Payload + ", '$.extraCard') = 'true' THEN 1 ELSE 0 END AS extra, "
+        + "CASE WHEN j.state = 'failed' AND k.cards > 0 THEN 1 ELSE 0 END AS late, "
+        + "CASE WHEN j.state = 'done' OR (j.state = 'failed' AND k.cards > k.wrong) THEN 1 WHEN j.state = 'failed' AND k.cards > 0 THEN 2 ELSE 0 END AS ok, "
+        + "k.cards";
+
+    private const string CountGroup = ") g GROUP BY g.event_type, g.extra, g.late, g.ok;";
+
+    /// <summary>Reads the grouped count rows: adds the successful ones to <paramref name="d"/> and returns the number of log rows seen.</summary>
+    private static async Task<int> AddCountsAsync(SqlCommand cmd, Dictionary<string, int> d, CancellationToken ct)
+    {
+        var total = 0;
+        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await rd.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var n = rd.GetInt32(4);
+            total += n;
+            var ok = rd.GetInt32(3);
+            if (ok == 2)
+            {
+                d[CardsKey] = d.GetValueOrDefault(CardsKey) + rd.GetInt32(5);
+                d[LateKey] = d.GetValueOrDefault(LateKey) + n;
+            }
+
+            if (ok != 1) continue;
+            var extra = rd.GetInt32(1) == 1;
+            d[CardsKey] = d.GetValueOrDefault(CardsKey) + rd.GetInt32(5);
+            var key = extra ? ExtraCardsKey : rd.GetString(0);
+            d[key] = d.GetValueOrDefault(key) + (extra ? rd.GetInt32(5) : n);
+            if (rd.GetInt32(2) == 1) d[LateKey] = d.GetValueOrDefault(LateKey) + n;
+        }
+
+        return total;
+    }
+
     private static KeyCountsView Counts(Dictionary<string, int> d) =>
-        new(d.GetValueOrDefault(KeyEvents.Issued), d.GetValueOrDefault(KeyEvents.Reissued), d.GetValueOrDefault(KeyEvents.Extended), d.GetValueOrDefault(KeyEvents.Reactivated), d.GetValueOrDefault(KeyEvents.Cancelled), d.GetValueOrDefault(KeyEvents.Read));
+        new(d.GetValueOrDefault(KeyEvents.Issued), d.GetValueOrDefault(KeyEvents.Reissued), d.GetValueOrDefault(KeyEvents.Extended), d.GetValueOrDefault(KeyEvents.Reactivated), d.GetValueOrDefault(KeyEvents.Cancelled), d.GetValueOrDefault(KeyEvents.Read),
+            d.GetValueOrDefault(ExtraCardsKey), d.GetValueOrDefault(LateKey), d.GetValueOrDefault(CardsKey));
 
     public Task<KeyCountsView> CountsAsync(int propertyId, long? reservationId, int? roomId, CancellationToken ct = default) => ReadAsync(async conn =>
     {
-        await using var cmd = connections.Command("""
-            SELECT event_type, COUNT(*) FROM ops.key_job
-             WHERE property_id = @p AND state = 'done' AND (@res IS NULL OR reservation_id = @res) AND (@room IS NULL OR room_id = @room) GROUP BY event_type;
-            """, conn);
+        await using var cmd = connections.Command(CountColumns
+            + " FROM ops.key_job j" + CardList + " WHERE j.property_id = @p AND (@res IS NULL OR j.reservation_id = @res) AND (@room IS NULL OR j.room_id = @room)" + CountGroup, conn);
         P(cmd, "@p", SqlDbType.Int, propertyId);
         P(cmd, "@res", SqlDbType.BigInt, reservationId);
         P(cmd, "@room", SqlDbType.Int, roomId);
         var d = new Dictionary<string, int>();
-        await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await rd.ReadAsync(ct).ConfigureAwait(false)) d[rd.GetString(0)] = rd.GetInt32(1);
+        await AddCountsAsync(cmd, d, ct).ConfigureAwait(false);
         return Counts(d);
     }, ct);
 
@@ -538,28 +802,22 @@ public sealed class SqlKeyStore(SqlConnectionFactory connections) : IKeyStore
         }
 
         var rows = new List<KeyLogRow>();
-        await using (var cmd = connections.Command("SELECT TOP (@lim) j.job_id, j.requested_utc, j.event_type, j.reason, rm.room_no, rs.public_no, j.reservation_id, j.requested_by, COALESCE(u.display_name, N''), j.state, j.error_code, JSON_VALUE(j.result_json, '$.cardNo')"
-            + From + Where + " ORDER BY j.requested_utc DESC, j.job_id;", conn))
+        await using (var cmd = connections.Command("SELECT TOP (@lim) j.job_id, j.requested_utc, j.event_type, j.reason, rm.room_no, rs.public_no, j.reservation_id, j.requested_by, COALESCE(u.display_name, N''), j.state, j.error_code, COALESCE(k.numbers, JSON_VALUE(" + Result + ", '$.cardNo')), k.cards, JSON_VALUE(" + Payload + ", '$.extraCard'), JSON_VALUE(" + Payload + ", '$.cards'), JSON_VALUE(" + Result + ", '$.message'), CASE WHEN JSON_QUERY(" + Result + ", '$.cards') IS NULL THEN 0 ELSE 1 END, k.wrong, j.kind"
+            + From + CardList + Where + " ORDER BY j.requested_utc DESC, j.job_id;", conn))
         {
             Bind(cmd);
             P(cmd, "@lim", SqlDbType.Int, f.Limit);
             await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await rd.ReadAsync(ct).ConfigureAwait(false))
-                rows.Add(new KeyLogRow(rd.GetGuid(0).ToString(), KeyCommands.Wire(Utc(rd, 1)), rd.GetString(2), Str(rd, 3), Str(rd, 4), Str(rd, 5), rd.IsDBNull(6) ? null : rd.GetInt64(6), rd.GetInt32(7), rd.GetString(8), rd.GetString(9), Str(rd, 10), Str(rd, 11)));
+                rows.Add(new KeyLogRow(rd.GetGuid(0).ToString(), KeyCommands.Wire(Utc(rd, 1)), rd.GetString(2), Str(rd, 3), Str(rd, 4), Str(rd, 5), rd.IsDBNull(6) ? null : rd.GetInt64(6), rd.GetInt32(7), rd.GetString(8), rd.GetString(9), Str(rd, 10), Str(rd, 11)?.Replace(",", ", ", StringComparison.Ordinal), rd.GetString(9) == KeyStates.Failed && rd.GetInt32(12) > 0, Str(rd, 13) == "true", int.TryParse(Str(rd, 14), NumberStyles.Integer, CultureInfo.InvariantCulture, out var nc) ? nc : 1, Str(rd, 15), rd.GetInt32(12), rd.GetString(9) == KeyStates.Failed && rd.GetInt32(12) > 0 && rd.GetInt32(16) == 1 && rd.GetInt32(17) == 0, rd.GetInt32(17) > 0, KeyViews.Hint(rd.GetString(18), rd.GetString(2), rd.GetString(9), Str(rd, 10), Str(rd, 15))));
         }
 
         var counts = new Dictionary<string, int>();
-        var total = 0;
-        await using (var cmd = connections.Command("SELECT j.event_type, j.state, COUNT(*)" + From + Where + " GROUP BY j.event_type, j.state;", conn))
+        int total;
+        await using (var cmd = connections.Command(CountColumns + From + CardList + Where + CountGroup, conn))
         {
             Bind(cmd);
-            await using var rd = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            while (await rd.ReadAsync(ct).ConfigureAwait(false))
-            {
-                var n = rd.GetInt32(2);
-                total += n;
-                if (rd.GetString(1) == KeyStates.Done) counts[rd.GetString(0)] = counts.GetValueOrDefault(rd.GetString(0)) + n;
-            }
+            total = await AddCountsAsync(cmd, counts, ct).ConfigureAwait(false);
         }
 
         return ((IReadOnlyList<KeyLogRow>)rows, Counts(counts), total);

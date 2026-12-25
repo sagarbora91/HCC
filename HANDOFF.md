@@ -1,5 +1,7 @@
 # HCC — Session handoff (updated 20 Dec 2026, session 25: SF3 stages B and C built, audited and merged on `claude/sf3`; merge check PASS; Stage D done, gate PASS, **on `main` since 20 Dec**)
 
+> **Update 25 Dec 2026, night: room keys follow-up built on `claude/keys2x` (DEC-337…341, proposed). Not on `main`; the push needs the owner's go. See Session 31.**
+>
 > **Update 25 Dec 2026, afternoon: `main` = `3f0ff5e8` (fix round 10, DEC-335, APK v34; owner's go). `claude/sf3` is ahead with fix round 11 and APK v35, gate PASS on `e23197c1` (tag `wave/sf3g`), not on `main`; the push needs a new go. See Session 30.**
 >
 > **Update 25 Dec 2026: `claude/sf3` has fix round 10, DEC-335, leftovers 2 and APK v34, gate PASS on `3d15fcb2` (tag `wave/sf3f`). Not on `main` (still `515c4f32`); the push needs the owner's go. See Session 29.**
@@ -936,3 +938,16 @@ Still open: folio table scrolls sideways inside its panel at 1024 x text 1.3; ch
 - **APK v35** (versionCode 36, `Builds/2026-12-25`, app source `e23197c1`): demo and server debug builds, checked as files. No emulator or tablet run of v35 itself; lane C ran its own debug build at 360 and 412 with the real keyboard.
 - **Known limits, not built:** server deadlock of two rate or guest changes for different companies (rolled back, nothing wrong saved); a room line or route moved back to folio A is not held to the limit; credit preview on server screens can be stricter than the server for a member billed to the block company; unnamed credit note: app "Other", server under the credited line; paid-out of 0 or without a purpose accepted; chart titles in server PDFs may print a `bar|` / `line|` prefix (to check).
 - **Next:** owner's go for `main`; emulator run of v35 (owner to approve). A credit note on a night the group's company pays still waits for the CA (question 38).
+
+## Session 31 (25 Dec 2026) - room keys: encoder registration, extra cards, card records, key returned by hand
+- **Where:** branch `claude/keys2x`, cut from `689f91d7`. Not on `main`; the push needs the owner's go. One database migration: 4992 (index of key cards by job, added with `--accept-out-of-order` because 5016 is already locked); next free 4993.
+- **Built (server and app):** encoder registration screen on the Room keys page (Manager / Owner; token shown once, replaceable); safer job time-out; extra cards for the same guest; one record for every written card; late, part-written and wrong-date cards put on record; "Key returned / cancelled by hand"; a list of the cards still open for the app (`GET /api/v1/keys/cards`); the job sent to the Key Agent carries the door name and the event. The agent's message and a hint for staff are both kept on a job.
+- **Key Agent:** version 0.3.0 and its installer are kept in a separate private repository, not here.
+- **Decisions:** DEC-337…DEC-341 in the Decision Register, all proposed until the owner confirms them.
+- **Known limits:** on the real adapter Cancel, Read and Extend answer NotSupported; cards in a room that the lock software sees as occupied are finished by hand and then recorded in HCC; not yet run with the real encoder.
+- **Gate:** see `05 Delivery Evidence/Gates/keys2x-gate-*.md`.
+- **Open after the last audit (none blocks use; fix in the next keys round):** (1) before Cancel is mapped in the agent, test again for another guest when a cancel job is claimed and limit the card update to the job's own reservation (`SqlKeyStore.CompleteAsync`); (2) a Read card result shows the card number only, not room and validity; (3) a wrongly written card reported after check-out gets no automatic cancel job (it shows, and is cleared by hand); (4) the desk-timing report can count a by-hand cancel as the key issue when the only issue job failed; (5) the background refresh weakens the stale-edit check on the Lock mapping tab; (6) no retry on a SQL deadlock in the card list, the log and the by-hand cancel; (7) the key panel scrolls as a whole in its fullest state on a small laptop window.
+- **Next:** session at the front-desk PC with the real encoder.
+- **Open (training):** chapter 2 of the desktop course now says that a lost card is reported to the Manager and the lost-card procedure is followed (`06 Training/hcc-web/chapters_02.py`, `steps.json`). The Hinglish notes, narration audio, deck, chapter and full videos and the copies in `Builds/2026-11-08/training-hcc` still have the old wording and are to be refreshed.
+- **Open (documents):** `02 Planning/agents/KEYS-DONE.md` section 6 item 4 and the pending inventory still list the encoder registration screen as missing; both predate this session.
+- **Open for the owner:** confirm DEC-337…341; the go for `main`.

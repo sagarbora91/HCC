@@ -10,7 +10,7 @@ namespace Hcc.Api.Endpoints;
 
 /// <summary>
 /// Room keys (HCC_KeyAgent_Spec_v1). Staff (session): <c>POST /api/v1/commands/{RequestKey|CancelKey|ReadKey|RecordManualKey|SaveKeyLock|RegisterKeyEncoder}</c>,
-/// <c>GET /api/v1/keys/{panel/{reservationId}|job/{id}|log|locks|encoder}</c>. Agent (bearer token of one encoder, no session; the PC polls, no inbound port):
+/// <c>GET /api/v1/keys/{panel/{reservationId}|cards|job/{id}|log|locks|encoder}</c>. Agent (bearer token of one encoder, no session; the PC polls, no inbound port):
 /// <c>GET /keys/jobs?encoder=&amp;wait=</c> (long poll, 200 job or 204), <c>POST /keys/jobs/{id}/state</c>, <c>POST /keys/jobs/{id}/result</c>, <c>POST /keys/encoders/{id}/heartbeat</c>.
 /// </summary>
 public static class KeysEndpoints
@@ -48,6 +48,11 @@ public static class KeysEndpoints
         {
             var (p, u) = http.HccActor();
             return Results.Ok(await q.PanelAsync(p, u, reservationId, ct));
+        });
+        g.MapGet("/keys/cards", async (HttpContext http, KeyQueries q, CancellationToken ct) =>
+        {
+            var (p, u) = http.HccActor();
+            return Results.Ok(await q.CardsAsync(p, u, ct));
         });
         g.MapGet("/keys/job/{id}", async (HttpContext http, string id, KeyQueries q, CancellationToken ct) =>
         {

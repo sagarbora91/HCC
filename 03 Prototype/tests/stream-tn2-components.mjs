@@ -28,6 +28,48 @@ export async function register({test,assert}){
   }
   const host=(s,uid,log,child)=>React.createElement(H.Host,{init:s,uid,log,exec:H.execute,permission:(st,u,p)=>H.can(st,u,p)},child);
 
+  // ── Room keys: the encoder token is shown once ──
+  const tokenBox=m=>{try{return H.byLabel(m.root,'input','Encoder token');}catch{return undefined;}};
+  tt('register encoder: the token appears after Save, is not in the command, and is gone when the dialog opens again; replace warns first; reception has no access',async()=>{
+    const log=[],s=H.seed(),dialog=(st,uid,id)=>host(st,uid,log,React.createElement(H.KeyEncoderModal,{id}));
+    let m=await H.mount(dialog(s,'manager'));
+    assert.equal(tokenBox(m),undefined);
+    await m.change(H.byLabel(m.root,'input','PC name'),'FRONT-PC');
+    await m.submit(H.pick(m.root,n=>n.nodeName==='FORM','the form'));
+    const token=String(tokenBox(m).value);
+    assert.match(token,/^[0-9a-f]{48}$/);
+    assert.match(H.textOf(m.root),/Shown only this once/);
+    assert.deepEqual(log.map(c=>[c.type,c.encoderId,c.pcName,c.replace]),[['KEY_ENCODER_REGISTER','FRONTDESK-1','FRONT-PC',false]]);
+    assert.equal(JSON.stringify(log).includes(token),false);
+    await m.unmount();
+    const registered=H.execute(s,'manager',{type:'KEY_ENCODER_REGISTER',encoderId:'FRONTDESK-1',pcName:'FRONT-PC',key:'h-reg'});
+    m=await H.mount(dialog(registered,'manager','FRONTDESK-1'));
+    assert.equal(tokenBox(m),undefined,'nothing kept from the last time');
+    assert.match(H.textOf(m.root),/The old token stops working at once/);
+    assert.equal(log.length,1,'nothing is sent before the confirmation');
+    await m.submit(H.pick(m.root,n=>n.nodeName==='FORM','the form'));
+    assert.equal(log[1].replace,true);assert.notEqual(String(tokenBox(m).value),token);
+    await m.unmount();
+    m=await H.mount(dialog(registered,'reception'));
+    assert.match(H.textOf(m.root),/Only a Manager or the Owner/);
+    await m.unmount();
+  });
+
+  // ── Room keys: cards in two rooms, each Cancel button names its own room ──
+  tt('key panel after a room change: each per-room Cancel key button sends the room it names, the present room included',async()=>{
+    let {s,id}=stay();
+    const card=(st,key)=>H.execute(H.execute(st,'reception',{type:'KEY_REQUEST',booking:id,event:'issued',key}),'manager',{type:'KEY_AGENT_STEP',stage:'finish',key:key+'-a'});
+    s=card(H.execute(s,'manager',{type:'KEY_ENCODER',online:true,key:'kp-on'}),'kp-105');
+    s=structuredClone(s);bk(s,id).room='201';
+    s=card(s,'kp-201');
+    for(const room of ['105','201']){
+      const log=[],m=await H.mount(host(s,'manager',log,React.createElement(H.KeyPanelModal,{id})));
+      await m.click(H.button(m.root,'Cancel key · room '+room));
+      assert.deepEqual(log.map(c=>[c.type,c.booking,c.roomNo]),[['KEY_CANCEL',id,room]],'button of room '+room);
+      await m.unmount();
+    }
+  });
+
   // ── the phone card ──
   tt('phone card: change the room select to a company, the hint shows its credit, Save sends one SF_FOLIO_OPEN and the card shows the result',async()=>{
     const {s,id,co}=stay(),log=[];
