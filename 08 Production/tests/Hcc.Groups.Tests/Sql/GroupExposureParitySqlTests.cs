@@ -38,6 +38,9 @@ public sealed class GroupExposureParitySqlTests : IAsyncLifetime
     [InlineData("block", "unsplit", 698_000, 0, 0, 630_000, 0, 0)]
     [InlineData("block", "guest", 698_000, 0, 0, 630_000, 0, 0)]
     [InlineData("block", "company", 630_000, 0, 118_000, 630_000, 0, 118_000)]
+    [InlineData("none", "discount", 0, 0, 0, 0, 0, 0)]   // room routed to guest folio B; a Rs 3,000 discount on folio A outweighs the Rs 2,100 night there
+    [InlineData("own", "discount", 0, 488_000, 0, 0, 338_000, 0)]
+    [InlineData("block", "discount", 488_000, 0, 0, 338_000, 0, 0)]
     public async Task A_member_adds_the_same_paise_to_each_company_as_in_the_app(string billedTo, string split,
         long blockLow, long ownLow, long thirdLow, long blockHigh, long ownHigh, long thirdHigh)
     {
@@ -51,7 +54,11 @@ public sealed class GroupExposureParitySqlTests : IAsyncLifetime
             await _w.Split.OpenAsync(_w.Ctx("reception"), new OpenFolioRequest(_w.Res[Member], "guest", null, null, "Brother (fictional)", null, [], "Brother pays"), Ct);
         if (split == "company")
             await _w.Split.OpenAsync(_w.Ctx("reception"), new OpenFolioRequest(_w.Res[Member], "company", third, null, null, null, ["extras"], "Company pays the extras"), Ct);
+        if (split == "discount")
+            await _w.Split.OpenAsync(_w.Ctx("reception"), new OpenFolioRequest(_w.Res[Member], "guest", null, null, "Brother (fictional)", null, ["room"], "Brother pays the room"), Ct);
         await _w.SplitBilling.PostChargeAsync(_w.Caller("reception"), Guid.NewGuid().ToString("N"), new PostChargeRequest(_w.Folio[Member], "Laundry · shirts", 100_000, "laundry"), Ct);
+        if (split == "discount")
+            await _w.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, principal_id, posted_utc) VALUES ({_w.Folio[Member]}, 'discount', '2026-10-24', N'Discount', -300000, 500, -15000, {_w.Users["owner"]}, '2026-10-24T09:00:00');");
         await _w.ExecAsync($"UPDATE inv.reservation SET status = 'Cancelled' WHERE reservation_id = {_w.Res["HCC-1048"]};");
 
         Assert.Equal((blockHigh, ownHigh, thirdHigh), (await TotalAsync(block), await TotalAsync(own), await TotalAsync(third)));   // Rs 2,000 paid

@@ -90,6 +90,8 @@ export function register({test,M,assert}){
     PARITY.push(['none','unsplit',paid,630000,0,0],['none','guest',paid,630000,0,0],['none','company',paid,630000,0,118000],
       ['own','unsplit',paid,630000,rest,0],['own','guest',paid,630000,rest,0],['own','company',paid,630000,0,118000],
       ['block','unsplit',paid,630000+rest,0,0],['block','guest',paid,630000+rest,0,0],['block','company',paid,630000,0,118000]);
+    // N2: room routed to guest folio B, discount ₹3,000 on folio A (more than the ₹2,100 night there): the room on A is −₹1,050, the rest ₹5,380 before the payment
+    PARITY.push(['none','discount',paid,0,0,0],['own','discount',paid,0,538000-paid,0],['block','discount',paid,538000-paid,0,0]);
   }
   test('[DEC-336] parity table: member with no / own / block company, unsplit / guest folios / company folio, paid below and above the extras',()=>{
     for(const [who,split,paid,...want] of PARITY){
@@ -97,12 +99,33 @@ export function register({test,M,assert}){
       if(who!=='none')s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:who==='own'?'CO-3':'CO-1'});
       if(split==='guest')s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'guest',name:'Brother (fictional)'},routes:[],reason:'Brother pays'});
       if(split==='company')s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:'CO-2'},routes:['extras'],reason:'Company pays the extras'});
+      if(split==='discount')s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'guest',name:'Brother (fictional)'},routes:['room'],reason:'Brother pays the room'});
       s=structuredClone(execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}));
+      if(split==='discount')bk(s,'HCC-1044').lines.push({id:'L-DSC',label:'Discount',amount:-300000,date:s.date,kind:'discount',taxBps:500,folio:'A'});
       bk(s,'HCC-1048').status='Cancelled';
       bk(s,'HCC-1044').receipts[0].amount=paid;
       const got=['CO-1','CO-3','CO-2'].map(c=>used(s,c)-M.grpCredit(s,co(s,c)).receivable);
       assert.deepEqual(got,want,`${who} / ${split} / paid ${paid}`);
     }
+  });
+
+  // N1 (lane A re-check): company credit on folio A of a split block member leaves out of the company figure only what it holds for this stay (the room, ₹2,100 here), at request, approval and checkout.
+  // CO-1 without this stay: ₹62,000 + HCC-1048 ₹6,300 = ₹68,300. Folio A: ₹2,100 + extras − ₹2,000 paid.
+  for(const linked of [false,true])for(const [extras,balance] of [[0,10000],[1000000,1190000]])test('[DEC-336] company credit on folio A of a split block member'+(linked?', billed to the block company':'')+(extras?', with ₹11,800 laundry':'')+': exact limit passes, one paisa less is refused',()=>{
+    let s=seed();
+    if(linked)s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-1'});
+    s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'guest',name:'Brother (fictional)'},routes:[],reason:'Brother pays'});
+    s=structuredClone(s);bk(s,'HCC-1044').departure=s.date; // only the 23 Oct night, posted; the guest leaves today
+    if(extras)s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:extras});
+    const exact=6830000+balance,req={type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044',folio:'A'},out={type:'CHECKOUT',id:'HCC-1044'};
+    const refused=(st,cmd,by)=>assert.throws(()=>execute(limit(st,'CO-1',exact-1),by,cmd),/Credit limit exceeded/);
+    refused(s,req,'reception');
+    const asked=execute(limit(s,'CO-1',exact),'reception',req),a=asked.approvals.at(-1),ok={type:'APPROVAL',id:a.id,approve:true};
+    assert.equal(a.amount,balance);
+    refused(asked,ok,'owner'); // above ₹10,000 a company folio's credit is the Owner's to approve
+    const approved=execute(asked,'owner',ok);
+    refused(approved,out,'reception');
+    assert.equal(bk(execute(approved,'reception',out),'HCC-1044').status,'Departed');
   });
 
   // Audit 3: a check-in at a dearer agreed rate is a rise too.

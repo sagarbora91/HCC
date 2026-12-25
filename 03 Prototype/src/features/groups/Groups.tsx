@@ -20,7 +20,7 @@ export function GroupsPage(){
   const k=grpKpis(s),x=grpSlice(s);
   const counts:Record<Tab,number>={blocks:x.blocks.length,companies:x.companies.length,'pickup-report':grpPickupReport(s).length,'master-folio':x.blocks.filter(b=>b.members.length).length,'limit-requests':k.pendingLimits};
   const showFolio=(id:string)=>{setFolio(id);setTab('master-folio');};
-  const creditNote=<FitNote lines={3} text={<><b>Credit limits are enforced (DEC-076).</b> Used = what the company owes on company credit + the stays billed to it (estimated: agreed nights + GST − what the guest paid).
+  const creditNote=<FitNote lines={3} text={<><b>Credit limits are enforced (DEC-076).</b> Used = what the company owes on company credit + the stays billed to it (estimated: agreed nights + GST − what the guest paid; a block guest’s room counts in full for the block’s company).
       A booking, company credit at checkout or a rooming list beyond the remaining credit is refused; only the Owner sets a limit (others send a request). A payment from the company frees credit.</>}/>;
   return <FitPage title="Groups & corporate" sub={`Company accounts, group blocks and pickup · business date ${dateLabel(s.date)}`}
       actions={permission('reservations')&&<><button className="btn primary" onClick={()=>open({type:'grp-block'})}><Plus size={16}/> New group block</button><button className="btn" onClick={()=>open({type:'grp-company'})}><Building size={16}/> New company</button></>}
@@ -89,7 +89,7 @@ export function BlockCard({blk,showFolio}:{blk:GRPBlock;showFolio?:(id:string)=>
 export function CompaniesTab({bare}:{bare?:boolean}={}){
   const {s,open,permission}=useHcc();const x=grpSlice(s);
   if(!x.companies.length)return <Empty title="No company accounts"/>;
-  return <>{!bare&&<div className="info-note grp-gap"><Info size={16}/><span><b>Credit limits are enforced (DEC-076).</b> Used = what the company owes on company credit + the stays billed to it (estimated: agreed nights + GST − what the guest paid).
+  return <>{!bare&&<div className="info-note grp-gap"><Info size={16}/><span><b>Credit limits are enforced (DEC-076).</b> Used = what the company owes on company credit + the stays billed to it (estimated: agreed nights + GST − what the guest paid; a block guest’s room counts in full for the block’s company).
       A booking, company credit at checkout or a rooming list beyond the remaining credit is refused; only the Owner sets a limit (others send a request). A payment from the company frees credit.</span></div>}
     <div className="table-wrap"><table className="grp-table"><thead><tr><th>Company</th><th>Contact</th><th>Negotiated rates</th><th className="number">Credit limit</th><th className="number">Used</th><th className="number">Remaining</th><th>Credit</th><th/></tr></thead>
     <tbody>{x.companies.map(c=>{const k=grpCredit(s,c),req=x.requests.find(r=>r.company===c.id&&r.status==='Pending');
