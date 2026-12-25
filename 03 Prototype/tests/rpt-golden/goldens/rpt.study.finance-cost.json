@@ -18,7 +18,8 @@
       ["row","Net revenue (before GST)",1950000],
       ["row","Cost: Laundry",180000],
       ["row","Total cost recorded",180000],
-      ["row","Gross operating profit",1770000]
+      ["row","Gross operating profit",1770000],
+      ["row","Round-off (not revenue)",0]
      ]
     },
     {
@@ -49,9 +50,9 @@
     {
      "key": "gst",
      "title": "GST Reconciliation",
-     "columns": ["month","taxable","gst","effective","billed","paid"],
+     "columns": ["month","taxable","gst","effective","roundOff","billed","paid"],
      "rows": [
-      ["row","2026-10",1950000,97500,5,2047500,1950000]
+      ["row","2026-10",1950000,97500,5,0,2047500,1950000]
      ]
     },
     {

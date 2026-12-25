@@ -15278,6 +15278,13 @@
         "line": "Gross operating profit",
         "amount": 108910000
        }
+      },
+      {
+       "kind": "row",
+       "cells": {
+        "line": "Round-off (not revenue)",
+        "amount": 0
+       }
       }
      ]
     },
@@ -15639,6 +15646,7 @@
       "taxable",
       "gst",
       "effective",
+      "roundOff",
       "billed",
       "paid"
      ],
@@ -15650,6 +15658,7 @@
         "taxable": 9195000,
         "gst": 1103400,
         "effective": 12,
+        "roundOff": 0,
         "billed": 10298400,
         "paid": 9290400
        }
@@ -15661,6 +15670,7 @@
         "taxable": 9040000,
         "gst": 1084800,
         "effective": 12,
+        "roundOff": 0,
         "billed": 10124800,
         "paid": 6160000
        }
@@ -15672,6 +15682,7 @@
         "taxable": 8357000,
         "gst": 1002840,
         "effective": 12,
+        "roundOff": 0,
         "billed": 9359840,
         "paid": 4111520
        }
@@ -15683,6 +15694,7 @@
         "taxable": 14380000,
         "gst": 1725600,
         "effective": 12,
+        "roundOff": 0,
         "billed": 16105600,
         "paid": 11681600
        }
@@ -15694,6 +15706,7 @@
         "taxable": 8850000,
         "gst": 1062000,
         "effective": 12,
+        "roundOff": 0,
         "billed": 9912000,
         "paid": 7492800
        }
@@ -15705,6 +15718,7 @@
         "taxable": 5940000,
         "gst": 712800,
         "effective": 12,
+        "roundOff": 0,
         "billed": 6652800,
         "paid": 5241600
        }
@@ -15716,6 +15730,7 @@
         "taxable": 9274000,
         "gst": 1112880,
         "effective": 12,
+        "roundOff": 0,
         "billed": 10386880,
         "paid": 7694400
        }
@@ -15727,6 +15742,7 @@
         "taxable": 7634000,
         "gst": 916080,
         "effective": 12,
+        "roundOff": 0,
         "billed": 8550080,
         "paid": 4271680
        }
@@ -15738,6 +15754,7 @@
         "taxable": 6980000,
         "gst": 837600,
         "effective": 12,
+        "roundOff": 0,
         "billed": 7817600,
         "paid": 3046400
        }
@@ -15749,6 +15766,7 @@
         "taxable": 12551000,
         "gst": 1506120,
         "effective": 12,
+        "roundOff": 0,
         "billed": 14057120,
         "paid": 10002720
        }
@@ -15760,6 +15778,7 @@
         "taxable": 6956000,
         "gst": 834720,
         "effective": 12,
+        "roundOff": 0,
         "billed": 7790720,
         "paid": 6502720
        }
@@ -15771,6 +15790,7 @@
         "taxable": 10093000,
         "gst": 1211160,
         "effective": 12,
+        "roundOff": 0,
         "billed": 11304160,
         "paid": 8803200
        }

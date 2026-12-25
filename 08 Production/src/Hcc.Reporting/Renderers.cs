@@ -100,12 +100,20 @@ public sealed class PdfRenderer : IReportRenderer
     {
         ArgumentNullException.ThrowIfNull(m);
         double w = m.Landscape ? MinimalPdfWriter.A4H : MinimalPdfWriter.A4W, h = m.Landscape ? MinimalPdfWriter.A4W : MinimalPdfWriter.A4H, x0 = MinimalPdfWriter.Margin, x1 = w - MinimalPdfWriter.Margin;
-        var pages = new List<IReadOnlyList<MinimalPdfWriter.Op>>();
+        var pages = new List<List<MinimalPdfWriter.Op>>();
+        var ops = new List<MinimalPdfWriter.Op>();
+        var y = h - MinimalPdfWriter.Margin;
+        void NextPage()
+        {
+            pages.Add(ops);
+            ops = [];
+            y = h - MinimalPdfWriter.Margin;
+        }
+
         for (var pi = 0; pi < m.Pages.Count; pi++)
         {
-            var ops = new List<MinimalPdfWriter.Op>();
-            var y = h - MinimalPdfWriter.Margin;
-            if (pi == 0)
+            if (pi > 0) NextPage();
+            else
             {
                 ops.Add(new(x0, y, m.Header.Property, true, 10)); y -= 16;
                 ops.Add(new(x0, y, m.Header.Title, true, 13)); y -= 14;
@@ -115,32 +123,61 @@ public sealed class PdfRenderer : IReportRenderer
 
             foreach (var t in m.Pages[pi].Tables)
             {
-                if (t.Title is { } title) { ops.Add(new(x0, y, title, true, 10)); y -= 13; }
-                ops.AddRange(Charts.ChartBlocks.PdfOps(t, x0, x1, y - 13, 11)); // F12-STUDY-PACK hook: a chart table draws its chart in the right half
-                var cw = (Charts.ChartBlocks.TableRight(t, x0, x1) - x0) / Math.Max(1, t.Columns.Count);
-                bool Num(ReportColumn c) => c.Type is ReportColumnType.Money or ReportColumnType.Int or ReportColumnType.Percent;
-                double X(int i, ReportColumn c) => Num(c) ? x0 + cw * (i + 1) - 2 : x0 + cw * i;
-                for (var i = 0; i < t.Columns.Count; i++) ops.Add(new(X(i, t.Columns[i]), y, t.Columns[i].Label, true, 7, 0, Num(t.Columns[i])));
-                y -= 3; ops.Add(new(x0, y, null, RuleTo: x1)); y -= 10;
-                foreach (var r in t.Rows)
+                var avail = Charts.ChartBlocks.TableRight(t, x0, x1) - x0;
+                var blocks = PdfColumns.Blocks(t, avail);
+                if (t.Title is { } title)
                 {
-                    for (var i = 0; i < t.Columns.Count; i++)
-                    {
-                        var c = t.Columns[i];
-                        var text = CellText.Of(c, r.Cells.GetValueOrDefault(c.Key));
-                        if (text.Length > 0) ops.Add(new(X(i, c), y, text, r.Kind != ReportRowKind.Row, 7, 0, Num(c)));
-                    }
-
-                    y -= 11;
+                    if (y < MinimalPdfWriter.Margin + 60) NextPage();
+                    ops.Add(new(x0, y, title, true, 10)); y -= 13;
                 }
 
-                y -= 8;
-            }
+                foreach (var block in blocks)
+                {
+                    var cols = block.Select(s => (Slot: s, Col: t.Columns[s.Index], Num: PdfColumns.IsNumber(t.Columns[s.Index]))).ToList();
+                    double X(PdfColumns.Slot s, bool num) => num ? x0 + s.Left + s.Width - 2 : x0 + s.Left;
+                    var rows = t.Rows.Select(r => cols.Select(c =>
+                    {
+                        var text = CellText.Of(c.Col, r.Cells.GetValueOrDefault(c.Col.Key));
+                        return text.Length == 0 ? [] : c.Num ? [text] : PdfColumns.Wrap(text, c.Slot.Width - 2, r.Kind != ReportRowKind.Row);
+                    }).ToList()).ToList();
+                    var heights = rows.Select(r => 11.0 + MinimalPdfWriter.Leading * (Math.Max(1, r.Max(c => c.Count)) - 1)).ToList();
+                    // a chart is drawn one mark per row at a fixed step, so the rows of a chart table share one height
+                    if (avail < x1 - x0 && heights.Count > 0) heights = heights.Select(_ => heights.Max()).ToList();
+                    var head = cols.Select(c => PdfColumns.Wrap(c.Col.Label, c.Slot.Width - 2, true)).ToList();
+                    var headLines = head.Count == 0 ? 1 : head.Max(l => l.Count);
 
-            ops.Add(new(x0, MinimalPdfWriter.Margin - 12, $"{m.Basis} · Page {pi + 1} of {m.Pages.Count}", false, 7));
-            pages.Add(ops);
+                    var next = 0;
+                    do
+                    {
+                        var headHeight = MinimalPdfWriter.Leading * (headLines - 1) + 13;
+                        if (next < rows.Count && y - headHeight - (heights[next] - 11) < MinimalPdfWriter.Margin) NextPage();
+                        for (var i = 0; i < cols.Count; i++)
+                            ops.Add(new(X(cols[i].Slot, cols[i].Num), y, string.Join('\n', head[i]), true, 7, 0, cols[i].Num));
+                        y -= MinimalPdfWriter.Leading * (headLines - 1) + 3; ops.Add(new(x0, y, null, RuleTo: x1)); y -= 10;
+
+                        var end = next;
+                        for (var yy = y; end < rows.Count && (end == next || yy - (heights[end] - 11) >= MinimalPdfWriter.Margin); end++) yy -= heights[end];
+                        if (end > next) // F12-STUDY-PACK hook: a chart table draws its chart in the right half
+                            ops.AddRange(Charts.ChartBlocks.PdfOps(t with { Rows = t.Rows.Skip(next).Take(end - next).ToList() }, x0, x1, y, heights[next]));
+                        for (; next < end; next++)
+                        {
+                            for (var i = 0; i < cols.Count; i++)
+                                if (rows[next][i].Count > 0)
+                                    ops.Add(new(X(cols[i].Slot, cols[i].Num), y, string.Join('\n', rows[next][i]), t.Rows[next].Kind != ReportRowKind.Row, 7, 0, cols[i].Num));
+                            y -= heights[next];
+                        }
+
+                        if (next < rows.Count) NextPage();
+                    }
+                    while (next < rows.Count);
+
+                    y -= 8;
+                }
+            }
         }
 
+        pages.Add(ops);
+        for (var i = 0; i < pages.Count; i++) pages[i].Add(new(x0, MinimalPdfWriter.Margin - 12, $"{m.Basis} · Page {i + 1} of {pages.Count}", false, 7));
         return pages;
     }
 

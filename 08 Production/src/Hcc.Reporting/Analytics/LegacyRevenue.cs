@@ -12,15 +12,15 @@ public static class LegacyRevenue
     {
         var fy = FocusFy(i, p); var rev = RevenueMonths(i); var fys = FyRows(i); var halls = HallsByFy(i); // SF3-A2: halls are their own line (MEAS answers 1, 3)
         var monthly = Table("monthly", $"Monthly ({FyLabel(fy)})",
-            [T("month", "Month"), T("data", "Data"), I("bills", "Bills"), M("room", "Room"), M("fnb", "F&B"), M("other", "Other"), M("discount", "Discount"), M("netBilled", "Net billed"), M("gst", "GST"),
+            [T("month", "Month"), T("data", "Data"), I("bills", "Bills"), M("room", "Room"), M("fnb", "F&B"), M("other", "Other"), M("discount", "Discount"), M("netBilled", "Net billed"), M("gst", "GST"), M("roundOff", "Round-off"),
              M("billed", "Total billed"), I("chargedNights", "Charged nights"), M("adr", "ADR"), M("received", "Cash received"), P("receivedPct", "Received % of billed")],
             rev.Where(r => FyOf(MonthStart(r.Month)) == fy).Select(r => Row(("month", MonthLabel(r.Month)), ("data", BillMarker(i.Bills.Where(b => MonthOf(b.Date) == r.Month))), ("bills", r.Bills), ("room", r.Room),
-                ("fnb", r.Fnb), ("other", r.Other), ("discount", r.Discount), ("netBilled", Net(r)), ("gst", r.Gst), ("billed", r.Total), ("chargedNights", r.ChargedNights), ("adr", Adr(r)),
+                ("fnb", r.Fnb), ("other", r.Other), ("discount", r.Discount), ("netBilled", Net(r)), ("gst", r.Gst), ("roundOff", r.RoundOff), ("billed", r.Total), ("chargedNights", r.ChargedNights), ("adr", Adr(r)),
                 ("received", r.Received), ("receivedPct", Pct1(r.Received, r.Total)))));
         var summary = Table("fy-summary", "FY summary",
-            [T("fy", "FY"), T("data", "Data"), I("bills", "Bills"), M("netBilled", "Net billed"), M("gst", "GST"), M("billed", "Total billed"), I("hallBills", "Halls bills"), M("hallsBilled", "Halls billed"), M("billedAll", "Total billed incl. halls"), I("chargedNights", "Charged nights"), M("adr", "ADR"),
+            [T("fy", "FY"), T("data", "Data"), I("bills", "Bills"), M("netBilled", "Net billed"), M("gst", "GST"), M("roundOff", "Round-off"), M("billed", "Total billed"), I("hallBills", "Halls bills"), M("hallsBilled", "Halls billed"), M("billedAll", "Total billed incl. halls"), I("chargedNights", "Charged nights"), M("adr", "ADR"),
              M("received", "Cash received"), P("receivedPct", "Received % of billed"), T("note", "Note")],
-            fys.Select(f => Row(("fy", FyLabel(f.Fy)), ("data", BillMarker(i.Bills.Where(b => FyOf(b.Date) == f.Fy))), ("bills", f.R.Bills), ("netBilled", Net(f.R)), ("gst", f.R.Gst),
+            fys.Select(f => Row(("fy", FyLabel(f.Fy)), ("data", BillMarker(i.Bills.Where(b => FyOf(b.Date) == f.Fy))), ("bills", f.R.Bills), ("netBilled", Net(f.R)), ("gst", f.R.Gst), ("roundOff", f.R.RoundOff),
                 ("billed", f.R.Total), ("hallBills", halls.TryGetValue(f.Fy, out var hb) ? hb.Bills : 0), ("hallsBilled", hb?.Total ?? 0L), ("billedAll", f.R.Total + (hb?.Total ?? 0L)), ("chargedNights", f.R.ChargedNights), ("adr", Adr(f.R)), ("received", f.R.Received), ("receivedPct", Pct1(f.R.Received, f.R.Total)),
                 ("note", f.Partial ? "Partial year" : f.Normal ? "" : "COVID window"))));
         var gridCols = new List<ReportColumn> { T("fy", "FY") }; gridCols.AddRange(FyMonths.Select(m => M("m" + m, MonLabel[m]))); gridCols.Add(M("total", "Total"));
@@ -122,8 +122,9 @@ public static class LegacyRevenue
         {
             var volume = (cur.R.ChargedNights - old.R.ChargedNights) * Adr(old.R); var price = (Adr(cur.R) - Adr(old.R)) * cur.R.ChargedNights;
             var nonRoom = (Net(cur.R) - cur.R.Room) - (Net(old.R) - old.R.Room);
+            var roundChange = cur.R.RoundOff - old.R.RoundOff; // DEC-332: its own step, not part of the GST residual
             pvRows = [Row(("item", "Total billed, previous FY"), ("amount", old.R.Total)), Row(("item", "Volume effect (nights x old ADR)"), ("amount", volume)), Row(("item", "Price effect (ADR change x new nights)"), ("amount", price)),
-                Row(("item", "Non-room net change (F&B, other, discount)"), ("amount", nonRoom)), Row(("item", "GST change and rounding"), ("amount", cur.R.Total - old.R.Total - volume - price - nonRoom)),
+                Row(("item", "Non-room net change (F&B, other, discount)"), ("amount", nonRoom)), Row(("item", "Round-off change"), ("amount", roundChange)), Row(("item", "GST change and rounding"), ("amount", cur.R.Total - old.R.Total - volume - price - nonRoom - roundChange)),
                 Row(ReportRowKind.Total, ("item", "Total billed, this FY"), ("amount", cur.R.Total))];
         }
         var pv = Table("a-price-volume", $"A Price-volume {FyLabel(prev)} to {FyLabel(fy)}", [T("item", "Item"), M("amount", "Amount")], pvRows);

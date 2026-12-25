@@ -77,11 +77,11 @@ export function occupancyMonths(i:AnInput):OccMonth[]{
   return out;
 }
 
-export type RevMonth={month:string;bills:number;room:number;fnb:number;other:number;discount:number;gst:number;total:number;chargedNights:number;received:number;paid:number};
+export type RevMonth={month:string;bills:number;room:number;fnb:number;other:number;discount:number;gst:number;/** DEC-332: paper round-off, in `total`, in no revenue part */roundOff:number;total:number;chargedNights:number;received:number;paid:number};
 /** Billed / received per calendar month (bill month; receipts by receipt date). */
 export function revenueMonths(i:AnInput):RevMonth[]{
-  const m=new Map<string,RevMonth>();const get=(k:string)=>m.get(k)??(m.set(k,{month:k,bills:0,room:0,fnb:0,other:0,discount:0,gst:0,total:0,chargedNights:0,received:0,paid:0}),m.get(k)!);
-  for(const b of i.bills){const r=get(monthOf(b.date));r.bills++;r.room+=b.roomChargePaise;r.fnb+=b.fnbPaise;r.other+=b.otherPaise;r.discount+=b.discountPaise;r.gst+=b.gstPaise;r.total+=b.totalPaise;r.chargedNights+=b.chargedNights;r.paid+=b.paidPaise;}
+  const m=new Map<string,RevMonth>();const get=(k:string)=>m.get(k)??(m.set(k,{month:k,bills:0,room:0,fnb:0,other:0,discount:0,gst:0,roundOff:0,total:0,chargedNights:0,received:0,paid:0}),m.get(k)!);
+  for(const b of i.bills){const r=get(monthOf(b.date));r.bills++;r.room+=b.roomChargePaise;r.fnb+=b.fnbPaise;r.other+=b.otherPaise;r.discount+=b.discountPaise;r.gst+=b.gstPaise;r.roundOff+=b.roundOffPaise??0;r.total+=b.totalPaise;r.chargedNights+=b.chargedNights;r.paid+=b.paidPaise;}
   for(const x of i.receipts)get(monthOf(x.date)).received+=x.amountPaise;
   return [...m.values()].sort((a,b)=>a.month<b.month?-1:1);
 }
@@ -100,8 +100,8 @@ export function fyRows(i:AnInput):FyRow[]{
   const rev=revenueMonths(i),occ=occupancyMonths(i);const fys=sortedUnique([...rev.map(r=>fyOf(monthStart(r.month))),...occ.map(o=>fyOf(monthStart(o.month)))]);
   return fys.map(fy=>{
     const rs=rev.filter(r=>fyOf(monthStart(r.month))===fy),os=occ.filter(o=>fyOf(monthStart(o.month))===fy);
-    const t:RevMonth={month:fy,bills:0,room:0,fnb:0,other:0,discount:0,gst:0,total:0,chargedNights:0,received:0,paid:0};
-    for(const r of rs){t.bills+=r.bills;t.room+=r.room;t.fnb+=r.fnb;t.other+=r.other;t.discount+=r.discount;t.gst+=r.gst;t.total+=r.total;t.chargedNights+=r.chargedNights;t.received+=r.received;t.paid+=r.paid;}
+    const t:RevMonth={month:fy,bills:0,room:0,fnb:0,other:0,discount:0,gst:0,roundOff:0,total:0,chargedNights:0,received:0,paid:0};
+    for(const r of rs){t.bills+=r.bills;t.room+=r.room;t.fnb+=r.fnb;t.other+=r.other;t.discount+=r.discount;t.gst+=r.gst;t.roundOff+=r.roundOff;t.total+=r.total;t.chargedNights+=r.chargedNights;t.received+=r.received;t.paid+=r.paid;}
     const months=sortedUnique(os.map(o=>o.month));const full=months.length===12&&os.every(o=>o.days===daysInMonth(o.month));
     return {...t,fy,sold:sum(os.map(o=>o.sold)),capacity:sum(os.map(o=>o.capacity)),days:sum(os.map(o=>o.days)),normal:!os.some(o=>inCovid(i,o.month))&&full,partial:!full};
   });

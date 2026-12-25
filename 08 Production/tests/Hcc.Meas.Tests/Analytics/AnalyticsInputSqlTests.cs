@@ -20,6 +20,8 @@ public sealed class AnalyticsInputSqlFixture : IAsyncLifetime
 
     public long LegacyBillId { get; private set; }
 
+    public int O { get; private set; }
+
     private async Task<long> IdAsync(string sql) => Convert.ToInt64(await Db.ScalarAsync(sql), CultureInfo.InvariantCulture);
 
     public async ValueTask InitializeAsync()
@@ -103,6 +105,43 @@ public sealed class AnalyticsInputSqlFixture : IAsyncLifetime
         await Db.ExecAsync($"UPDATE bill.charge SET reversed_by_charge_id = {v9} WHERE charge_id = {o9};");
         await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({f9}, 'room', '2026-11-02', N'Room night', 200000, 1200, 24000);");
         await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({f9}, 'room', '2026-11-03', N'Room night', 0, 0, 0);");
+
+        // FIX11B (DEC-332): the four stays of stream-fix11b-roundoff.mjs on a property of their own: rounded up, rounded down, entered and rejected, and a typed charge with the same words.
+        O = (int)await IdAsync("INSERT inv.property(code, name, time_zone, business_date) OUTPUT INSERTED.property_id VALUES ('ANO', N'Analytics round-off test (fictional)', 'Asia/Kolkata', '2026-11-05');");
+        var odlx = await IdAsync($"INSERT inv.room_type(property_id, code, max_occupancy, name) OUTPUT INSERTED.room_type_id VALUES ({O}, 'ODLX', 2, N'Deluxe');");
+        var oroom = 501;
+        foreach (var (no, lines) in new (string, (string Kind, int Amount, bool Mark, bool Reverse)[])[]
+                 { ("UP", [("correction", 40, true, false)]), ("DOWN", [("correction", -30, true, false)]), ("REV", [("correction", 20, true, true)]), ("TYPED", [("service", 40, false, false)]) })
+        {
+            var room = await IdAsync($"INSERT inv.room(property_id, room_no, room_type_id) OUTPUT INSERTED.room_id VALUES ({O}, '{oroom++}', {odlx});");
+            var res = await IdAsync($"INSERT inv.reservation(property_id, public_no, guest_name, arrival, departure, status, room_id, room_type_id, adults, children, nightly_rate_paise) OUTPUT INSERTED.reservation_id VALUES ({O}, '{no}', N'Guest {no}', '2026-11-01', '2026-11-02', 'Departed', {room}, {odlx}, 1, 0, 100000);");
+            var folio = await IdAsync($"INSERT bill.folio(reservation_id) OUTPUT INSERTED.folio_id VALUES ({res});");
+            await Db.ExecAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) VALUES ({folio}, 'room', '2026-11-01', N'Room night', 100000, 500, 5000);");
+            foreach (var l in lines)
+            {
+                var id = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({folio}, '{l.Kind}', '2026-11-02', N'Round-off · paper invoice DEMO/2627/M0012', {l.Amount}, 0, 0);");
+                if (l.Mark) await Db.ExecAsync($"INSERT bill.charge_round_off(charge_id) VALUES ({id});");
+                if (!l.Reverse) continue;
+                var back = await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id) OUTPUT INSERTED.charge_id VALUES ({folio}, 'correction', '2026-11-02', N'Reversal · Round-off · paper invoice DEMO/2627/M0012', {-l.Amount}, 0, 0, {id});");
+                await Db.ExecAsync($"UPDATE bill.charge SET reversed_by_charge_id = {back} WHERE charge_id = {id};");
+            }
+        }
+
+        // FIX11B audit: on the same property, a discount moved to another folio and a night reversed and re-posted at a lower rate (the app twins are in stream-fix11b-roundoff.mjs).
+        foreach (var (no, lines) in new (string, (string Kind, int Amount, int Tax, int? Reverses)[])[]
+                 { ("MOVED", [("discount", -1000, -50, null), ("correction", 1000, 50, 1), ("discount", -1000, -50, null)]), ("REDO", [("correction", -100000, -5000, 0), ("room", 80000, 4000, null)]) })
+        {
+            var room = await IdAsync($"INSERT inv.room(property_id, room_no, room_type_id) OUTPUT INSERTED.room_id VALUES ({O}, '{oroom++}', {odlx});");
+            var res = await IdAsync($"INSERT inv.reservation(property_id, public_no, guest_name, arrival, departure, status, room_id, room_type_id, adults, children, nightly_rate_paise) OUTPUT INSERTED.reservation_id VALUES ({O}, '{no}', N'Guest {no}', '2026-11-01', '2026-11-02', 'Departed', {room}, {odlx}, 1, 0, 100000);");
+            var folio = await IdAsync($"INSERT bill.folio(reservation_id) OUTPUT INSERTED.folio_id VALUES ({res});");
+            var ids = new List<long> { await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({folio}, 'room', '2026-11-01', N'Room night', 100000, 500, 5000);") };
+            foreach (var l in lines)   // Reverses = the position of the reversed line among this stay's lines (0 = the room night)
+            {
+                var target = l.Reverses is int at ? ids[at].ToString(CultureInfo.InvariantCulture) : "NULL";
+                ids.Add(await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id) OUTPUT INSERTED.charge_id VALUES ({folio}, '{l.Kind}', '2026-11-02', N'Line', {l.Amount}, 500, {l.Tax}, {target});"));
+                if (l.Reverses is not null) await Db.ExecAsync($"UPDATE bill.charge SET reversed_by_charge_id = {ids[^1]} WHERE charge_id = {target};");
+            }
+        }
 
         // TN1: a property of its own whose invoice was credited: 2 room nights at Rs 3,000 + one meal at Rs 1,000, then a credit note of Rs 1,000 on a night and Rs 200 on the meal, and a bill
         // correction's replacement line for the night (Rs 500 more). As production writes them (FolioInvoiceSource.PostCreditAsync / BillCorrectionService): kind 'correction', NO reverses_charge_id,
@@ -272,6 +311,29 @@ public sealed class AnalyticsInputSqlTests(AnalyticsInputSqlFixture f) : IClassF
         Assert.Empty(extras.Expenses);
         var kpi = BeyondRevenue.RevenueKpi(inB, new AnParams());
         Assert.True(kpi.Legacy);
+    }
+
+    [Fact]
+    public async Task FIX11B_the_loader_keeps_the_marked_round_off_out_of_other_and_the_billed_total_is_unchanged()
+    {
+        var inp = await new SqlAnalyticsInputSource(f.Db.Platform).LoadAsync(f.O, new DateOnly(2026, 12, 31), Ct);
+        foreach (var (stay, other, roundOff, total) in new[] { ("UP", 0L, 40L, 105040L), ("DOWN", 0L, -30L, 104970L), ("REV", 0L, 0L, 105000L), ("TYPED", 40L, 0L, 105040L) })
+        {
+            var b = Assert.Single(inp.Bills, x => x.Stay == stay);
+            Assert.Equal((stay, other, roundOff, total), (b.Stay, b.OtherPaise, b.RoundOffPaise, b.TotalPaise));
+            Assert.Equal(b.TotalPaise, b.RoomChargePaise + b.FnbPaise + b.OtherPaise - b.DiscountPaise + b.GstPaise + b.RoundOffPaise);
+        }
+    }
+
+    [Fact]
+    public async Task FIX11B_a_moved_discount_counts_once_and_a_reversal_counts_under_the_line_it_reverses()
+    {
+        var inp = await new SqlAnalyticsInputSource(f.Db.Platform).LoadAsync(f.O, new DateOnly(2026, 12, 31), Ct);
+        foreach (var (stay, room, other, discount, total, nights) in new[] { ("MOVED", 100000L, 0L, 1000L, 103950L, 1), ("REDO", 80000L, 0L, 0L, 84000L, 1) })
+        {
+            var b = Assert.Single(inp.Bills, x => x.Stay == stay);
+            Assert.Equal((stay, room, other, discount, total, nights), (b.Stay, b.RoomChargePaise, b.OtherPaise, b.DiscountPaise, b.TotalPaise, b.ChargedNights));
+        }
     }
 
     [Fact]

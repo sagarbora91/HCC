@@ -6,6 +6,7 @@
 import type {RptColumn,RptRow,RptCell,RptResult,RptBoundParams} from '../reports/types';
 import type {AnInput,AnBill,AnStay,AnParams} from './types';
 import {addDays} from '../money';
+import {roundOffLineIds,partOfLine} from './legacy-input';
 
 /** Optional stay facts a loader may know (legacy extract or HCC masters). Absent = the table says "not in this input", it is never guessed. */
 export type BStay=AnStay&{bookedType?:string;city?:string;state?:string;nationality?:string;mealPlan?:string;inTime?:string;outTime?:string;idCaptured?:boolean;phoneCaptured?:boolean;people?:number};
@@ -127,12 +128,12 @@ export function anInputFromState(s:State):AnInput{
     stays.push({id:b.id,guestKey:b.guestId??b.phone??b.guest.trim().toLowerCase(),room:b.room,from:b.arrival,to:b.departure,nights:n,ratePaise:b.rate,source:b.source,channel:ch===OTA_FREE?'':ch,
       company:b.company?.name,status:b.status==='Departed'?'departed':'in house',legacy:false,mealPlan:b.plan,nationality:g?.nationality,state:addr.length>1?addr[addr.length-1]:undefined,
       city:addr.length>1?addr[addr.length-2]:undefined,idCaptured:!!(g&&(g.idLast4||g.idNumber)),phoneCaptured:!!(b.phone||g?.phone),people:b.people});
-    let room=0,fnb=0,other=0,disc=0,gst=0;
-    for(const l of b.lines){gst+=GST_BPS(l);if(l.kind==='room')room+=l.amount;else if(l.kind==='food')fnb+=l.amount;else if(l.kind==='discount')disc+=Math.abs(l.amount);else other+=l.amount;}
+    let room=0,fnb=0,other=0,disc=0,gst=0,roundOff=0;const ro=roundOffLineIds(b.lines),part=partOfLine(b.lines); // DEC-332: the paper round-off is no revenue part
+    for(const l of b.lines){gst+=GST_BPS(l);if(ro.has(l.id))roundOff+=l.amount;else{const k=part(l);if(k==='room')room+=l.amount;else if(k==='food')fnb+=l.amount;else if(k==='discount')disc-=l.amount;else other+=l.amount;}} // discounts are summed signed: a moved one counts once
     const paid=b.receipts.filter(r=>r.kind==='payment'||r.kind==='deposit'||r.kind==='deposit-apply'||r.kind==='company-credit'||r.kind==='ota-credit').reduce((a,r)=>a+r.amount,0)
       -b.receipts.filter(r=>r.kind==='refund'||r.kind==='deposit-return').reduce((a,r)=>a+r.amount,0);
     const date=b.status==='Departed'?b.departure:s.date;
-    bills.push({id:'B-'+b.id,stay:b.id,date,roomChargePaise:room,fnbPaise:fnb,otherPaise:other,discountPaise:disc,gstPaise:gst,totalPaise:room+fnb+other-disc+gst,chargedNights:room>0?n:0,paidPaise:paid,legacy:false});
+    bills.push({id:'B-'+b.id,stay:b.id,date,roomChargePaise:room,fnbPaise:fnb,otherPaise:other,discountPaise:disc,gstPaise:gst,totalPaise:room+fnb+other-disc+gst+roundOff,chargedNights:room>0?n:0,paidPaise:paid,legacy:false,...(roundOff?{roundOffPaise:roundOff}:{})});
     for(const r of b.receipts)if(r.kind==='payment'||r.kind==='deposit')receipts.push({id:r.id,bill:'B-'+b.id,date:r.date,method:r.method,amountPaise:r.amount,legacy:false});
   }
   return {rooms,stays,bills,receipts,asOf:s.date,legacyUntil:'2026-10-30',covidWindow:{from:'2020-03-01',to:'2021-03-31'}};
