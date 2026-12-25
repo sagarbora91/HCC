@@ -5,7 +5,8 @@ using Hcc.Application.Reporting.Rpt;
 
 namespace Hcc.Reporting;
 
-public sealed record PrintTable(string? Title, IReadOnlyList<ReportColumn> Columns, IReadOnlyList<ReportRow> Rows);
+/// <summary><paramref name="Continued"/> marks the further rows of the table cut at the end of the page before.</summary>
+public sealed record PrintTable(string? Title, IReadOnlyList<ReportColumn> Columns, IReadOnlyList<ReportRow> Rows, bool Continued = false);
 
 public sealed record PrintPage(IReadOnlyList<PrintTable> Tables);
 
@@ -83,7 +84,7 @@ public static class PrintModelBuilder
             {
                 if (per - used <= 3 && cur.Count > 0) { pages.Add(new PrintPage(cur)); cur = []; used = 0; }
                 var chunk = t.Rows.Skip(i).Take(Math.Max(1, per - used - 1)).ToList();
-                cur.Add(new PrintTable(t.Title, t.Columns, chunk));
+                cur.Add(new PrintTable(t.Title, t.Columns, chunk, i > 0));
                 used += chunk.Count + 2; i += chunk.Count; placed = true;
                 if (i < t.Rows.Count) { pages.Add(new PrintPage(cur)); cur = []; used = 0; }
             }
