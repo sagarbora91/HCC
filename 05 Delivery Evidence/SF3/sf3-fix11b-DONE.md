@@ -83,3 +83,22 @@ All five findings were checked and are right. Commits `d6e7d63e` (studies) and `
 **New tests and proof:** app, `stream-fix11b-roundoff.mjs` (moved discount, reversed and re-posted night, reversed food, credit note that names its charge; fails with the old loaders); server, `AnalyticsInputSqlTests.FIX11B_a_moved_discount...` (same stays; the server already gave these figures); `PdfColumnsTests` (no overlap with real widths, lakh amounts with paise; 4 of its 5 fail with the old `Renderers.cs`, the fifth checks that a fitting table is unchanged).
 
 **Checks after the audit fixes:** `tsc` clean; `npm run build` done; catalogue current; near app tests 1,125 of 1,127 with only the two row-order goldens failing, then meas, golden, rpt and fix11b 541 of 541 on the regenerated ones; `dotnet build Hcc.slnx -warnaserror` 0 warnings; `Hcc.Reporting.Tests` 274/274, `Hcc.Meas.Tests` 236 + 1 = 237/237, analytics Integration classes 16/16. Not run: full gate, full `npm test`, other server projects, emulator or device. Only the revenue-monthly PDF was looked at; other PDF reports are covered by the existing tests and by the rule that a fitting table keeps its old layout.
+
+## Re-check fixes (Opus re-check of `6f1fde9d`, 25 December 2026)
+
+All three findings were right (read in the code; the new tests reproduce them on the previous code).
+
+1. **Line break in a short cell** printed over the next row. Every PDF text (cells, numbers, headers, titles, page header and footer) is now put on one line first; only the renderer's own wrapping makes new lines.
+2. **Nearly empty pages.** While every row is one line and every table one block, pages and positions are the print model's, as before. From the first table that wraps or continues in a second block, rows flow and a page ends where the paper does. Column widths and blocks are worked out once from the whole table (`PrintTable.Continued` marks the model's cut pieces).
+3. A row with no columns no longer throws; a title moves to the next page with its header and first row; a chart table in two blocks draws its chart once.
+
+**Tests** (`PdfColumnsTests`): line break as CRLF, LF and CR; 100 two-line rows in landscape (no nearly empty page, each row once and in order, same header and widths on every page); a 100-row table that fitted keeps the model's pages; no columns and title placement; chart once. On the previous code the line-break, long-table, no-column and chart tests fail (6 cases); the fitted-table test passes there, as it should. Rooms-and-rates and zero-rate, rendered from the FY26 parity data, were looked at.
+
+## Known limits (left on purpose)
+
+- A credit note that names no charge stays in "Other".
+- A single row taller than a page is not split across pages.
+- `pdf-drift.mjs` (named in a comment of `MinimalPdfWriter.cs` as the Node twin of `PdfText.Extract`) has not been changed for wrapped text.
+- A very long table title is not wrapped (seen on zero-rate, portrait: it reaches into the right margin). Chart series titles print with their `bar|` / `line|` prefix in the render from parity data. Both are older than this branch.
+
+**Checks:** `dotnet build Hcc.slnx -warnaserror` 0 warnings; `Hcc.Reporting.Tests` 281/281; `Hcc.Meas.Tests` 237/237. Integration classes and app checks were not re-run: this round changes only the server PDF renderer and its tests.
