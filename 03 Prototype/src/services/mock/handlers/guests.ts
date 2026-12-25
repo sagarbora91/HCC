@@ -114,7 +114,9 @@ export const handlers:Record<string,Handler>={
       const ag=guestAgreedRateFor(s,x.guestId,r.type,x.arrival);
       k.assert(ag,'This guest has no agreed rate for this room type on the arrival date. Use the tariff.');
       k.assert(!x.lines.some(l=>l.kind==='room'),'Room nights are already posted at the booked rate.','INVALID_TRANSITION');
+      const rise=grpRiseWatch(s,x); // DEC-336: a dearer agreed rate is held to the company limit like any other rise
       x.rate=ag!.rate;x.rateSource='agreed';
+      const over=rise();if(over)k.fail('INVALID_TRANSITION',over);
     }
     // LF-RATE end
     // LF-DESK · CHECKIN purpose / vehicle / Form C / checkoutBasis / checkedInAt (§8)

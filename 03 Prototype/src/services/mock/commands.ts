@@ -235,5 +235,7 @@ export function changedSlices(prev:State,next:State):string[]{
 export type Kit={s:State;uid:string;user:User;cmd:Command;
   fail:(code:ErrorCode,msg:string)=>never;assert:(ok:unknown,msg:string,code?:ErrorCode)=>void;req:(p:Permission)=>void;
   id:(prefix:string)=>string;b:()=>Booking;positive:(n:number)=>void;open:()=>void;mutable:(x:Booking)=>void;financial:(x:Booking)=>void;
-  addNight:(x:Booking,date:string)=>void};
+  addNight:(x:Booking,date:string)=>void;
+  /** Set only by a handler that runs another one and judges the company limit itself on the final state (CHN_ACCEPT → CHANGE_DATES). Never read from the command. */
+  callerJudges?:boolean};
 export type Handler=(k:Kit)=>string;

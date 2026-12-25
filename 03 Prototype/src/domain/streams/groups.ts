@@ -196,17 +196,18 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
 export function sfStayExposureFor(s:State,b:Booking,companyId:string){
   // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): a stay may have one company folio per company; each company counts only its own folio of the stay
   const cfs=sfIsSplit(b)?sfCompanyFolios(b):[];
-  // SF2B-GRPSPLIT (SFQ-10): a split member of a bill-to-company block counts folio A for the block company (the group master pays it); its other folios belong to their own payers
-  const blockCo=sfIsSplit(b)?sfBlockCompanyOf(s,b):undefined;
-  // DEC-336: folio A of a member with no account of that company: only the room reaches the master (extras and meal plans are the guest's)
-  if(blockCo)return (blockCo===companyId?(b.company?.account===blockCo?sfFolioExposure(s,b,SF_PRIMARY):grpRoomShare(s,b)):0)+cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
-  if(cfs.length)return cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
-  // DEC-335 (audit F5) / DEC-336: a member of a bill-to-company block who is NOT billed to that company (no account of its own, or another) is shared out as the server routes by default:
-  // the room (lines, discounts, tax, agreed nights) to the block company's group master; the rest, less what the guest paid, to the member's own company, if it has one
-  const master=sfBlockCompanyOf(s,b),ownCo=b.company?.account;
-  if(master&&ownCo!==master){
-    if(companyId===master)return grpRoomShare(s,b);
-    return companyId===ownCo?Math.max(0,grpBookingExposure(s,{...b,receipts:[]})-grpRoomShare(s,b)-totals(b).paid):0;
+  // SF2B-GRPSPLIT (SFQ-10): on a split member of a bill-to-company block only the room on folio A reaches the block company (the group master pays it); each company folio belongs to its payer.
+  // As on the server: with any company folio on the stay, nobody else is charged the rest (a block company that also holds a folio, not reachable from the screens, counts both: audit N1)
+  if(cfs.length){
+    const blockCo=sfBlockCompanyOf(s,b);
+    return (blockCo===companyId?grpRoomShare(s,b):0)+cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
+  }
+  // DEC-335 (audit F5) / DEC-336: a member of a bill-to-company block with no company folio is shared out as the server routes by default, split or not:
+  // the room (lines, discounts, tax, agreed nights of folio A) to the block company's group master; the rest, less what the guest paid, to the member's own company (which may be the block company), if it has one
+  const master=sfBlockCompanyOf(s,b);
+  if(master){
+    const room=grpRoomShare(s,b),rest=companyId===b.company?.account?Math.max(0,grpBookingExposure(s,{...b,receipts:[]})-room-totals(b).paid):0;
+    return (companyId===master?room:0)+rest;
   }
   return grpBookingExposure(s,b);
 }

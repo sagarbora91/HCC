@@ -71,9 +71,62 @@ export function register({test,M,assert}){
   test('[DEC-336] the group master is not charged what a guest with no company pays: laundry ₹1,000 + GST adds nothing',()=>{
     const s=seed(),after=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000});
     assert.equal(used(after,'CO-1'),used(s,'CO-1'));
-    // the same charge on a member billed to the block company itself still counts whole (₹1,180)
+    // a member billed to the block company itself: its extras count too, less what the guest paid: ₹5,900 − ₹2,000 = ₹3,900 (the server's figure)
     const own=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-1'});
-    assert.equal(used(execute(own,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}),'CO-1')-used(own,'CO-1'),118000);
+    assert.equal(used(execute(own,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:500000}),'CO-1')-used(own,'CO-1'),390000);
+  });
+
+  // Audit 2: linking a member to the block company changes nothing (the guest's ₹2,000 never reduced the room), so the same night is refused with and without the link.
+  test('[DEC-336] a member linked to the block company itself keeps the same figure',()=>{
+    const s=seed(),own=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:'CO-1'});
+    assert.equal(used(own,'CO-1'),used(s,'CO-1'));
+  });
+
+  // Parity with the server (Hcc.Groups.Tests GroupExposureParitySqlTests: the same cases, the same paise). Only HCC-1044 is live; laundry ₹1,000 + 18 % = ₹1,180; room ₹6,300.
+  // [who the member is billed to, split, guest payment, block company CO-1, member's own CO-3, third company CO-2]
+  const PARITY=[];
+  for(const paid of [50000,200000]){
+    const rest=Math.max(0,118000-paid);
+    PARITY.push(['none','unsplit',paid,630000,0,0],['none','guest',paid,630000,0,0],['none','company',paid,630000,0,118000],
+      ['own','unsplit',paid,630000,rest,0],['own','guest',paid,630000,rest,0],['own','company',paid,630000,0,118000],
+      ['block','unsplit',paid,630000+rest,0,0],['block','guest',paid,630000+rest,0,0],['block','company',paid,630000,0,118000]);
+  }
+  test('[DEC-336] parity table: member with no / own / block company, unsplit / guest folios / company folio, paid below and above the extras',()=>{
+    for(const [who,split,paid,...want] of PARITY){
+      let s=seed();
+      if(who!=='none')s=execute(s,'owner',{type:'BOOKING_COMPANY',id:'HCC-1044',account:who==='own'?'CO-3':'CO-1'});
+      if(split==='guest')s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'guest',name:'Brother (fictional)'},routes:[],reason:'Brother pays'});
+      if(split==='company')s=execute(s,'owner',{type:'SF_FOLIO_OPEN',id:'HCC-1044',payer:{kind:'company',ref:'CO-2'},routes:['extras'],reason:'Company pays the extras'});
+      s=structuredClone(execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}));
+      bk(s,'HCC-1048').status='Cancelled';
+      bk(s,'HCC-1044').receipts[0].amount=paid;
+      const got=['CO-1','CO-3','CO-2'].map(c=>used(s,c)-M.grpCredit(s,co(s,c)).receivable);
+      assert.deepEqual(got,want,`${who} / ${split} / paid ${paid}`);
+    }
+  });
+
+  // Audit 3: a check-in at a dearer agreed rate is a rise too.
+  test('[DEC-336] check-in at a higher agreed rate is held to the limit',()=>{
+    let [s,id]=billed();
+    s=structuredClone(execute(s,'owner',{type:'REGISTER',id}));
+    const b=bk(s,id),g=(s.guests||[]).find(x=>x.id===b.guestId),type=s.rooms.find(r=>r.id===b.room).type;
+    g.agreedRates=[{type,rate:b.rate+100000,setBy:'owner',at:s.clock}];
+    judged(s,'CO-3',315000,{type:'CHECKIN',id,rate:'agreed'});
+  });
+
+  // Audit 4: a channel change is judged once, on the final dates and guests: fewer guests for one more night is a fall, so it passes at the old figure.
+  test('[DEC-336] a channel change that lowers the figure is not refused',()=>{
+    let s=execute(seed(),'reception',{type:'CHN_ACCEPT',id:'CHM-F1'});
+    const m=M.chnSlice(s).messages.find(m=>m.id==='CHM-F1'),id=m.booking;
+    s=execute(s,'owner',{type:'BOOKING_COMPANY',id,account:'CO-3'});
+    s=execute(s,'reception',{type:'CAT_PLAN_SET',id,plan:'MAP'});
+    s=structuredClone(s);
+    const b=bk(s,id);b.rate=100000;b.people=2;delete b.children;b.departure=new Date(Date.parse(b.arrival+'T00:00:00Z')+3*864e5).toISOString().slice(0,10); // 2 guests × 3 nights = ₹7,875, then 1 guest × 4 nights = ₹7,350
+    const before=used(s,'CO-3'),departure=new Date(Date.parse(b.departure+'T00:00:00Z')+864e5).toISOString().slice(0,10);
+    M.chnSlice(s).messages.push({...m,id:'CHM-LOW',kind:'Modify',status:'Pending',adults:1,children:0,arrival:b.arrival,departure});
+    const cmd={type:'CHN_ACCEPT',id:'CHM-LOW'},after=used(execute(limit(s,'CO-3',50000000),'reception',cmd),'CO-3');
+    assert.deepEqual([before,after],[787500,735000]);
+    assert.equal(used(execute(limit(s,'CO-3',0),'reception',cmd),'CO-3'),after);
   });
 
   // Audit N1 (defensive, not reachable from the screens): the block company also owns a folio of the member's stay. It is judged once, by the stay watch, not again by the split-folio check.

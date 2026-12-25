@@ -116,7 +116,7 @@ export const handlers:Record<string,Handler>={
     }
     const changed=chk.room!==bk.room||msg.arrival!==bk.arrival||msg.departure!==bk.departure;
     const rise=grpRiseWatch(s,bk); // DEC-336: a channel change that adds guests (or nights) is held to the company limit
-    if(changed)call(k,'CHANGE_DATES',{type:'CHANGE_DATES',id:bk.id,room:chk.room,arrival:msg.arrival,departure:msg.departure});
+    if(changed)call({...k,callerJudges:true},'CHANGE_DATES',{type:'CHANGE_DATES',id:bk.id,room:chk.room,arrival:msg.arrival,departure:msg.departure});
     const party=msg.adults+msg.children,room=s.rooms.find(r=>r.id===bk.room)!;
     assert(party<=resCapacity(room),`Room ${room.id} accommodates at most ${resCapacity(room)} guests.`);
     if(bk.people!==msg.adults||(bk.children||0)!==msg.children){bk.people=msg.adults;if(msg.children)bk.children=msg.children;else delete bk.children;if(!changed)bk.version++;}

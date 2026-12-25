@@ -152,7 +152,7 @@ export const handlers:Record<string,Handler>={
     resSweepHolds(s);
     const detail=`${x.id} · room ${x.room} → ${r!.id}; ${x.arrival}–${x.departure} → ${cmd.arrival}–${cmd.departure}; agreed tariff preserved${overridden}`;
     if(overridden)x.notes=[x.notes,overridden.slice(3)].filter(Boolean).join(' · ');
-    const rise=grpRiseWatch(s,x); // DEC-335 audit N2: every company that carries the stay (its own account, the block company)
+    const rise=grpRiseWatch(s,x,()=>!k.callerJudges); // DEC-335 audit N2: every company that carries the stay (its own account, the block company); a channel change judges its final state itself
     // Agreed nightly rate is kept (WF-BOOK-001). A hold keeps its original expiry: changing dates never extends it.
     x.room=r!.id;x.arrival=cmd.arrival;x.departure=cmd.departure;x.version++;
     const refusal=rise();if(refusal)fail('INVALID_TRANSITION',refusal);
