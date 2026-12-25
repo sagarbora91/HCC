@@ -68,8 +68,7 @@ function OutageTab(){
           {noCause&&<p className="muted paper-hint">To declare, first write “What failed” on the first screen.</p>}</>}
         {decl==='what'?<button key="next" className="btn primary" disabled={busy||noCause}>Next: first paper numbers</button>
           :<button key="declare" className="btn primary" disabled={busy||noCause}>Declare manual mode</button>}</form></>
-      :<><p className="muted padded">Declare manual mode when HCC stops. Bills written on paper from then carry the manual series ({ser.head}…); HCC never generates those numbers.</p>
-        <p className="muted padded">A Manager or the Owner declares manual mode.</p></>)}
+      :<p className="muted padded">Declare manual mode when HCC stops. Bills written on paper from then carry the manual series ({ser.head}…); HCC never generates those numbers. A Manager or the Owner declares manual mode.</p>)}
     {o&&<div className="paper-outage">
       <p><strong>CC-01 Sr. {o.serial}</strong> <span className="muted">{ser.head}…</span> <Pill tone={o.status==='Open'?'orange':'blue'}>{o.status}</Pill> · from {o.startDate} {o.startTime} · {o.cause}</p>
       {o.restoredDate&&<p className="muted"><Clock3 size={14}/> Restored {o.restoredDate} {o.restoredTime}. {ppOverdue(s,o)?<strong className="paper-late">The 24-hour re-entry time has passed: finish entering now (it never blocks an entry).</strong>:'Re-entry is due within 24 hours.'}</p>}
