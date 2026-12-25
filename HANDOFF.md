@@ -1,5 +1,7 @@
 # HCC — Session handoff (updated 20 Dec 2026, session 25: SF3 stages B and C built, audited and merged on `claude/sf3`; merge check PASS; Stage D done, gate PASS, **on `main` since 20 Dec**)
 
+> **Update 25 Dec 2026, afternoon: `main` = `3f0ff5e8` (fix round 10, DEC-335, APK v34; owner's go). `claude/sf3` is ahead with fix round 11 and APK v35, gate PASS on `e23197c1` (tag `wave/sf3g`), not on `main`; the push needs a new go. See Session 30.**
+>
 > **Update 25 Dec 2026: `claude/sf3` has fix round 10, DEC-335, leftovers 2 and APK v34, gate PASS on `3d15fcb2` (tag `wave/sf3f`). Not on `main` (still `515c4f32`); the push needs the owner's go. See Session 29.**
 >
 > **Update 23 Dec 2026 (late evening): local `main` = GitHub `main` = `claude/sf3` = `515c4f32`, pushed on the owner's word after a clean secret scan (7,264 added lines in 117 files, 0 findings). This includes fix rounds 5-9, `ctl1` and APK v33, so the older "not on `main`" lines below are history. The next push needs a new go. Fix round 10 is running on `claude/fix10` (not finished). Latest sessions: 27 and 28.**
@@ -925,3 +927,12 @@ Still open: folio table scrolls sideways inside its panel at 1024 x text 1.3; ch
 - **Next:** owner's go for `main`; fix round 11 (`E:\Projects\HCC\inventory.md` section 0D, D34-1...3 added to it). A credit note on a night the group's company pays waits for the CA (question 38 of `E:\Projects\HCC\HCC_CA_Questions_2026-12-24.docx`).
 - **Open for the owner:** the value of a stopped free stay at two rates (app 5,000, server 4,500); a paper check-out when no outage was recorded (N1); the two decision workbooks.
 - **Not refreshed:** knowledge graph and Obsidian vault are at `515c4f32`.
+
+## Session 30 (25 Dec 2026) - fix round 11, gate PASS on `e23197c1` (tag `wave/sf3g`), APK v35
+- **`main`:** pushed to `3f0ff5e8` at midday on the owner's go (scan 2,995 lines, 0 findings). Everything below is on `claude/sf3` only.
+- **Built by Sonnet, audited by Opus, re-checked:** lane A `claude/fix11a` (DEC-336, company limit on every rise of a stay; first audit FAIL because the app's company figure was too low for split block members and members billed to the block company, fixed, re-check PASS WITH NOTES, 90,000 random comparisons against the server rule), lane B `claude/fix11b` (study reports: round-off apart; also two older faults: moved discount counted three times, reversals filed under "Other"; server PDF columns), lane C `claude/fix11c` (paper page upright with the keyboard, D34-1, D34-2, eight scrolling screens, D34-3). Reports `05 Delivery Evidence/SF3/sf3-fix11a-DONE.md`, `sf3-fix11b-DONE.md`, `sf3-fix11c-DONE.md`.
+- **Gate** `sf3-gate-20261225-1518` PASS (60 min): npm 4041/4041, server 5319/5319 in 43 projects, migrations lock 265 (no new migration), secret scan 2,107 lines, 0 findings.
+- **Lesson:** an early `tsc` + `dotnet build` + full `npm test` on the merged head (17 min) found a stale report golden (`rpt.money.company-credit`, CO-1 used 70,600 -> 74,600) before the gate.
+- **APK v35** (versionCode 36, `Builds/2026-12-25`, app source `e23197c1`): demo and server debug builds, checked as files. No emulator or tablet run of v35 itself; lane C ran its own debug build at 360 and 412 with the real keyboard.
+- **Known limits, not built:** server deadlock of two rate or guest changes for different companies (rolled back, nothing wrong saved); a room line or route moved back to folio A is not held to the limit; credit preview on server screens can be stricter than the server for a member billed to the block company; unnamed credit note: app "Other", server under the credited line; paid-out of 0 or without a purpose accepted; chart titles in server PDFs may print a `bar|` / `line|` prefix (to check).
+- **Next:** owner's go for `main`; emulator run of v35 (owner to approve). A credit note on a night the group's company pays still waits for the CA (question 38).
