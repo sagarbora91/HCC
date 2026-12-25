@@ -1,5 +1,7 @@
 # HCC — Session handoff (updated 20 Dec 2026, session 25: SF3 stages B and C built, audited and merged on `claude/sf3`; merge check PASS; Stage D done, gate PASS, **on `main` since 20 Dec**)
 
+> **Update 25 Dec 2026: `claude/sf3` has fix round 10, DEC-335, leftovers 2 and APK v34, gate PASS on `3d15fcb2` (tag `wave/sf3f`). Not on `main` (still `515c4f32`); the push needs the owner's go. See Session 29.**
+>
 > **Update 23 Dec 2026 (late evening): local `main` = GitHub `main` = `claude/sf3` = `515c4f32`, pushed on the owner's word after a clean secret scan (7,264 added lines in 117 files, 0 findings). This includes fix rounds 5-9, `ctl1` and APK v33, so the older "not on `main`" lines below are history. The next push needs a new go. Fix round 10 is running on `claude/fix10` (not finished). Latest sessions: 27 and 28.**
 
 > **SF3 stage A (18 Dec 2026): read Session 24 — three lanes built, audited and merged on `claude/sf3` = 9d61eab0 (worktree `E:\Projects\HCC\worktrees\sf3`): `moveview` (a moved charge reads "Moved to folio X" on invoices and printed folios), `measlegacy` (old-years study: halls own line, bad debt by bill-number year, "rate changed to 0" events) and `smallfix` (customer merge screen, server "not the same person", backups per database, the Owner's block-the-close switch). Merge check passed (prototype 3609/3609, ten server projects). **Not on `main`, not gated.** Migration 4970 only. Next free DEC-312, next migration 4972. Stage B waits for the owner's word.**
@@ -914,3 +916,12 @@ Still open: folio table scrolls sideways inside its panel at 1024 x text 1.3; ch
 - **Open:** D32-2...8; "Open" list of `sf3-fix9-DONE.md`; owner: count agreed nights of group members on the server too (recommended yes).
 - **`main` (update 23 Dec, about 23:45):** the owner gave the go. Local `main` = GitHub `main` = `claude/sf3` = `515c4f32`, pushed after a clean secret scan (7,264 added lines in 117 files, 0 findings). The next push needs a new go.
 - **Fix round 10** is running on `claude/fix10` (worktree `E:\Projects\HCC\worktrees\fix10`). It is not finished.
+
+## Session 29 (24-25 Dec 2026) - fix round 10, DEC-335, leftovers 2, gate PASS on `3d15fcb2` (tag `wave/sf3f`), APK v34
+- **Built by Sonnet, audited by Opus:** fix round 10 (`claude/fix10`; audit points F1-F7 finished on `claude/grplimit`), group nights in the company limit (`claude/grplimit`, DEC-335), leftovers 2 (`claude/leftovers2`, migration 4991), documents (`claude/docs24`). Final re-checks PASS WITH NOTES. Reports `05 Delivery Evidence/SF3/sf3-fix10-DONE.md`, `sf3-grplimit-DONE.md`, `sf3-leftovers2-DONE.md`.
+- **Gate** `sf3-gate-20261225-0110` PASS (1 h 31 min): npm 4006/4006, server 5287/5287 in 43 projects, migrations lock 265, secret scan 2,427 lines, 0 findings.
+- **APK v34** (versionCode 35, `Builds/2026-12-25`, app source `3d15fcb2`): 19 rows, 17 PASS, 2 FAIL, 0 `FATAL EXCEPTION`, 0 ANR (`05 Delivery Evidence/Acceptance/APK_v34_Emulator_Report.md`). D32-2...8 confirmed fixed; company limit refused above and accepted exactly at the figure. Real tablet not run; server APK built only.
+- **Defects:** D34-1 (S3, v33 too) at 360 px, paper invoice upright with the keyboard open, the field is a 16 px slit; D34-2 (S3) at 412 px invoice "Line 1" and shift "Paid-outs" fields are partly behind the form bar; D34-3 (S4) two full stops in the rounding report basis.
+- **Next:** owner's go for `main`; fix round 11 (`E:\Projects\HCC\inventory.md` section 0D, D34-1...3 added to it). A credit note on a night the group's company pays waits for the CA (question 38 of `E:\Projects\HCC\HCC_CA_Questions_2026-12-24.docx`).
+- **Open for the owner:** the value of a stopped free stay at two rates (app 5,000, server 4,500); a paper check-out when no outage was recorded (N1); the two decision workbooks.
+- **Not refreshed:** knowledge graph and Obsidian vault are at `515c4f32`.
