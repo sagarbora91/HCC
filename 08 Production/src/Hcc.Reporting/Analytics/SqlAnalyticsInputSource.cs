@@ -167,13 +167,16 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
         SELECT pf.folio_id,
                SUM(CASE WHEN k.kind = 'room' THEN c.amount_paise ELSE 0 END),
                SUM(CASE WHEN k.kind = 'food' THEN c.amount_paise ELSE 0 END),
-               SUM(CASE WHEN k.kind IN ('service','correction') THEN c.amount_paise ELSE 0 END),
+               SUM(CASE WHEN k.kind IN ('service','correction') AND ro.charge_id IS NULL AND rr.charge_id IS NULL THEN c.amount_paise ELSE 0 END),
                SUM(CASE WHEN k.kind = 'discount' THEN c.amount_paise ELSE 0 END),
                SUM(c.tax_paise),
                SUM(CASE WHEN c.kind = 'room' AND c.reverses_charge_id IS NULL AND c.reversed_by_charge_id IS NULL AND c.amount_paise > 0 AND c.night_rest_of_charge_id IS NULL THEN 1 ELSE 0 END),
-               COUNT(*)
+               COUNT(*),
+               SUM(CASE WHEN ro.charge_id IS NOT NULL OR rr.charge_id IS NOT NULL THEN c.amount_paise ELSE 0 END) -- DEC-332: the paper round-off and its reversal, by the 4991 mark
           FROM bill.charge c JOIN bill.folio f ON f.folio_id = c.folio_id JOIN inv.reservation r ON r.reservation_id = f.reservation_id
           LEFT JOIN bill.charge o ON c.kind = 'correction' AND o.charge_id = c.reverses_charge_id
+          LEFT JOIN bill.charge_round_off ro ON ro.charge_id = c.charge_id
+          LEFT JOIN bill.charge_round_off rr ON rr.charge_id = c.reverses_charge_id
           LEFT JOIN tax.charge_gst cg ON c.kind = 'correction' AND c.reverses_charge_id IS NULL AND cg.charge_id = c.charge_id
           LEFT JOIN (SELECT n.folio_charge_id AS charge_id, MAX(COALESCE(oo.kind, il.kind)) AS kind -- A2: kind of the charge a credit-note line credits (through a correction / reversal invoice line)
                        FROM ivc.credit_note_line n JOIN ivc.invoice i ON i.invoice_id = n.invoice_id AND i.property_id = @p
@@ -387,8 +390,8 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
         }).ConfigureAwait(false);
 
         // ── live: reservations, folio totals, receipts ──
-        var charges = new Dictionary<long, (long Room, long Fnb, long Other, long Disc, long Tax, int RoomLines, int Lines)>();
-        await Read(LiveChargeSql, r => charges[L(r, 0)] = (L(r, 1), L(r, 2), L(r, 3), L(r, 4), L(r, 5), (int)L(r, 6), (int)L(r, 7))).ConfigureAwait(false);
+        var charges = new Dictionary<long, (long Room, long Fnb, long Other, long Disc, long Tax, int RoomLines, int Lines, long RoundOff)>();
+        await Read(LiveChargeSql, r => charges[L(r, 0)] = (L(r, 1), L(r, 2), L(r, 3), L(r, 4), L(r, 5), (int)L(r, 6), (int)L(r, 7), L(r, 8))).ConfigureAwait(false);
         var pays = new Dictionary<long, List<(long Id, string Kind, string Method, long Amount, string Date)>>();
         await Read(LiveReceiptSql, r =>
         {
@@ -413,7 +416,7 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
             var folio = L(r, 13);
             var c = charges.GetValueOrDefault(folio);
             if (status is not ("In house" or "Departed") && c.Lines == 0) return;
-            var net = c.Room + c.Fnb + c.Other + c.Disc;
+            var net = c.Room + c.Fnb + c.Other + c.Disc + c.RoundOff;
             long paid = 0, credit = 0;
             foreach (var p in pays.GetValueOrDefault(folio) ?? [])
             {
@@ -422,7 +425,7 @@ public sealed class SqlAnalyticsInputSource(SqlPlatform platform, TimeProvider? 
                 else if (p.Kind is "company-credit" or "ota-credit" or "guest-credit") credit += p.Amount;
                 if (p.Kind is "payment" or "deposit-apply") receipts.Add(new AnReceipt(p.Id.ToString(CultureInfo.InvariantCulture), "B-" + no, p.Date, p.Method, p.Amount, false));
             }
-            bills.Add(new AnBill("B-" + no, no, status == "Departed" ? to : from, c.Room, c.Fnb, c.Other, -c.Disc, c.Tax, net + c.Tax, c.RoomLines, Math.Min(paid + credit, net + c.Tax), false));
+            bills.Add(new AnBill("B-" + no, no, status == "Departed" ? to : from, c.Room, c.Fnb, c.Other, -c.Disc, c.Tax, net + c.Tax, c.RoomLines, Math.Min(paid + credit, net + c.Tax), false) { RoundOffPaise = c.RoundOff });
         }).ConfigureAwait(false);
 
         // ── rooms: live master (halls out) + legacy-only rooms; in service from the first legacy sale when the room has legacy history ──

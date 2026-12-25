@@ -23,6 +23,12 @@ function compOf(b:Booking):{complimentary?:boolean;compApprover?:string;compReas
   const rec=[...(b.complimentaryLog??[])].reverse().find(r=>r.kind==='set');
   return {complimentary:true,compApprover:rec?.approvedBy,compReason:rec?.reason,compMemoPaise:n.memo};
 }
+/** DEC-332: the folio's round-off lines, found by their stored mark, never by their words; a reversal of a marked line counts too. */
+export function roundOffLineIds(lines:Booking['lines']):Set<string>{
+  const ids=new Set(lines.filter(l=>l.roundOff).map(l=>l.id));
+  for(const l of lines)if(l.reversalOf&&ids.has(l.reversalOf))ids.add(l.id);
+  return ids;
+}
 export function buildAnInput(s:State,legacy:LegacyAnRows|undefined=source?.()):AnInput{
   const rooms:AnRoom[]=s.rooms.map(r=>({id:r.id,type:r.type,inServiceFrom:'2000-01-01',...(r.type==='Suite'||r.id==='211'?{suite:true}:{})}));
   for(const r of legacy?.rooms??[])if(!rooms.some(x=>x.id===r.id))rooms.push(r);
@@ -34,14 +40,15 @@ export function buildAnInput(s:State,legacy:LegacyAnRows|undefined=source?.()):A
       purpose:b.purpose,status:b.status,legacy:false,...compOf(b)});
     if(!LIVE_OK.includes(b.status)&&!b.lines.length)continue;
     const room=b.lines.filter(l=>l.kind==='room'),fnb=b.lines.filter(l=>l.kind==='food');
-    const other=b.lines.filter(l=>l.kind==='service'||l.kind==='adjustment'),disc=b.lines.filter(l=>l.kind==='discount');
+    const ro=roundOffLineIds(b.lines),roundOff=b.lines.filter(l=>ro.has(l.id));
+    const other=b.lines.filter(l=>(l.kind==='service'||l.kind==='adjustment')&&!ro.has(l.id)),disc=b.lines.filter(l=>l.kind==='discount');
     const sum=(xs:{amount:number}[])=>xs.reduce((a,l)=>a+l.amount,0);
     const gst=b.lines.reduce((a,l)=>a+lineTax(l),0);
     const netAmt=sum(b.lines),paid=b.receipts.reduce((a,r)=>a+(r.kind==='payment'||r.kind==='deposit-apply'?r.amount:r.kind==='refund'?-r.amount:0),0);
     const credit=b.receipts.reduce((a,r)=>a+(r.kind==='company-credit'||r.kind==='ota-credit'||r.kind==='guest-credit'?r.amount:0),0);
     bills.push({id:'B-'+b.id,stay:b.id,date:b.status==='Departed'?b.departure:b.arrival,roomChargePaise:sum(room),fnbPaise:sum(fnb),otherPaise:sum(other),discountPaise:-sum(disc),
       gstPaise:gst,totalPaise:netAmt+gst,chargedNights:room.filter(l=>l.amount>0&&!l.reversalOf&&!l.nightRestOf&&!b.lines.some(r=>r.reversalOf===l.id)).length, // SF2B-MOVE: live room lines above zero (the server rule, MEAS M5): a moved night counts once
-      paidPaise:Math.min(paid+credit,netAmt+gst),legacy:false});
+      paidPaise:Math.min(paid+credit,netAmt+gst),legacy:false,...(sum(roundOff)?{roundOffPaise:sum(roundOff)}:{})});
     for(const r of b.receipts)if(r.kind==='payment'||r.kind==='deposit-apply')receipts.push({id:r.id,bill:'B-'+b.id,date:r.date,method:r.method,amountPaise:r.amount,legacy:false});
   }
   return {rooms,stays,bills,receipts,asOf:s.date,legacyUntil:LEGACY_UNTIL,covidWindow:COVID_WINDOW,...(legacy?.halls?{halls:legacy.halls}:{}),...(legacy?.rateChanges?{rateChanges:legacy.rateChanges}:{})};

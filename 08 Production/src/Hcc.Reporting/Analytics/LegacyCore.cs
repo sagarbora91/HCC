@@ -27,6 +27,8 @@ public sealed record AnBill(string Id, string Stay, string Date, long RoomCharge
     public AnBill() : this("", "", "", 0, 0, 0, 0, 0, 0, 0, 0, false) { }
     /// <summary>SF3-A2 (MEAS answer 2): the year on the legacy bill number (lgc.bill.legacy_fy, "2024-25"); bad debt is filed under it. Null = the bill date decides.</summary>
     public string? LegacyFy { get; init; }
+    /// <summary>DEC-332: the paper bill's round-off (and its reversal), no GST: in TotalPaise but in no revenue part. 0 for legacy history.</summary>
+    public long RoundOffPaise { get; init; }
 }
 
 /// <summary>SF3-A2 (MEAS answers 1, 3): a legacy hall bill, never part of Bills; shown as its own halls line in billed and in bad debt.</summary>
@@ -91,7 +93,7 @@ public sealed class RevMonth
 {
     public string Month = "";
     public int Bills;
-    public long Room, Fnb, Other, Discount, Gst, Total, Received, Paid;
+    public long Room, Fnb, Other, Discount, Gst, RoundOff, Total, Received, Paid;
     public long ChargedNights;
 }
 
@@ -207,7 +209,7 @@ public static class LegacyCore
         RevMonth Get(string k) { if (!m.TryGetValue(k, out var r)) m[k] = r = new RevMonth { Month = k }; return r; }
         foreach (var b in i.Bills)
         {
-            var r = Get(MonthOf(b.Date)); r.Bills++; r.Room += b.RoomChargePaise; r.Fnb += b.FnbPaise; r.Other += b.OtherPaise; r.Discount += b.DiscountPaise; r.Gst += b.GstPaise;
+            var r = Get(MonthOf(b.Date)); r.Bills++; r.Room += b.RoomChargePaise; r.Fnb += b.FnbPaise; r.Other += b.OtherPaise; r.Discount += b.DiscountPaise; r.Gst += b.GstPaise; r.RoundOff += b.RoundOffPaise;
             r.Total += b.TotalPaise; r.ChargedNights += b.ChargedNights; r.Paid += b.PaidPaise;
         }
         foreach (var x in i.Receipts) Get(MonthOf(x.Date)).Received += x.AmountPaise;
@@ -234,7 +236,7 @@ public static class LegacyCore
         {
             var rs = rev.Where(r => FyOf(MonthStart(r.Month)) == fy).ToList(); var os = occ.Where(o => FyOf(MonthStart(o.Month)) == fy).ToList();
             var t = new RevMonth { Month = fy };
-            foreach (var r in rs) { t.Bills += r.Bills; t.Room += r.Room; t.Fnb += r.Fnb; t.Other += r.Other; t.Discount += r.Discount; t.Gst += r.Gst; t.Total += r.Total; t.ChargedNights += r.ChargedNights; t.Received += r.Received; t.Paid += r.Paid; }
+            foreach (var r in rs) { t.Bills += r.Bills; t.Room += r.Room; t.Fnb += r.Fnb; t.Other += r.Other; t.Discount += r.Discount; t.Gst += r.Gst; t.RoundOff += r.RoundOff; t.Total += r.Total; t.ChargedNights += r.ChargedNights; t.Received += r.Received; t.Paid += r.Paid; }
             var months = os.Select(o => o.Month).Distinct().Count(); var full = months == 12 && os.All(o => o.Days == DaysInMonth(o.Month));
             res.Add(new FyRow { R = t, Fy = fy, Sold = os.Sum(o => o.Sold), Capacity = os.Sum(o => o.Capacity), Days = os.Sum(o => o.Days), Normal = !os.Any(o => InCovid(i, o.Month)) && full, Partial = !full });
         }

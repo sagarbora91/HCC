@@ -8,9 +8,9 @@ public static class BeyondFinance
     public static AnResult FinanceCost(AnInput inp, AnParams p)
     {
         var c = new Ctx(inp); var fy = c.FyParam(p); var ex = p.Extras; var from = FyStart(fy); var to = FyEnd(fy); var bs = c.Bills.Where(b => b.Fy == fy).ToList();
-        var room = bs.Sum(b => b.Rev); var fnb = bs.Sum(b => b.B.FnbPaise); var oth = bs.Sum(b => b.B.OtherPaise); var disc = bs.Sum(b => b.B.DiscountPaise); var net = room + fnb + oth - disc;
+        var room = bs.Sum(b => b.Rev); var fnb = bs.Sum(b => b.B.FnbPaise); var oth = bs.Sum(b => b.B.OtherPaise); var disc = bs.Sum(b => b.B.DiscountPaise); var net = room + fnb + oth - disc; var roundOff = bs.Sum(b => b.B.RoundOffPaise);
         var exps = ex.Expenses.Where(e => Le(from, e.Date) && Le(e.Date, to)).ToList(); var cats = exps.Select(e => e.Category).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList(); var cost = exps.Sum(e => e.AmountPaise);
-        var pl = new List<object> { R("Rooms revenue", room), R("Food & beverage", fnb), R("Other revenue", oth), R("Less discounts", -disc), R("Net revenue (before GST)", net) };
+        var pl = new List<object> { R("Rooms revenue", room), R("Food & beverage", fnb), R("Other revenue", oth), R("Less discounts", -disc), R("Net revenue (before GST)", net), R("Round-off (not revenue)", roundOff) };
         foreach (var k in cats) pl.Add(R("Cost: " + k, exps.Where(e => e.Category == k).Sum(e => e.AmountPaise)));
         pl.Add(R("Total cost recorded", cost)); pl.Add(R("Gross operating profit", net - cost));
         var cn = c.Bills.Where(b => b.Fy == fy).Sum(b => b.Cn); var adr = Ratio(room, cn) ?? 0; var rooms = c.RoomsOn(Lt(c.End, to) ? c.End : to).Count; var fixedC = p.Num("fixedPerMonth", 0); var vr = p.Num("variablePerRn", 0);
@@ -23,7 +23,7 @@ public static class BeyondFinance
         var gst = c.FyMonths(fy).Select(m =>
         {
             var x = c.Bills.Where(b => b.Month == m).ToList(); var taxable = x.Sum(b => b.Gross - b.B.DiscountPaise); var g = x.Sum(b => b.B.GstPaise);
-            return (object)R(m, taxable, g, Pct1(g, taxable), x.Sum(b => b.B.TotalPaise), x.Sum(b => b.B.PaidPaise));
+            return (object)R(m, taxable, g, Pct1(g, taxable), x.Sum(b => b.B.RoundOffPaise), x.Sum(b => b.B.TotalPaise), x.Sum(b => b.B.PaidPaise));
         }).ToList();
         return Finish(
         [
@@ -31,8 +31,8 @@ public static class BeyondFinance
             Sec("breakeven", "Break-even", [T("fy", "FY"), M("adr", "ADR"), I("rooms", "Rooms"), M("fixed", "Fixed cost per month (input)"), M("variable", "Variable cost per room-night (input)"), Pc("bePct", "Break-even occupancy %"), Pc("occ", "Actual occupancy %")], be),
             Sec("paidouts", "Paid-outs", [T("category", "Category"), I("count", "Entries"), M("amount", "Amount")], paid),
             Sec("cash", "Cash & Bank", [T("month", "Month"), T("method", "Method"), I("receipts", "Receipts"), M("amount", "Amount")], cash),
-            Sec("gst", "GST Reconciliation", [T("month", "Month"), M("taxable", "Taxable value"), M("gst", "GST billed"), Pc("effective", "Effective GST %"), M("billed", "Total billed"), M("paid", "Paid")], gst),
-            Series("billed-by-month", "bar", "Total billed by month", gst.Select(r => MonthLabel((string)((object?[])r)[0]!)), gst.Select(r => (double?)(long?)((object?[])r)[4]), true),
+            Sec("gst", "GST Reconciliation", [T("month", "Month"), M("taxable", "Taxable value"), M("gst", "GST billed"), Pc("effective", "Effective GST %"), M("roundOff", "Round-off"), M("billed", "Total billed"), M("paid", "Paid")], gst),
+            Series("billed-by-month", "bar", "Total billed by month", gst.Select(r => MonthLabel((string)((object?[])r)[0]!)), gst.Select(r => (double?)(long?)((object?[])r)[5]), true),
         ], c.Stays.Any(s => s.Legacy));
     }
 

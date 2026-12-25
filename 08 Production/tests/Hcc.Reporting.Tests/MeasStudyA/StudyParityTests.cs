@@ -20,7 +20,7 @@ public sealed class StudyParityTests
             S(s, "source")!, S(s, "channel"), S(s, "company"), S(s, "purpose"), S(s, "status")!, s.TryGetProperty("complimentary", out var c) && c.GetBoolean(), s.GetProperty("legacy").GetBoolean())).ToList();
         var bills = i.GetProperty("bills").EnumerateArray().Select(b => new AnBill(S(b, "id")!, S(b, "stay")!, S(b, "date")!, b.GetProperty("roomChargePaise").GetInt64(), b.GetProperty("fnbPaise").GetInt64(),
             b.GetProperty("otherPaise").GetInt64(), b.GetProperty("discountPaise").GetInt64(), b.GetProperty("gstPaise").GetInt64(), b.GetProperty("totalPaise").GetInt64(), b.GetProperty("chargedNights").GetInt32(),
-            b.GetProperty("paidPaise").GetInt64(), b.GetProperty("legacy").GetBoolean()) { LegacyFy = S(b, "legacyFy") }).ToList();
+            b.GetProperty("paidPaise").GetInt64(), b.GetProperty("legacy").GetBoolean()) { LegacyFy = S(b, "legacyFy"), RoundOffPaise = b.TryGetProperty("roundOffPaise", out var ro) ? ro.GetInt64() : 0 }).ToList();
         var receipts = i.GetProperty("receipts").EnumerateArray().Select(r => new AnReceipt(S(r, "id")!, S(r, "bill")!, S(r, "date")!, S(r, "method")!, r.GetProperty("amountPaise").GetInt64(), r.GetProperty("legacy").GetBoolean())).ToList();
         var cv = i.GetProperty("covidWindow");
         var halls = i.TryGetProperty("halls", out var hs) ? hs.EnumerateArray().Select(h => new AnHall(S(h, "id")!, S(h, "date")!, h.GetProperty("netPaise").GetInt64(), h.GetProperty("gstPaise").GetInt64(), h.GetProperty("totalPaise").GetInt64(),
@@ -54,6 +54,20 @@ public sealed class StudyParityTests
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MeasStudyA", "sf3-a2-parity.json")));
         var i = ReadInput(doc.RootElement.GetProperty("input"));
         Assert.Single(i.Halls); Assert.Equal(7, i.RateChanges!.Count); Assert.Contains(i.Bills, b => b.LegacyFy == "2024-25");   // the case really carries the new inputs
+    }
+
+    // FIX11B (DEC-332): the paper round-off is its own column / row / bridge step on both sides (file written by stream-fix11b-roundoff.mjs).
+    [Fact]
+    public void The_round_off_part_gives_the_same_tables_on_both_sides()
+    {
+        var two = Selectors.Where(k => k.Key is "rpt.study.revenue-monthly" or "rpt.study.fy-deep-dive").ToList();
+        two.Add(new("rpt.study.finance-cost", (input, p) =>
+        {
+            var r = BeyondFinance.FinanceCost(input, new AnParams { Values = new Dictionary<string, string> { ["fy"] = p.Fy! } });
+            return new ReportResult("rpt.study.finance-cost", "", new BoundParams(new Dictionary<string, string>()), r.Sections[0].Columns, r.Sections[0].Rows, new ReportAbout(DateTimeOffset.MinValue, "", "", false, false),
+                Sections: [.. r.Sections.Select(s => new ReportTable(s.Key, s.Title, s.Columns, s.Rows))]);
+        }));
+        CompareWithPrototype("fix11b-parity.json", two, _ => new AnParams(Fy: "2026-27"));
     }
 
     private static void CompareWithPrototype(string file, IEnumerable<KeyValuePair<string, Func<AnInput, AnParams, ReportResult>>> selectors, Func<string, AnParams> paramsOf)

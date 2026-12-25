@@ -10,12 +10,12 @@ const monthLabel=(m:string)=>MON_LABEL[m.slice(5)]+' '+m.slice(0,4);
 export const revenueMonthly:AnalyticsSelector=(i,p)=>{
   const fy=focusFy(i,p),rev=revenueMonths(i),fys=fyRows(i),halls=hallsByFy(i); // SF3-A2: halls are their own line (MEAS answers 1, 3); the rooms columns above do not move
   const monthly=tbl('monthly',`Monthly (${fyLabel(fy)})`,[T('month','Month'),T('data','Data'),I('bills','Bills'),M('room','Room'),M('fnb','F&B'),M('other','Other'),M('discount','Discount'),M('netBilled','Net billed'),
-    M('gst','GST'),M('billed','Total billed'),I('chargedNights','Charged nights'),M('adr','ADR'),M('received','Cash received'),P('receivedPct','Received % of billed')],
+    M('gst','GST'),M('roundOff','Round-off'),M('billed','Total billed'),I('chargedNights','Charged nights'),M('adr','ADR'),M('received','Cash received'),P('receivedPct','Received % of billed')],
     rev.filter(r=>fyOf(monthStart(r.month))===fy).map(r=>row({month:monthLabel(r.month),data:billMarker(i.bills.filter(b=>monthOf(b.date)===r.month)),bills:r.bills,room:r.room,fnb:r.fnb,other:r.other,discount:r.discount,
-      netBilled:net(r),gst:r.gst,billed:r.total,chargedNights:r.chargedNights,adr:adr(r),received:r.received,receivedPct:pct1(r.received,r.total)})));
-  const summary=tbl('fy-summary','FY summary',[T('fy','FY'),T('data','Data'),I('bills','Bills'),M('netBilled','Net billed'),M('gst','GST'),M('billed','Total billed'),I('hallBills','Halls bills'),M('hallsBilled','Halls billed'),M('billedAll','Total billed incl. halls'),I('chargedNights','Charged nights'),M('adr','ADR'),
+      netBilled:net(r),gst:r.gst,roundOff:r.roundOff,billed:r.total,chargedNights:r.chargedNights,adr:adr(r),received:r.received,receivedPct:pct1(r.received,r.total)})));
+  const summary=tbl('fy-summary','FY summary',[T('fy','FY'),T('data','Data'),I('bills','Bills'),M('netBilled','Net billed'),M('gst','GST'),M('roundOff','Round-off'),M('billed','Total billed'),I('hallBills','Halls bills'),M('hallsBilled','Halls billed'),M('billedAll','Total billed incl. halls'),I('chargedNights','Charged nights'),M('adr','ADR'),
     M('received','Cash received'),P('receivedPct','Received % of billed'),T('note','Note')],
-    fys.map(f=>{const h=halls.get(f.fy);return row({fy:fyLabel(f.fy),data:billMarker(i.bills.filter(b=>fyOf(b.date)===f.fy)),bills:f.bills,netBilled:net(f),gst:f.gst,billed:f.total,hallBills:h?.bills??0,hallsBilled:h?.total??0,billedAll:f.total+(h?.total??0),chargedNights:f.chargedNights,adr:adr(f),received:f.received,
+    fys.map(f=>{const h=halls.get(f.fy);return row({fy:fyLabel(f.fy),data:billMarker(i.bills.filter(b=>fyOf(b.date)===f.fy)),bills:f.bills,netBilled:net(f),gst:f.gst,roundOff:f.roundOff,billed:f.total,hallBills:h?.bills??0,hallsBilled:h?.total??0,billedAll:f.total+(h?.total??0),chargedNights:f.chargedNights,adr:adr(f),received:f.received,
       receivedPct:pct1(f.received,f.total),note:f.partial?'Partial year':f.normal?'':'COVID window'});}));
   const grid=tbl('fy-month-grid','FY x Month grid (total billed)',[T('fy','FY'),...FY_MONTHS.map(m=>M('m'+m,MON_LABEL[m])),M('total','Total')],
     fys.map(f=>{const c:Record<string,string|number>={fy:fyLabel(f.fy),total:f.total};for(const m of FY_MONTHS){const yr=m>='04'?fyStartYear(f.fy):fyStartYear(f.fy)+1;c['m'+m]=rev.find(r=>r.month===`${yr}-${m}`)?.total??0;}return row(c);}));
@@ -70,9 +70,9 @@ export const fyDeepDive:AnalyticsSelector=(i,p)=>{
   const fy=focusFy(i,p),prev=fyPrev(fy),fys=fyRows(i),cur=fys.find(f=>f.fy===fy),old=fys.find(f=>f.fy===prev),top=Math.max(1,Math.min(+(p.topN??10),100));
   const inFy=(d:string)=>fyOf(d)===fy;const bills=i.bills.filter(b=>inFy(b.date)),st=billStay(i);
   const pv=tbl('a-price-volume',`A Price-volume ${fyLabel(prev)} to ${fyLabel(fy)}`,[T('item','Item'),M('amount','Amount')],cur&&old?(()=>{
-    const volume=(cur.chargedNights-old.chargedNights)*adr(old),price=(adr(cur)-adr(old))*cur.chargedNights,nonRoom=(net(cur)-cur.room)-(net(old)-old.room);
+    const volume=(cur.chargedNights-old.chargedNights)*adr(old),price=(adr(cur)-adr(old))*cur.chargedNights,nonRoom=(net(cur)-cur.room)-(net(old)-old.room),roundChange=cur.roundOff-old.roundOff; // DEC-332: its own step, not part of the GST residual
     return [row({item:'Total billed, previous FY',amount:old.total}),row({item:'Volume effect (nights x old ADR)',amount:volume}),row({item:'Price effect (ADR change x new nights)',amount:price}),
-      row({item:'Non-room net change (F&B, other, discount)',amount:nonRoom}),row({item:'GST change and rounding',amount:cur.total-old.total-volume-price-nonRoom}),row({item:'Total billed, this FY',amount:cur.total},'total')];})():[]);
+      row({item:'Non-room net change (F&B, other, discount)',amount:nonRoom}),row({item:'Round-off change',amount:roundChange}),row({item:'GST change and rounding',amount:cur.total-old.total-volume-price-nonRoom-roundChange}),row({item:'Total billed, this FY',amount:cur.total},'total')];})():[]);
   const nb=tbl('b-neighbours','B Against neighbouring years',[T('fy','FY'),M('billed','Total billed'),I('nights','Room-nights'),M('adr','ADR'),P('occ','Occupancy %')],
     fys.filter(f=>Math.abs(fyStartYear(f.fy)-fyStartYear(fy))<=1).map(f=>row({fy:fyLabel(f.fy),billed:f.total,nights:f.sold,adr:adr(f),occ:pct1(f.sold,f.capacity)})));
   const seg=new Map<string,{n:number;rev:number}>();for(const b of bills){const s=st.get(b.stay);const t=s?roomType(i,s.room):'unassigned',r=seg.get(t)??{n:0,rev:0};r.n+=b.chargedNights;r.rev+=b.roomChargePaise;seg.set(t,r);}

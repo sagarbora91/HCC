@@ -6,23 +6,23 @@ import {ctxOf,fyParam,fyOf,fyStart,fyEnd,fyMonths,monthEnd,monthsBetween,prevMon
 
 export const financeCost:AnalyticsSelector=(inp,p)=>{
   const c=ctxOf(inp),fy=fyParam(c,p),ex=extrasOf(p),from=fyStart(fy),to=fyEnd(fy),bs=c.bills.filter(b=>b.fy===fy);
-  const room=sum(bs,b=>b.rev),fnb=sum(bs,b=>b.b.fnbPaise),oth=sum(bs,b=>b.b.otherPaise),disc=sum(bs,b=>b.b.discountPaise),net=room+fnb+oth-disc;
+  const room=sum(bs,b=>b.rev),fnb=sum(bs,b=>b.b.fnbPaise),oth=sum(bs,b=>b.b.otherPaise),disc=sum(bs,b=>b.b.discountPaise),net=room+fnb+oth-disc,roundOff=sum(bs,b=>b.b.roundOffPaise??0);
   const exps=(ex.expenses??[]).filter(e=>e.date>=from&&e.date<=to),cats=[...new Set(exps.map(e=>e.category))].sort(),cost=sum(exps,e=>e.amountPaise);
-  const pl:Cells[]=[['Rooms revenue',room],['Food & beverage',fnb],['Other revenue',oth],['Less discounts',-disc],['Net revenue (before GST)',net],...cats.map(k=>['Cost: '+k,sum(exps.filter(e=>e.category===k),e=>e.amountPaise)] as Cells),['Total cost recorded',cost],['Gross operating profit',net-cost]];
+  const pl:Cells[]=[['Rooms revenue',room],['Food & beverage',fnb],['Other revenue',oth],['Less discounts',-disc],['Net revenue (before GST)',net],['Round-off (not revenue)',roundOff],...cats.map(k=>['Cost: '+k,sum(exps.filter(e=>e.category===k),e=>e.amountPaise)] as Cells),['Total cost recorded',cost],['Gross operating profit',net-cost]];
   const kroom=c.bills.filter(b=>b.fy===fy),cn=sum(kroom,b=>b.cn),adr=ratio(room,cn)??0,rooms=c.roomsOn(to>c.end?c.end:to).length,fixed=Number(p.fixedPerMonth??0),vr=Number(p.variablePerRn??0);
   const avail=c.capacity(from,to),sold=c.sleptIn(from,to);
   const be:Cells[]=[[fy,adr,rooms,fixed,vr,adr>vr?pct1(fixed,(adr-vr)*rooms*30):null,pct1(sold,avail)]];
   const paid:Cells[]=cats.map(k=>{const x=exps.filter(e=>e.category===k);return [k,x.length,sum(x,e=>e.amountPaise)];});
   const rc=inp.receipts.filter(r=>r.date>=from&&r.date<=to),methods=[...new Set(rc.map(r=>r.method))].sort();
   const cash:Cells[]=[];for(const m of fyMonths(c,fy))for(const k of methods){const x=rc.filter(r=>r.date.slice(0,7)===m&&r.method===k);if(x.length)cash.push([m,k,x.length,sum(x,r=>r.amountPaise)]);}
-  const gst:Cells[]=fyMonths(c,fy).map(m=>{const x=c.bills.filter(b=>b.month===m),taxable=sum(x,b=>b.gross-b.b.discountPaise),g=sum(x,b=>b.b.gstPaise);return [m,taxable,g,pct1(g,taxable),sum(x,b=>b.b.totalPaise),sum(x,b=>b.b.paidPaise)];});
+  const gst:Cells[]=fyMonths(c,fy).map(m=>{const x=c.bills.filter(b=>b.month===m),taxable=sum(x,b=>b.gross-b.b.discountPaise),g=sum(x,b=>b.b.gstPaise);return [m,taxable,g,pct1(g,taxable),sum(x,b=>b.b.roundOffPaise??0),sum(x,b=>b.b.totalPaise),sum(x,b=>b.b.paidPaise)];});
   return finish('rpt.study.finance-cost','USALI P&L, break-even, paid-outs, cash & bank, GST by slab',p,[
     sec('pl','USALI P&L',[['line','Line','text'],['amount','Amount','money',true]],pl),
     sec('breakeven','Break-even',[['fy','FY','text'],['adr','ADR','money',true],['rooms','Rooms','int'],['fixed','Fixed cost per month (input)','money',true],['variable','Variable cost per room-night (input)','money',true],['bePct','Break-even occupancy %','pct'],['occ','Actual occupancy %','pct']],be),
     sec('paidouts','Paid-outs',[['category','Category','text'],['count','Entries','int'],['amount','Amount','money',true]],paid),
     sec('cash','Cash & Bank',[['month','Month','text'],['method','Method','text'],['receipts','Receipts','int'],['amount','Amount','money',true]],cash),
-    sec('gst','GST Reconciliation',[['month','Month','text'],['taxable','Taxable value','money',true],['gst','GST billed','money',true],['effective','Effective GST %','pct'],['billed','Total billed','money',true],['paid','Paid','money',true]],gst),
-    seriesSec('billed-by-month','bar','Total billed by month',gst.map(r=>monthLabel(String(r[0]))),gst.map(r=>r[4] as number|null),true)],c.stays.some(s=>s.legacy));
+    sec('gst','GST Reconciliation',[['month','Month','text'],['taxable','Taxable value','money',true],['gst','GST billed','money',true],['effective','Effective GST %','pct'],['roundOff','Round-off','money',true],['billed','Total billed','money',true],['paid','Paid','money',true]],gst),
+    seriesSec('billed-by-month','bar','Total billed by month',gst.map(r=>monthLabel(String(r[0]))),gst.map(r=>r[5] as number|null),true)],c.stays.some(s=>s.legacy));
 };
 
 export const corporateAccounts:AnalyticsSelector=(inp,p)=>{
