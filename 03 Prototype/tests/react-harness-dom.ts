@@ -37,6 +37,7 @@ class FNode{
   removeAttributeNS(_ns:string|null,k:string){delete this.attrs[k];}
   addEventListener(){} removeEventListener(){} focus(){} blur(){} contains(n:FNode|null):boolean{return !!n&&(n===this||this.childNodes.some(c=>c.contains(n)));}
   getRootNode(){return this.ownerDocument;}
+  querySelector():FNode|null{return null;} querySelectorAll():FNode[]{return [];} // no selector engine: the fit tab bar measures nothing here
 }
 class FDocument extends FNode{
   documentElement:FNode;body:FNode;defaultView:Record<string,unknown>;activeElement:FNode;

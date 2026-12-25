@@ -10,6 +10,7 @@ import type {Ctx} from '../src/app/context';
 
 export {MfBillRouting} from '../src/mobile/frontdesk/BillRouting';
 export {SplitBillModal} from '../src/features/folio/Split';
+export {PaperPage} from '../src/features/paper/PaperPage';
 export {HccContext,React,installDom,uninstallDom};
 export {seed,execute,can,sfFolios} from '../src/services/mock';
 
@@ -51,12 +52,12 @@ export async function mount(el:React.ReactElement):Promise<Mounted>{
 }
 
 /** A host with the mock's real command engine behind run(): it sends every command through `execute`, keeps the new state, and records what it was asked. */
-export function Host({init,uid,exec,permission,log,children}:{init:unknown;uid:string;exec:(s:unknown,uid:string,cmd:unknown)=>unknown;permission:(s:unknown,uid:string,p:string)=>boolean;log:unknown[];children:React.ReactNode}){
+export function Host({init,uid,exec,permission,log,toasts,children}:{init:unknown;uid:string;exec:(s:unknown,uid:string,cmd:unknown)=>unknown;permission:(s:unknown,uid:string,p:string)=>boolean;log:unknown[];toasts?:string[];children:React.ReactNode}){
   const [s,setS]=useState(init),[error,setError]=useState(''),[busy]=useState(false);
   const cur=useRef(s);cur.current=s;
   const ctx={s,uid,error,busy,modal:{type:'x',key:'k1'},
     permission:(p:string)=>permission(cur.current,uid,p),
     run:async(cmd:unknown)=>{log.push(cmd);try{const n=exec(cur.current,uid,cmd);cur.current=n;setS(n);setError('');return true;}catch(e){setError((e as Error).message);return false;}},
-    booking(){},open(){},closeModal(){},go(){},toast(){},setDirty(){},act:()=>null} as unknown as Ctx;
+    booking(){},open(){},closeModal(){},go(){},toast(t:string){toasts?.push(t);},setDirty(){},act:()=>null} as unknown as Ctx;
   return <HccContext.Provider value={ctx}>{children}</HccContext.Provider>;
 }

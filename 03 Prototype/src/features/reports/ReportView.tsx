@@ -103,7 +103,7 @@ export function ResultNotes({result,def}:{result:RptResult;def:RptDefinition}){
   return <div className="rpt-notes muted">
     {a.provisional&&<Pill tone="orange">Provisional · day not closed</Pill>} {a.legacy&&<Pill tone="neutral">Includes legacy data</Pill>}
     {result.removed?.length?<p>Money columns are hidden for your role.</p>:null}
-    <p>Basis: {a.dateBasis||def.dateBasis}. Run {a.runAt} by {a.user}.</p></div>;
+    <p>Basis: {(a.dateBasis||def.dateBasis).replace(/[\s.]+$/,'')}. Run {a.runAt} by {a.user}.</p></div>;
 }
 
 export function ReportView({def,phone}:{def:RptDefinition;phone?:boolean}){
