@@ -29,7 +29,7 @@ Owner approval of 25 Dec 2026: the study reports no longer count a paper bill's 
 | guest-origin-plan | no money | unchanged |
 | housekeeping-operations | no money | unchanged |
 | fnb-halls-ancillary | "Other charges", per bill and % of room counted it | left out; no column, the table has no total to agree with |
-| finance-cost | P&L "Other revenue", Net revenue, Gross operating profit; GST taxable value and effective GST % counted it | P&L: line "Round-off (not revenue)" under Net revenue; Net revenue and Gross operating profit leave it out. GST reconciliation: "Round-off" column, taxable + GST + round-off = billed. Cash & bank and the billed chart unchanged |
+| finance-cost | P&L "Other revenue", Net revenue, Gross operating profit; GST taxable value and effective GST % counted it | P&L: line "Round-off (not revenue)" below Gross operating profit; Net revenue and Gross operating profit leave it out. GST reconciliation: "Round-off" column, taxable + GST + round-off = billed. Cash & bank and the billed chart unchanged |
 | corporate-accounts | Net billed, per night, company order, win-back counted it | left out; no column. Unpaid unchanged |
 | compliance-risk | counts only | unchanged |
 | forecast-scenarios | room revenue only | unchanged |
@@ -63,7 +63,23 @@ No existing figure changed in any golden. No existing test was weakened or skipp
 ## Not run / not checked
 - Full gate, full `npm test`, the other server projects.
 - No emulator or device run.
-- The server PDF was not rendered and looked at. It gives every column an equal share of an A4 landscape page, so revenue-monthly goes from 14 to 15 columns of about 52 pt each.
+- The server PDF was not rendered in this first round (see Audit fixes).
 
 ## Questions
 None open. One choice to note: the P&L's Gross operating profit no longer includes the round-off (it is not revenue). The ledger for it is still the open CA point of DEC-332.
+
+## Audit fixes (Opus audit of `cab03104`, 25 December 2026)
+
+All five findings were checked and are right. Commits `d6e7d63e` (studies) and `3176f60c` (server PDF).
+
+1. **Server PDF, money over money.** Cause: equal columns, 7 pt, no wrap or fit. Now a table whose headers and values all fit keeps equal columns as before. Otherwise widths follow the content, headers and long texts wrap, the widest columns give way first, and a table too wide even then continues in a second block that repeats its first column. A number or date is never broken; text size is unchanged; a row that would fall off the page starts a new one. Writer widths are now the Helvetica metrics (they were an average), so right-aligned text in every PDF sits exactly on its column edge. A wrapped cell is one PDF text object, so it reads back whole. Files: `Renderers.cs`, new `PdfColumns.cs`, `MinimalPdfWriter.cs`. A rendered revenue-monthly PDF with lakh amounts and paise was looked at: one landscape page, nothing overlaps, header collisions gone.
+2. **Moved discount counted three times** (`beyond-lib.ts`): discounts are now summed signed.
+3. **Reversals left in "Other"**: both app loaders file a reversal under the kind of the line it reverses (`partOfLine`), as the server does. A credit-note line that names its charge (`adjusts`) follows it too, which is also what the server does with credit-note lines. A credit note that names nothing stays in "Other". `buildAnInput` also no longer gives a negative zero discount.
+4. **P&L**: "Round-off (not revenue)" is now below Gross operating profit, app and server.
+5. **Tests**: new assertions for year-comparison head mix, rooms-and-rates (unpaid ageing left out, since money still due carries the round-off), pricing-shape, guest-repeat-value and owner-dashboard. `fix11b-parity.json` is now compared, and written only with `FIX11B_WRITE=1`.
+
+**Goldens changed, row order only** (same rows and values, checked by script): `rpt.study.finance-cost`, `rpt.study.management-pack`, `Goldens/study-b-an.json`, `MeasStudyA/fix11b-parity.json`. No golden value changed because of findings 2 or 3: no demo data has a moved discount or a re-posted night.
+
+**New tests and proof:** app, `stream-fix11b-roundoff.mjs` (moved discount, reversed and re-posted night, reversed food, credit note that names its charge; fails with the old loaders); server, `AnalyticsInputSqlTests.FIX11B_a_moved_discount...` (same stays; the server already gave these figures); `PdfColumnsTests` (no overlap with real widths, lakh amounts with paise; 4 of its 5 fail with the old `Renderers.cs`, the fifth checks that a fitting table is unchanged).
+
+**Checks after the audit fixes:** `tsc` clean; `npm run build` done; catalogue current; near app tests 1,125 of 1,127 with only the two row-order goldens failing, then meas, golden, rpt and fix11b 541 of 541 on the regenerated ones; `dotnet build Hcc.slnx -warnaserror` 0 warnings; `Hcc.Reporting.Tests` 274/274, `Hcc.Meas.Tests` 236 + 1 = 237/237, analytics Integration classes 16/16. Not run: full gate, full `npm test`, other server projects, emulator or device. Only the revenue-monthly PDF was looked at; other PDF reports are covered by the existing tests and by the rule that a fitting table keeps its old layout.
