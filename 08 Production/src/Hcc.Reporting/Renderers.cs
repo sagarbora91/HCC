@@ -110,75 +110,98 @@ public sealed class PdfRenderer : IReportRenderer
             y = h - MinimalPdfWriter.Margin;
         }
 
-        for (var pi = 0; pi < m.Pages.Count; pi++)
+        ops.Add(new(x0, y, PdfColumns.OneLine(m.Header.Property), true, 10)); y -= 16;
+        ops.Add(new(x0, y, PdfColumns.OneLine(m.Header.Title), true, 13)); y -= 14;
+        ops.Add(new(x0, y, PdfColumns.OneLine(string.Join(" · ", m.Header.Params.Select(p => $"{p.Key}: {p.Value}"))), false, 8)); y -= 11;
+        ops.Add(new(x0, y, PdfColumns.OneLine($"Run {CellText.RunAt(m.Header.RunAt)} by {m.Header.User}{(m.Provisional ? " · PROVISIONAL (day not closed)" : "")}"), false, 8)); y -= 16;
+
+        // While every row is one line, the pages are the print model's. From the first table with a wrapped row or a second column block on,
+        // the model's cuts no longer match the heights, so the rows flow and a page ends where the paper does.
+        var flowing = false;
+        foreach (var (t, cuts, startsPage) in Whole(m))
         {
-            if (pi > 0) NextPage();
-            else
+            var avail = Charts.ChartBlocks.TableRight(t, x0, x1) - x0;
+            var laid = PdfColumns.Blocks(t, avail).Select(block =>
             {
-                ops.Add(new(x0, y, m.Header.Property, true, 10)); y -= 16;
-                ops.Add(new(x0, y, m.Header.Title, true, 13)); y -= 14;
-                ops.Add(new(x0, y, string.Join(" · ", m.Header.Params.Select(p => $"{p.Key}: {p.Value}")), false, 8)); y -= 11;
-                ops.Add(new(x0, y, $"Run {CellText.RunAt(m.Header.RunAt)} by {m.Header.User}{(m.Provisional ? " · PROVISIONAL (day not closed)" : "")}", false, 8)); y -= 16;
+                var cols = block.Select(s => (Slot: s, Col: t.Columns[s.Index], Num: PdfColumns.IsNumber(t.Columns[s.Index]))).ToList();
+                var rows = t.Rows.Select(r => cols.Select(c =>
+                {
+                    var text = PdfColumns.OneLine(CellText.Of(c.Col, r.Cells.GetValueOrDefault(c.Col.Key)));
+                    return text.Length == 0 ? [] : c.Num ? [text] : PdfColumns.Wrap(text, c.Slot.Width - 2, r.Kind != ReportRowKind.Row);
+                }).ToList()).ToList();
+                var heights = rows.Select(r => 11.0 + MinimalPdfWriter.Leading * (r.Select(c => c.Count).Append(1).Max() - 1)).ToList();
+                var head = cols.Select(c => PdfColumns.Wrap(c.Col.Label, c.Slot.Width - 2, true)).ToList();
+                return (Cols: cols, Rows: rows, Heights: heights, Head: head, HeadLines: head.Select(l => l.Count).Append(1).Max());
+            }).ToList();
+            flowing |= laid.Count > 1 || laid.Any(b => b.Heights.Any(v => v > 11));
+            if (!flowing && startsPage) NextPage();
+
+            // room for a column header of this many lines and the first row under it
+            bool Fits(double top, int headLines, double rowHeight) => top - (MinimalPdfWriter.Leading * (headLines - 1) + 13) - (rowHeight - 11) >= MinimalPdfWriter.Margin;
+            if (t.Title is { } title)
+            {
+                if (!Fits(y - 13, laid[0].HeadLines, laid[0].Heights.Count > 0 ? laid[0].Heights[0] : 11)) NextPage(); // never a title alone at the foot
+                ops.Add(new(x0, y, PdfColumns.OneLine(title), true, 10)); y -= 13;
             }
 
-            foreach (var t in m.Pages[pi].Tables)
+            for (var b = 0; b < laid.Count; b++)
             {
-                var avail = Charts.ChartBlocks.TableRight(t, x0, x1) - x0;
-                var blocks = PdfColumns.Blocks(t, avail);
-                if (t.Title is { } title)
-                {
-                    if (y < MinimalPdfWriter.Margin + 60) NextPage();
-                    ops.Add(new(x0, y, title, true, 10)); y -= 13;
-                }
+                var (cols, rows, heights, head, headLines) = laid[b];
+                double X(PdfColumns.Slot s, bool num) => num ? x0 + s.Left + s.Width - 2 : x0 + s.Left;
+                // a chart is drawn one mark per row at a fixed step, so the rows of a chart table share one height
+                if (avail < x1 - x0 && heights.Count > 0) heights = heights.Select(_ => heights.Max()).ToList();
 
-                foreach (var block in blocks)
+                var next = 0;
+                do
                 {
-                    var cols = block.Select(s => (Slot: s, Col: t.Columns[s.Index], Num: PdfColumns.IsNumber(t.Columns[s.Index]))).ToList();
-                    double X(PdfColumns.Slot s, bool num) => num ? x0 + s.Left + s.Width - 2 : x0 + s.Left;
-                    var rows = t.Rows.Select(r => cols.Select(c =>
-                    {
-                        var text = CellText.Of(c.Col, r.Cells.GetValueOrDefault(c.Col.Key));
-                        return text.Length == 0 ? [] : c.Num ? [text] : PdfColumns.Wrap(text, c.Slot.Width - 2, r.Kind != ReportRowKind.Row);
-                    }).ToList()).ToList();
-                    var heights = rows.Select(r => 11.0 + MinimalPdfWriter.Leading * (Math.Max(1, r.Max(c => c.Count)) - 1)).ToList();
-                    // a chart is drawn one mark per row at a fixed step, so the rows of a chart table share one height
-                    if (avail < x1 - x0 && heights.Count > 0) heights = heights.Select(_ => heights.Max()).ToList();
-                    var head = cols.Select(c => PdfColumns.Wrap(c.Col.Label, c.Slot.Width - 2, true)).ToList();
-                    var headLines = head.Count == 0 ? 1 : head.Max(l => l.Count);
+                    if (next < rows.Count && !Fits(y, headLines, heights[next])) NextPage();
+                    for (var i = 0; i < cols.Count; i++)
+                        ops.Add(new(X(cols[i].Slot, cols[i].Num), y, string.Join('\n', head[i]), true, 7, 0, cols[i].Num));
+                    y -= MinimalPdfWriter.Leading * (headLines - 1) + 3; ops.Add(new(x0, y, null, RuleTo: x1)); y -= 10;
 
-                    var next = 0;
-                    do
+                    var end = next;
+                    for (var yy = y; end < rows.Count && (end == next || (yy - (heights[end] - 11) >= MinimalPdfWriter.Margin && (flowing || !cuts.Contains(end)))); end++) yy -= heights[end];
+                    if (end > next && b == 0) // F12-STUDY-PACK hook: a chart table draws its chart in the right half, once
+                        ops.AddRange(Charts.ChartBlocks.PdfOps(t with { Rows = t.Rows.Skip(next).Take(end - next).ToList() }, x0, x1, y, heights[next]));
+                    for (; next < end; next++)
                     {
-                        var headHeight = MinimalPdfWriter.Leading * (headLines - 1) + 13;
-                        if (next < rows.Count && y - headHeight - (heights[next] - 11) < MinimalPdfWriter.Margin) NextPage();
                         for (var i = 0; i < cols.Count; i++)
-                            ops.Add(new(X(cols[i].Slot, cols[i].Num), y, string.Join('\n', head[i]), true, 7, 0, cols[i].Num));
-                        y -= MinimalPdfWriter.Leading * (headLines - 1) + 3; ops.Add(new(x0, y, null, RuleTo: x1)); y -= 10;
-
-                        var end = next;
-                        for (var yy = y; end < rows.Count && (end == next || yy - (heights[end] - 11) >= MinimalPdfWriter.Margin); end++) yy -= heights[end];
-                        if (end > next) // F12-STUDY-PACK hook: a chart table draws its chart in the right half
-                            ops.AddRange(Charts.ChartBlocks.PdfOps(t with { Rows = t.Rows.Skip(next).Take(end - next).ToList() }, x0, x1, y, heights[next]));
-                        for (; next < end; next++)
-                        {
-                            for (var i = 0; i < cols.Count; i++)
-                                if (rows[next][i].Count > 0)
-                                    ops.Add(new(X(cols[i].Slot, cols[i].Num), y, string.Join('\n', rows[next][i]), t.Rows[next].Kind != ReportRowKind.Row, 7, 0, cols[i].Num));
-                            y -= heights[next];
-                        }
-
-                        if (next < rows.Count) NextPage();
+                            if (rows[next][i].Count > 0)
+                                ops.Add(new(X(cols[i].Slot, cols[i].Num), y, string.Join('\n', rows[next][i]), t.Rows[next].Kind != ReportRowKind.Row, 7, 0, cols[i].Num));
+                        y -= heights[next];
                     }
-                    while (next < rows.Count);
 
-                    y -= 8;
+                    if (next < rows.Count) NextPage();
                 }
+                while (next < rows.Count);
+
+                y -= 8;
             }
         }
 
         pages.Add(ops);
-        for (var i = 0; i < pages.Count; i++) pages[i].Add(new(x0, MinimalPdfWriter.Margin - 12, $"{m.Basis} · Page {i + 1} of {pages.Count}", false, 7));
+        for (var i = 0; i < pages.Count; i++) pages[i].Add(new(x0, MinimalPdfWriter.Margin - 12, PdfColumns.OneLine($"{m.Basis} · Page {i + 1} of {pages.Count}"), false, 7));
         return pages;
+    }
+
+    /// <summary>The model's tables with their cut pieces joined again: the whole table, the row numbers at which the model starts a new page,
+    /// and whether the table itself starts one.</summary>
+    private static List<(PrintTable Table, HashSet<int> Cuts, bool StartsPage)> Whole(PrintModel m)
+    {
+        var tables = new List<(PrintTable Table, HashSet<int> Cuts, bool StartsPage)>();
+        for (var pi = 0; pi < m.Pages.Count; pi++)
+        {
+            for (var ti = 0; ti < m.Pages[pi].Tables.Count; ti++)
+            {
+                var t = m.Pages[pi].Tables[ti];
+                if (!t.Continued || tables.Count == 0) { tables.Add((t, [], pi > 0 && ti == 0)); continue; }
+                var (whole, cuts, starts) = tables[^1];
+                cuts.Add(whole.Rows.Count);
+                tables[^1] = (whole with { Rows = [.. whole.Rows, .. t.Rows] }, cuts, starts);
+            }
+        }
+
+        return tables;
     }
 
     public RenderedFile Render(ReportResult result, RenderContext context)

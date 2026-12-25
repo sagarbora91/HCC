@@ -12,6 +12,9 @@ internal static class PdfColumns
 
     private const double Size = 7, Gap = 4, WordCap = 160, TextCap = 260;
 
+    /// <summary>A text on one line: a line break typed into a cell, header or title becomes a space (only the wrapping here makes new lines).</summary>
+    public static string OneLine(string text) => text.ReplaceLineEndings(" ");
+
     public static bool IsNumber(ReportColumn c) => c.Type is ReportColumnType.Money or ReportColumnType.Int or ReportColumnType.Percent;
 
     /// <summary>The column blocks of a table in <paramref name="avail"/> points: one block unless even the narrowest widths do not fit.</summary>
@@ -26,11 +29,12 @@ internal static class PdfColumns
         for (var i = 0; i < n; i++)
         {
             var c = t.Columns[i];
-            var head = MinimalPdfWriter.Width(c.Label, Size, true);
-            double word = Words(c.Label, true), full = 0;
+            var label = OneLine(c.Label);
+            var head = MinimalPdfWriter.Width(label, Size, true);
+            double word = Words(label, true), full = 0;
             foreach (var r in t.Rows)
             {
-                var text = CellText.Of(c, r.Cells.GetValueOrDefault(c.Key));
+                var text = OneLine(CellText.Of(c, r.Cells.GetValueOrDefault(c.Key)));
                 if (text.Length == 0) continue;
                 var bold = r.Kind != ReportRowKind.Row;
                 var w = MinimalPdfWriter.Width(text, Size, bold);
@@ -94,10 +98,11 @@ internal static class PdfColumns
     /// A line broken at a space keeps it, so the lines put together are the text again.</summary>
     public static IReadOnlyList<string> Wrap(string text, double width, bool bold)
     {
+        text = OneLine(text);
         if (MinimalPdfWriter.Width(text, Size, bold) <= width) return [text];
         var lines = new List<string>();
         var line = "";
-        foreach (var word in text.ReplaceLineEndings(" ").Split(' '))
+        foreach (var word in text.Split(' '))
         {
             var joined = line.Length == 0 ? word : line + " " + word;
             if (MinimalPdfWriter.Width(joined, Size, bold) <= width) { line = joined; continue; }
