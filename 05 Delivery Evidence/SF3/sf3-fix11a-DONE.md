@@ -47,9 +47,21 @@ The demo block GB-1 has two members with no account of their own, ₹2,000 paid 
 - My own earlier `stream-dec336.mjs` case "billed to the block company counts whole (₹1,180)" was wrong by the server's figure; it now asserts ₹5,900 − ₹2,000 = ₹3,900.
 
 ## Tests and checks
-New: `03 Prototype/tests/stream-dec336.mjs` (6), `Hcc.Integration.Tests/Dec336StayRiseTests.cs` (4), `Hcc.Groups.Tests/Kernel/GstOncePerCheckTests.cs`. All 6 app tests fail against the `3f0ff5e8` app source.
+New: `03 Prototype/tests/stream-dec336.mjs` (10), `Hcc.Integration.Tests/Dec336StayRiseTests.cs` (4), `Hcc.Groups.Tests/Kernel/GstOncePerCheckTests.cs`, `Hcc.Groups.Tests/Sql/GroupExposureParitySqlTests.cs` (9 cases). The first 6 app tests fail against the `3f0ff5e8` app source; the audit's 4 tests and the corrected ₹3,900 case fail against `b1479eca`.
 
-RESULTS_PLACEHOLDER
+| Check | Result |
+|---|---|
+| `dotnet build Hcc.slnx -warnaserror` | 0 warnings, 0 errors |
+| `Hcc.Groups.Tests` (with the parity cases) | 93 / 93 |
+| `Hcc.Stays.Tests` | 116 / 116 |
+| `Hcc.Billing.Tests` | 182 / 182 |
+| `Hcc.Catalogue.Tests` | 16 / 16 |
+| `Hcc.Integration.Tests` (Dec33x, Fix9, Fix10, Sf2b, Sf3, F8 classes) | 141 / 141 |
+| `npx tsc --noEmit` | clean |
+| Prototype tests near the change (dec336, company credit, groups, guest, channel, split folio, desk and others) | 427 / 427 |
+| `npm run build` | built |
+
+Stays, Billing, Catalogue and Integration ran on the server code of `e0adf077`; the server source has not changed since. The full prototype suite ran once before the audit fixes: its only failures were the five old assertions listed above, then corrected.
 
 ## Not run
 - The full gate (the orchestrator runs it).
