@@ -10,9 +10,9 @@ public static class BeyondFinance
         var c = new Ctx(inp); var fy = c.FyParam(p); var ex = p.Extras; var from = FyStart(fy); var to = FyEnd(fy); var bs = c.Bills.Where(b => b.Fy == fy).ToList();
         var room = bs.Sum(b => b.Rev); var fnb = bs.Sum(b => b.B.FnbPaise); var oth = bs.Sum(b => b.B.OtherPaise); var disc = bs.Sum(b => b.B.DiscountPaise); var net = room + fnb + oth - disc; var roundOff = bs.Sum(b => b.B.RoundOffPaise);
         var exps = ex.Expenses.Where(e => Le(from, e.Date) && Le(e.Date, to)).ToList(); var cats = exps.Select(e => e.Category).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList(); var cost = exps.Sum(e => e.AmountPaise);
-        var pl = new List<object> { R("Rooms revenue", room), R("Food & beverage", fnb), R("Other revenue", oth), R("Less discounts", -disc), R("Net revenue (before GST)", net), R("Round-off (not revenue)", roundOff) };
+        var pl = new List<object> { R("Rooms revenue", room), R("Food & beverage", fnb), R("Other revenue", oth), R("Less discounts", -disc), R("Net revenue (before GST)", net) };
         foreach (var k in cats) pl.Add(R("Cost: " + k, exps.Where(e => e.Category == k).Sum(e => e.AmountPaise)));
-        pl.Add(R("Total cost recorded", cost)); pl.Add(R("Gross operating profit", net - cost));
+        pl.Add(R("Total cost recorded", cost)); pl.Add(R("Gross operating profit", net - cost)); pl.Add(R("Round-off (not revenue)", roundOff));
         var cn = c.Bills.Where(b => b.Fy == fy).Sum(b => b.Cn); var adr = Ratio(room, cn) ?? 0; var rooms = c.RoomsOn(Lt(c.End, to) ? c.End : to).Count; var fixedC = p.Num("fixedPerMonth", 0); var vr = p.Num("variablePerRn", 0);
         var avail = c.Capacity(from, to); var sold = c.SleptIn(from, to);
         var be = new List<object> { R(fy, adr, (long)rooms, (long)fixedC, (long)vr, adr > vr ? Pct1(fixedC, (adr - vr) * rooms * 30.0) : null, Pct1(sold, avail)) };

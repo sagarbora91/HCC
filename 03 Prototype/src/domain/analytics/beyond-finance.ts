@@ -8,7 +8,7 @@ export const financeCost:AnalyticsSelector=(inp,p)=>{
   const c=ctxOf(inp),fy=fyParam(c,p),ex=extrasOf(p),from=fyStart(fy),to=fyEnd(fy),bs=c.bills.filter(b=>b.fy===fy);
   const room=sum(bs,b=>b.rev),fnb=sum(bs,b=>b.b.fnbPaise),oth=sum(bs,b=>b.b.otherPaise),disc=sum(bs,b=>b.b.discountPaise),net=room+fnb+oth-disc,roundOff=sum(bs,b=>b.b.roundOffPaise??0);
   const exps=(ex.expenses??[]).filter(e=>e.date>=from&&e.date<=to),cats=[...new Set(exps.map(e=>e.category))].sort(),cost=sum(exps,e=>e.amountPaise);
-  const pl:Cells[]=[['Rooms revenue',room],['Food & beverage',fnb],['Other revenue',oth],['Less discounts',-disc],['Net revenue (before GST)',net],['Round-off (not revenue)',roundOff],...cats.map(k=>['Cost: '+k,sum(exps.filter(e=>e.category===k),e=>e.amountPaise)] as Cells),['Total cost recorded',cost],['Gross operating profit',net-cost]];
+  const pl:Cells[]=[['Rooms revenue',room],['Food & beverage',fnb],['Other revenue',oth],['Less discounts',-disc],['Net revenue (before GST)',net],...cats.map(k=>['Cost: '+k,sum(exps.filter(e=>e.category===k),e=>e.amountPaise)] as Cells),['Total cost recorded',cost],['Gross operating profit',net-cost],['Round-off (not revenue)',roundOff]];
   const kroom=c.bills.filter(b=>b.fy===fy),cn=sum(kroom,b=>b.cn),adr=ratio(room,cn)??0,rooms=c.roomsOn(to>c.end?c.end:to).length,fixed=Number(p.fixedPerMonth??0),vr=Number(p.variablePerRn??0);
   const avail=c.capacity(from,to),sold=c.sleptIn(from,to);
   const be:Cells[]=[[fy,adr,rooms,fixed,vr,adr>vr?pct1(fixed,(adr-vr)*rooms*30):null,pct1(sold,avail)]];

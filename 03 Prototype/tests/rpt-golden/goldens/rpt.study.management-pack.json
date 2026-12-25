@@ -1204,10 +1204,10 @@
       ["row","Other revenue",0],
       ["row","Less discounts",0],
       ["row","Net revenue (before GST)",1950000],
-      ["row","Round-off (not revenue)",0],
       ["row","Cost: Laundry",180000],
       ["row","Total cost recorded",180000],
-      ["row","Gross operating profit",1770000]
+      ["row","Gross operating profit",1770000],
+      ["row","Round-off (not revenue)",0]
      ]
     },
     {

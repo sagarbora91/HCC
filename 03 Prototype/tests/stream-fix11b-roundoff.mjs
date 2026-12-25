@@ -1,10 +1,10 @@
 // FIX11B (DEC-332): the study reports keep the paper bill's round-off apart from "Other". Fictional data, money in integer paise.
-// Also writes the parity input and expected tables read by the server test (Hcc.Reporting.Tests/MeasStudyA/fix11b-parity.json).
+// Also compares the parity input and expected tables with the committed file the server test reads (Hcc.Reporting.Tests/MeasStudyA/fix11b-parity.json); set FIX11B_WRITE=1 to regenerate it.
 // The four stays below are the same as AnalyticsInputSqlTests' FIX11B property, so app and server loaders are pinned to the same figures.
 import {build} from 'esbuild';
-import {writeFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 await build({stdin:{contents:`export * from '../src/services/mock/index';export {buildAnInput} from '../src/domain/analytics/legacy-input';export {anInputFromState} from '../src/domain/analytics/beyond-lib';
-export {revenueMonthly,fyDeepDive} from '../src/domain/analytics/legacy-revenue';export {financeCost,corporateAccounts} from '../src/domain/analytics/beyond-finance';
+export {revenueMonthly,fyDeepDive,yearComparison} from '../src/domain/analytics/legacy-revenue';export {roomsAndRates} from '../src/domain/analytics/legacy-occupancy';export {pricingShape} from '../src/domain/analytics/beyond-revenue';export {financeCost,corporateAccounts,ownerDashboard} from '../src/domain/analytics/beyond-finance';
 export {guestRepeatValue} from '../src/domain/analytics/beyond-guest';export {fnbHallsAncillary} from '../src/domain/analytics/beyond-ops';export {rptTables} from '../src/domain/reports/tables';`,
   resolveDir:process.cwd()+'/tests',loader:'ts'},bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/fix11b.mjs',logLevel:'error'});
 const M=await import('./.generated/fix11b.mjs');
@@ -33,6 +33,23 @@ export function register({test,assert}){
       for(const [id,w] of Object.entries(WANT)){const b=i.bills.find(x=>x.stay===id);
         assert.deepEqual({other:b.otherPaise,ro:b.roundOffPaise??0,total:b.totalPaise},w,id);
         assert.equal(b.totalPaise,b.roomChargePaise+b.fnbPaise+b.otherPaise-b.discountPaise+b.gstPaise+(b.roundOffPaise??0),id+' parts add to the total');}
+    }
+  });
+
+  // audit: the app twins of AnalyticsInputSqlTests' MOVED and REDO stays, plus a credit-note line that names its charge (the server files it under that charge's kind)
+  test(T+'both loaders: a moved discount counts once; a reversal counts under the kind of the line it reverses',()=>{
+    const s=state(),base=s.bookings[0];
+    const L=(id,amount,kind,extra={})=>({id,label:'Line',amount,date:'2026-09-02',kind,taxBps:500,...extra});
+    const cases={
+      MOVED:{lines:[room('MOVED'),L('m1',-1000,'discount'),L('m2',1000,'discount',{reversalOf:'m1',movedTo:'B'}),L('m3',-1000,'discount',{movedFrom:'A'})],want:{room:100000,fnb:0,other:0,disc:1000,total:103950,nights:1}},
+      REDO:{lines:[room('REDO'),L('n1',-100000,'adjustment',{reversalOf:'REDO-room'}),L('n2',80000,'room')],want:{room:80000,fnb:0,other:0,disc:0,total:84000,nights:1}},
+      FOOD:{lines:[room('FOOD'),L('f1',20000,'food'),L('f2',-20000,'adjustment',{reversalOf:'f1'})],want:{room:100000,fnb:0,other:0,disc:0,total:105000,nights:1}},
+      CRN:{lines:[room('CRN'),L('c1',-10000,'adjustment',{adjusts:'CRN-room'})],want:{room:90000,fnb:0,other:0,disc:0,total:94500,nights:1}}};
+    s.bookings=Object.entries(cases).map(([id,c],i)=>({...structuredClone(base),id,room:s.rooms[i].id,lines:structuredClone(c.lines)}));
+    for(const load of [x=>M.buildAnInput(x,undefined),M.anInputFromState]){
+      const i=load(s);
+      for(const [id,{want}] of Object.entries(cases)){const b=i.bills.find(x=>x.stay===id);
+        assert.deepEqual({room:b.roomChargePaise,fnb:b.fnbPaise,other:b.otherPaise,disc:b.discountPaise,total:b.totalPaise,nights:b.chargedNights},want,id);}
     }
   });
 
@@ -65,13 +82,33 @@ export function register({test,assert}){
     bills:[bill('P1','2025-06-02',100000,500,-45),bill('P2','2025-07-02',120000,0,10),bill('C1','2026-06-02',140000,40,50),bill('C2','2026-07-02',160000,0,-30),bill('C3','2026-07-06',180000,0,0)],
     receipts:[],asOf:'2026-10-24',legacyUntil:'2026-10-30',covidWindow:{from:'2020-03-01',to:'2021-03-31'}});
 
-  test(T+'the price-volume bridge has a Round-off step and adds up; writes the parity file for the server twin',()=>{
+  // two financial years, a repeat guest and a discount on every bill; round-offs far larger than real ones, so any table that let one in would change
+  const ratioInput=roundOff=>{const i=parityInput();
+    i.stays.find(s=>s.id==='C1').guestKey='gP1';
+    i.bills=i.bills.map(b=>({...b,discountPaise:1000,roundOffPaise:roundOff,totalPaise:b.roomChargePaise+b.otherPaise-1000+b.gstPaise+roundOff}));return i;};
+  test(T+'year-comparison head mix, rooms and rates, pricing shape, repeat-guest value and the owner dashboard discount % do not move with the round-off',()=>{
+    const RO=50000,a=ratioInput(RO),z=ratioInput(0),cells=(r,k)=>sec(r,k).rows.map(x=>x.cells),p={fy:'2026-27'};
+    const same=(f,keys)=>{for(const k of keys){const w=cells(f(z,p),k);assert.ok(w.length,k+' has rows');assert.deepEqual(cells(f(a,p),k),w,k);}};
+    same(M.yearComparison,['head-mix']);
+    same(M.roomsAndRates,M.roomsAndRates(z,p).sections.map(s=>s.key).filter(k=>k!=='unpaid-ageing'&&sec(M.roomsAndRates(z,p),k).rows.length)); // money still due is billed money: it carries the round-off
+    same(M.pricingShape,['los','segment','ladder']);
+    same(M.guestRepeatValue,['repeat','frequency']);
+    const mix=cells(M.yearComparison(a,p),'head-mix').find(c=>String(c.fy).includes('26-27'));assert.equal(mix.discount,0.6,'3 x 1,000 on 480,040 gross of 3 bills');
+    const rep=cells(M.guestRepeatValue(a,p),'repeat').find(c=>String(c.fy).includes('26-27'));assert.equal(rep.repeatNet,139040,'net billed of the repeat guest has no round-off');
+    const dash=x=>cells(M.ownerDashboard(x,{}),'dashboard');
+    assert.deepEqual(dash(a).map(c=>[c.month,c.adr,c.revpar,c.roomRev,c.discPct,c.otaShare]),dash(z).map(c=>[c.month,c.adr,c.revpar,c.roomRev,c.discPct,c.otaShare]));
+    const june=dash(a).find(c=>c.month==='2026-06');assert.equal(june.discPct,0.7);assert.equal(june.billed,dash(z).find(c=>c.month==='2026-06').billed+RO,'total billed does carry it');
+  });
+
+  test(T+'the price-volume bridge has a Round-off step and adds up; agrees with the committed parity file of the server twin',()=>{
     const inp=parityInput(),params={fy:'2026-27'};
     const pv=sec(M.fyDeepDive(inp,params),'a-price-volume').rows.map(r=>r.cells);
     assert.equal(pv.find(c=>c.item==='Round-off change').amount,(50-30)-(-45+10));
     assert.equal(pv.slice(0,-1).reduce((a,c)=>a+c.amount,0),pv.at(-1).amount);
     const fn={'rpt.study.revenue-monthly':M.revenueMonthly,'rpt.study.fy-deep-dive':M.fyDeepDive,'rpt.study.finance-cost':M.financeCost};
     const expected=Object.fromEntries(Object.entries(fn).map(([id,f])=>[id,f(inp,params).sections.map(s=>({key:s.key,columns:s.columns.map(c=>c.key),rows:s.rows.map(x=>({kind:x.kind,cells:x.cells}))}))]));
-    writeFileSync(new URL('../../08 Production/tests/Hcc.Reporting.Tests/MeasStudyA/fix11b-parity.json',import.meta.url),JSON.stringify({params,input:inp,expected})+'\n');
+    const file=new URL('../../08 Production/tests/Hcc.Reporting.Tests/MeasStudyA/fix11b-parity.json',import.meta.url),now=JSON.stringify({params,input:inp,expected})+'\n';
+    if(process.env.FIX11B_WRITE==='1')writeFileSync(file,now);
+    assert.deepEqual(JSON.parse(now),JSON.parse(readFileSync(file,'utf8')),'regenerate with FIX11B_WRITE=1 only for an intended change');
   });
 }

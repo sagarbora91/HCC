@@ -15254,13 +15254,6 @@
       {
        "kind": "row",
        "cells": {
-        "line": "Round-off (not revenue)",
-        "amount": 0
-       }
-      },
-      {
-       "kind": "row",
-       "cells": {
         "line": "Cost: Repairs",
         "amount": 90000
        }
@@ -15284,6 +15277,13 @@
        "cells": {
         "line": "Gross operating profit",
         "amount": 108910000
+       }
+      },
+      {
+       "kind": "row",
+       "cells": {
+        "line": "Round-off (not revenue)",
+        "amount": 0
        }
       }
      ]

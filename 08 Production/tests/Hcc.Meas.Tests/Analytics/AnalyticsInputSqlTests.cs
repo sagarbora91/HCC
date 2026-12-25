@@ -127,6 +127,22 @@ public sealed class AnalyticsInputSqlFixture : IAsyncLifetime
             }
         }
 
+        // FIX11B audit: on the same property, a discount moved to another folio and a night reversed and re-posted at a lower rate (the app twins are in stream-fix11b-roundoff.mjs).
+        foreach (var (no, lines) in new (string, (string Kind, int Amount, int Tax, int? Reverses)[])[]
+                 { ("MOVED", [("discount", -1000, -50, null), ("correction", 1000, 50, 1), ("discount", -1000, -50, null)]), ("REDO", [("correction", -100000, -5000, 0), ("room", 80000, 4000, null)]) })
+        {
+            var room = await IdAsync($"INSERT inv.room(property_id, room_no, room_type_id) OUTPUT INSERTED.room_id VALUES ({O}, '{oroom++}', {odlx});");
+            var res = await IdAsync($"INSERT inv.reservation(property_id, public_no, guest_name, arrival, departure, status, room_id, room_type_id, adults, children, nightly_rate_paise) OUTPUT INSERTED.reservation_id VALUES ({O}, '{no}', N'Guest {no}', '2026-11-01', '2026-11-02', 'Departed', {room}, {odlx}, 1, 0, 100000);");
+            var folio = await IdAsync($"INSERT bill.folio(reservation_id) OUTPUT INSERTED.folio_id VALUES ({res});");
+            var ids = new List<long> { await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise) OUTPUT INSERTED.charge_id VALUES ({folio}, 'room', '2026-11-01', N'Room night', 100000, 500, 5000);") };
+            foreach (var l in lines)   // Reverses = the position of the reversed line among this stay's lines (0 = the room night)
+            {
+                var target = l.Reverses is int at ? ids[at].ToString(CultureInfo.InvariantCulture) : "NULL";
+                ids.Add(await IdAsync($"INSERT bill.charge(folio_id, kind, service_date, label, amount_paise, tax_bps, tax_paise, reverses_charge_id) OUTPUT INSERTED.charge_id VALUES ({folio}, '{l.Kind}', '2026-11-02', N'Line', {l.Amount}, 500, {l.Tax}, {target});"));
+                if (l.Reverses is not null) await Db.ExecAsync($"UPDATE bill.charge SET reversed_by_charge_id = {ids[^1]} WHERE charge_id = {target};");
+            }
+        }
+
         // TN1: a property of its own whose invoice was credited: 2 room nights at Rs 3,000 + one meal at Rs 1,000, then a credit note of Rs 1,000 on a night and Rs 200 on the meal, and a bill
         // correction's replacement line for the night (Rs 500 more). As production writes them (FolioInvoiceSource.PostCreditAsync / BillCorrectionService): kind 'correction', NO reverses_charge_id,
         // the GST category of the credited line in tax.charge_gst.
@@ -306,6 +322,17 @@ public sealed class AnalyticsInputSqlTests(AnalyticsInputSqlFixture f) : IClassF
             var b = Assert.Single(inp.Bills, x => x.Stay == stay);
             Assert.Equal((stay, other, roundOff, total), (b.Stay, b.OtherPaise, b.RoundOffPaise, b.TotalPaise));
             Assert.Equal(b.TotalPaise, b.RoomChargePaise + b.FnbPaise + b.OtherPaise - b.DiscountPaise + b.GstPaise + b.RoundOffPaise);
+        }
+    }
+
+    [Fact]
+    public async Task FIX11B_a_moved_discount_counts_once_and_a_reversal_counts_under_the_line_it_reverses()
+    {
+        var inp = await new SqlAnalyticsInputSource(f.Db.Platform).LoadAsync(f.O, new DateOnly(2026, 12, 31), Ct);
+        foreach (var (stay, room, other, discount, total, nights) in new[] { ("MOVED", 100000L, 0L, 1000L, 103950L, 1), ("REDO", 80000L, 0L, 0L, 84000L, 1) })
+        {
+            var b = Assert.Single(inp.Bills, x => x.Stay == stay);
+            Assert.Equal((stay, room, other, discount, total, nights), (b.Stay, b.RoomChargePaise, b.OtherPaise, b.DiscountPaise, b.TotalPaise, b.ChargedNights));
         }
     }
 
