@@ -37,7 +37,7 @@ import {pcDecide} from './payment-correction'; // SF3-B1
 import {csDecide} from './comp-stay'; // SF3-C1
 import {CS_KIND} from '../../../domain/streams/comp-stay'; // SF3-C1
 import {PC_KIND,pcMethodOf} from '../../../domain/streams/payment-correction'; // SF3-B1
-import {grpCompany,sfFolioExposure} from '../../../domain/streams/groups';
+import {grpCompany} from '../../../domain/streams/groups';
 import {adminLimitFor} from '../../../domain/streams/admin';
 /** The folio a command names (`cmd.folio`), else `fallback`; refused SF_FOLIO_UNKNOWN when it is not an open folio of the stay. */
 function cmdFolio(k:Kit,x:Booking,fallback:string=SF_PRIMARY):string{
@@ -62,7 +62,8 @@ function sfCompanyCreditCheck(k:Kit,x:Booking,folio:string,amount:number){
   if(!f)sfFail('VALIDATION','SF_COMPANY_FOLIO','Company credit goes on the company folio only.');
   const c=grpCompany(k.s,f!.payer.ref);
   if(!c)k.fail('INVALID_TRANSITION','The company account of this folio no longer exists.');
-  const refusal=grpCreditRefusal(c!,Math.max(0,grpExposure(k.s,c!)-sfFolioExposure(k.s,x,folio)),amount,'split folio');
+  // N1 (lane A re-check): `used` leaves out exactly what the company's figure holds for this stay (as the server's CreditAsync). For folio A of a block member that is the room only, not the folio's room + extras - paid
+  const refusal=grpCreditRefusal(c!,Math.max(0,grpExposure(k.s,c!)-sfStayExposureFor(k.s,x,c!.id)),amount,'split folio');
   if(refusal)k.fail('INVALID_TRANSITION',refusal);
 }
 // F8-SF-DOMAIN end
