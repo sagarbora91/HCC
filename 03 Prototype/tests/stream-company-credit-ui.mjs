@@ -27,12 +27,13 @@ export function render(name:string,props:any,s:any,uid:string,mobile=false){
   const bk=(s,id)=>s.bookings.find(b=>b.id===id);
 
   test('[CREDIT-UI] checkout panel (desktop + phone): credit line, the refusal word for word and the request button disabled',()=>{
-    const s=M.execute(M.seed(),'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:6635000});
+    // DEC-336: GB-1 members with no account of their own count their whole room (₹6,300 each) on the block company, not less the guest's ₹2,000: ₹74,600 used, was ₹70,600.
+    const s=M.execute(M.seed(),'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:6835000});
     for(const mobile of [false,true]){
       const h=render('CompanyCreditPanel',{b:bk(s,'HCC-1044'),mobile},s,'reception',mobile),t=text(h);
       assert.match(t,/Company credit · Deccan Pharma Distributors \(fictional\)/);
-      assert.match(t,/Credit ₹70,600 used of ₹66,350 · ₹0 left\./);
-      assert.match(t,/Credit limit exceeded for Deccan Pharma Distributors \(fictional\): limit ₹66,350, already used by other business ₹66,300, headroom ₹50; this stay on company credit needs ₹100\./);
+      assert.match(t,/Credit ₹74,600 used of ₹68,350 · ₹0 left\./);
+      assert.match(t,/Credit limit exceeded for Deccan Pharma Distributors \(fictional\): limit ₹68,350, already used by other business ₹68,300, headroom ₹50; this stay on company credit needs ₹100\./);
       assert.match(h,/<button[^>]*disabled=""[^>]*>Request company credit for ₹100<\/button>/);
     }
     const ok=text(render('CompanyCreditPanel',{b:bk(M.seed(),'HCC-1044')},M.seed(),'reception'));
@@ -57,7 +58,7 @@ export function render(name:string,props:any,s:any,uid:string,mobile=false){
     assert.match(text(render('CompanyPaymentModal',{id:'CO-3'},s,'cashier')),/owes nothing on company credit/);
     assert.match(text(render('LimitModal',{id:'CO-2'},s,'manager')),/the Owner decides it \(DEC-076\)/);
     const own=text(render('LimitModal',{id:'CO-1'},s,'owner'));
-    assert.match(own,/Used ₹70,600/);assert.match(own,/Remaining ₹79,400/);assert.match(own,/Record a payment from the company/);
+    assert.match(own,/Used ₹74,600/);assert.match(own,/Remaining ₹75,400/);assert.match(own,/Record a payment from the company/);
   });
   test('[CREDIT-UI] Groups pages render for the Manager (desktop) and Reception (phone)',()=>{
     const s=M.seed();
