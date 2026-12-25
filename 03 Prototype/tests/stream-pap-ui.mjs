@@ -2,16 +2,19 @@
 // the paid-out warning on the shift form, 48 px phone targets in the page sheet. Names prefixed [PAP-UI].
 import {build} from 'esbuild';
 import {writeFile,readFile} from 'node:fs/promises';
-import {readFileSync} from 'node:fs';
 export async function register({test,M,assert}){
   await writeFile('tests/.generated/pap-ui-entry.tsx',`
 import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
 import {HccContext} from '../../src/app/context';
 import {can,metrics} from '../../src/services/mock';
 import {registration} from '../../src/features/paper/register';
-import {PaperPage} from '../../src/features/paper/PaperPage';
+import {PaperPage,PaperFirstNumbers} from '../../src/features/paper/PaperPage';
 import {navRoleOk,PAGE_CATEGORY,PAGE_KEYWORDS} from '../../src/app/navmap';
 export {registration,navRoleOk,PAGE_CATEGORY,PAGE_KEYWORDS};
+export function renderNumbers(s:any){
+  const f={startDate:s.date,startTime:'',cause:'',firstInvoiceNo:'',firstReceiptNo:'',firstGrcNo:''};
+  return renderToStaticMarkup(<HccContext.Provider value={{s,uid:'manager'} as any}><PaperFirstNumbers f={f} setF={()=>{}}/></HccContext.Provider>);
+}
 export function render(s:any,uid:string,mobile=false){
   const noop=()=>{};const user=s.users.find((u:any)=>u.id===uid);
   const ctx:any={s,uid,user,m:metrics(s),page:'paper',go:noop,modal:{type:'x',key:'k1'},open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>false,toast:noop,
@@ -35,7 +38,7 @@ export function render(s:any,uid:string,mobile=false){
     const s=withMan(M.seed()),t=text(render(s,'manager'));
     // FIX11c: the declaration is two sub-screens (DEC-213, it scrolled at 360 px): the first one is rendered, the numbers are on the second.
     for(const w of ['Paper re-entry','Outage','Invoices','Receipts','Numbers','Log','Declare manual mode','What failed','First paper numbers'])assert.ok(t.includes(w),w);
-    assert.match(readFileSync('src/features/paper/PaperPage.tsx','utf8'),/label="First invoice no"/);
+    const n=text(X.renderNumbers(s));for(const w of ['First invoice no','First receipt no','First GRC no'])assert.ok(n.includes(w),w);
     assert.ok(text(render(s,'housekeeper')).includes('No access'));
   });
   test(T+'with an outage open the page shows its record, the day-summary form and the 24-hour words; the phone renders the same page',()=>{

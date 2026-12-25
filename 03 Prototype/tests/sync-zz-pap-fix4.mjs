@@ -9,7 +9,7 @@ import '../../src/app/nav'; // the app's own import order (nav -> registry -> fe
 import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
 import {HccContext} from '../../src/app/context';
 import {can,metrics} from '../../src/services/mock';
-import {PaperPage,gstPercentToBps} from '../../src/features/paper/PaperPage';
+import {PaperPage,PaperFirstNumbers,gstPercentToBps} from '../../src/features/paper/PaperPage';
 import {CheckoutModal} from '../../src/features/folio/modals';
 import {MmCheckout} from '../../src/mobile/money/Checkout';
 export {gstPercentToBps};
@@ -18,6 +18,9 @@ function ctxOf(s:any,uid:string,mobile:boolean,id?:string){
   return {s,uid,user,m:metrics(s),page:'paper',go:noop,modal:{type:'checkout',id,key:'k1'},open:noop,closeModal:noop,booking:noop,error:'',busy:false,run:async()=>false,toast:noop,
     permission:(p:any)=>can(s,uid,p),display:{isMobile:mobile,mode:mobile?'mobile':'desktop',setMode:noop},setDirty:noop};
 }
+export function renderNumbers(s:any){
+  const f={startDate:s.date,startTime:'',cause:'',firstInvoiceNo:'',firstReceiptNo:'',firstGrcNo:''};
+  return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,'manager',false) as any}><PaperFirstNumbers f={f} setF={()=>{}}/></HccContext.Provider>);}
 export function renderPage(s:any,uid:string,mobile=false){return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,uid,mobile) as any}>{React.createElement(PaperPage)}</HccContext.Provider>);}
 export function renderCheckout(s:any,uid:string,id:string,mobile=false){return renderToStaticMarkup(<HccContext.Provider value={ctxOf(s,uid,mobile,id) as any}>{React.createElement(mobile?MmCheckout:CheckoutModal,{id})}</HccContext.Provider>);}`);
   await build({entryPoints:['tests/.generated/pap-fix4-entry.tsx'],bundle:true,platform:'node',format:'esm',outfile:'tests/.generated/pap-fix4.mjs',logLevel:'error',jsx:'automatic',
@@ -102,7 +105,7 @@ export function renderCheckout(s:any,uid:string,id:string,mobile=false){return r
     for(const x of [t,p]){assert.ok(x.includes('Series DEMO/2627/M'),x.slice(0,300));assert.ok(!x.includes('HPE/2627/M'));}
     const h=withMan(seed(),'HPE');assert.ok(text(X.renderPage(h,'manager')).includes('Series HPE/2627/M'));
     // FIX11c: the example number sits on the second declaration sub-screen (the screen scrolled at 360 px); the first one names the series, the example is still built from it.
-    assert.ok(t.includes('DEMO/2627/M…'));assert.match(readFileSync('src/features/paper/PaperPage.tsx','utf8'),/label="First invoice no"><input[^\n]*placeholder=\{ser\.eg\(12\)\}/);
+    assert.ok(t.includes('DEMO/2627/M…'));assert.ok(X.renderNumbers(s).includes('placeholder="DEMO/2627/M0012"'));assert.ok(X.renderNumbers(h).includes('placeholder="HPE/2627/M0012"'));
   });
 
   test(T+'phone and tablet rules: sub-screens, 48 px controls, field names on log cards, short tab labels, the entry takes the whole screen',async()=>{

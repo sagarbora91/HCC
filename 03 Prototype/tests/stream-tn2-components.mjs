@@ -109,4 +109,69 @@ export async function register({test,assert}){
     assert.equal(log[0].type,'SF_FOLIO_OPEN');assert.deepEqual([log[0].payer.kind,log[0].payer.name],['guest','Brother (fictional)']);
     await m.unmount();
   });
+
+  // ── FIX11c audit: the paper page's own behaviour ──
+  const paperState=()=>{let s=H.seed();return H.execute(s,'owner',{type:'MST_MASTER_SAVE',master:'numberSeries',row:{code:'MAN',name:'Manual bill book',document:'MAN',prefix:'HPE',start:1,padding:4,reset:'FY',activeFrom:s.date,active:true,sortOrder:80}});};
+  const paperHost=(s,uid,log,toasts)=>React.createElement(H.Host,{init:s,uid,log,toasts,exec:H.execute,permission:(st,u,p)=>H.can(st,u,p)},React.createElement(H.PaperPage));
+  const tabBtn=(root,label)=>H.pick(root,n=>n.nodeName==='BUTTON'&&H.textOf(n).trim().startsWith(label),'button '+label);
+  tt('paper declare: Enter on "What failed" shows the numbers screen and declares nothing; declaring from there sends blanks; a repeated refusal returns to its screen',async()=>{
+    const log=[];
+    const m=await H.mount(paperHost(paperState(),'manager',log));
+    await m.change(H.byLabel(m.root,'input','What failed'),'Server down');
+    await m.submit(H.all(m.root,'form')[0]);
+    assert.equal(log.length,0,'nothing is declared yet');
+    H.byLabel(m.root,'input','First invoice no');H.button(m.root,'Declare manual mode');
+    // a number outside the series is refused; after going back, the same refusal brings the numbers screen again
+    await m.change(H.byLabel(m.root,'input','First invoice no'),'XX/1');
+    for(const round of [1,2]){
+      await m.submit(H.all(m.root,'form')[0]);
+      assert.equal(log.length,round);
+      H.byLabel(m.root,'input','First invoice no');
+      await m.click(H.button(m.root,'What failed'));
+      await m.submit(H.all(m.root,'form')[0]);
+    }
+    await m.change(H.byLabel(m.root,'input','First invoice no'),'');
+    await m.submit(H.all(m.root,'form')[0]);
+    assert.deepEqual([log.at(-1).type,log.at(-1).cause,log.at(-1).firstInvoiceNo,log.at(-1).firstReceiptNo],['PAPER_OUTAGE_OPEN','Server down','','']);
+    await m.unmount();
+  });
+
+  tt('paper shift: a paid-out with something written but no amount is opened and named, nothing is sent; empty vouchers are ignored',async()=>{
+    const log=[],toasts=[];
+    const m=await H.mount(paperHost(paperState(),'manager',log,toasts));
+    await m.click(tabBtn(m.root,'Receipts'));
+    await m.click(H.button(m.root,'Shift (FO-10)'));
+    await m.click(tabBtn(m.root,'Cash'));
+    await m.change(H.byLabel(m.root,'input','Cashier'),'Asha (fictional)');
+    await m.change(H.byLabel(m.root,'input','Counted cash'),'500');
+    await m.click(tabBtn(m.root,'Paid-outs'));
+    await m.click(H.button(m.root,'Add a paid-out'));
+    await m.change(H.byLabel(m.root,'input','Amount'),'3oo');
+    const add=()=>H.pick(m.root,n=>n.attrs['aria-label']==='Add a paid-out','add a paid-out');
+    await m.click(add());
+    await m.change(H.byLabel(m.root,'input','Voucher no'),'V-2');
+    await m.click(add()); // a third, wholly empty voucher
+    assert.match(H.textOf(m.root),/Purpose \(not a till expense\)/);
+    await m.click(tabBtn(m.root,'Cash'));
+    await m.click(H.button(m.root,'Enter shift'));
+    assert.equal(log.length,0);assert.match(toasts.at(-1),/^Paid-out 1: amount/);
+    assert.equal(H.byLabel(m.root,'input','Amount').value,'3oo','voucher 1 is open');
+    await m.change(H.byLabel(m.root,'input','Amount'),'300');
+    await m.click(H.button(m.root,'Enter shift'));
+    assert.equal(log.length,0);assert.match(toasts.at(-1),/^Paid-out 2: amount/);
+    assert.equal(H.byLabel(m.root,'input','Voucher no').value,'V-2');
+    await m.change(H.byLabel(m.root,'input','Amount'),'50');
+    await m.click(H.button(m.root,'Enter shift'));
+    assert.deepEqual(log.map(c=>c.type),['PAPER_SHIFT_ENTER']);
+    assert.deepEqual(log[0].paidOuts.map(p=>[p.no,p.amount]),[['',30000],['V-2',5000]]);
+    await m.unmount();
+  });
+
+  tt('paper page: a clerk who cannot declare still reads what manual mode is; the invoice heading names the room first',async()=>{
+    const s=paperState(),clerk=s.users.find(u=>H.can(s,u.id,'checkout')&&!H.can(s,u.id,'approve'));
+    const m=await H.mount(paperHost(s,clerk.id,[]));
+    await m.click(tabBtn(m.root,'Outage'));
+    assert.match(H.textOf(m.root),/HCC never generates those numbers/);assert.match(H.textOf(m.root),/A Manager or the Owner declares manual mode/);
+    await m.unmount();
+  });
 }

@@ -176,7 +176,8 @@
   .m-shell .paper-page .paper-form>.paper-h{margin:0}
 }
 /* FIX11c D34-1 / D34-2: the on-screen keyboard is open (keyboardFocus.ts sets html[data-kbd] on an upright touch screen only). Tabs, sub-screen buttons, headings and the bottom bar
-   make room until it closes; the fields and Cancel / Enter (or Save) stay. */
+   make room until it closes; the fields and Cancel / Enter (or Save) stay. A WebView without :has would drop the hiding rule but keep the one-row form, so both stand or fall together. */
+@supports selector(:has(*)){
 @media(max-width:899.98px){
   :root[data-kbd] .m-shell:has(.paper-page){padding-bottom:env(safe-area-inset-bottom)}
   :root[data-kbd] .m-shell:has(.paper-page)>.m-tabbar,
@@ -186,4 +187,5 @@
   :root[data-kbd] .m-shell .paper-page .paper-entry-h,
   :root[data-kbd] .m-shell .paper-page .fit-panel-head{display:none}
   :root[data-kbd] .m-shell .paper-page .fit-form{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+}
 }
