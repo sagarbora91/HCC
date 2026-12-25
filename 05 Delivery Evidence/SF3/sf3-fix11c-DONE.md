@@ -79,7 +79,29 @@ Sideways (text 1.3, one field, the receipt number): the keyboard mode does not s
 
 **Not run:** the full `npm test` and the gate (the orchestrator's), `dotnet` (no server file changed), the tablet emulator and the real tablet (the tablet uses the desktop layout, which these styles do not reach), a hardware keyboard on a device (covered by the rule test only), the D34-3 wording on screen (source test only).
 
-## Questions for the owner
+## Questions for the owner (answered by the orchestrator after the audit: breadcrumbs may stay hidden; the cut room number was not acceptable and is fixed, see Audit fixes 3)
 
 1. The breadcrumbs are now hidden on the paper page on every upright phone (they were already hidden sideways). Keep, or show them again on the larger phones and accept scrolling at 360 px with large text?
 2. A guest's long name is now cut with "…" in the invoice entry heading on a phone (the room number can be cut with it). Acceptable?
+
+## Audit fixes (Opus audit at `8208e18e`: PASS WITH NOTES; fixed at `4fdaf301`)
+
+All eight findings and the `:has` suspicion were checked in the code first; all were real.
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Declare could be sent without the numbers screen | On "What failed", Enter and the main button ("Next: first paper numbers") go to the numbers screen; declaring is from there, blanks allowed. All widths. |
+| 2 | Half-filled or wrong paid-out dropped silently or not named | Before sending, the first voucher with any text but no valid amount (0 or more, digits) is opened and "Paid-out n: amount" is shown. Wholly empty vouchers are ignored. |
+| 3 | Room number cut in the invoice heading | Heading is "Room 201 · Arjun Kapoor"; the ellipsis can only cut the name. |
+| 4 | Keyboard mode stuck in split screen | A height drop with no typing field focused is the new full height; the mark is cleared 400 ms after focus leaves the typing fields (field to field and a tap on Save do not flicker). |
+| 5 | Centring acted on every page | The new condition needs `.paper-page`. |
+| 6 | The same refusal twice did not jump again | A refusal counter is watched with the error text. |
+| 7 | Lost texts | The clerk who cannot declare reads the explanation again (one paragraph). The till-expense warning after a voucher exists did not fit as its own line (316 px in a 251 px box at 360 / text 1.3), so it is in the field label: "Purpose (not a till expense)". |
+| 8 | Checks | Keyboard behaviour tests (open, close, blur, split screen, field to field, centring); behaviour tests of the page in the React harness (declare, paid-outs, clerk); the two old tests render the number fields; `paper-fit-check.mjs` also measures the clerk screen and reports text cut sideways (allowed: the guest name, and a footnote that has its own "More" button). |
+| `:has` | A WebView without `:has` would drop the hide rule but keep the one-row form | The app's minimum is Android 7 (minSdk 24), so a WebView without `:has` is possible. The keyboard rules are now inside `@supports selector(:has(*))`: hide and one-row grid stand or fall together. |
+
+**Measured again** (browser): 120 screens at 360 x 734 (text 1.0, 1.3), 412 x 800 (1.0, 1.3) and 360 x 800 (1.3): all fit; every sub-screen of the table above has content = box, and the new "cannot declare" screen is 497 / 497 at 360 x 734 text 1.3. Sideways (866 x 364, 640 x 364) the boxes scroll as before; compared with `8208e18e` the only taller screen is the sideways 866 x 364 text 1.3 paid-out voucher (519 px in a 140 px box, was 498: the longer field label).
+
+**Emulator, real keyboard** (360 wide, text 1.3, demo data): (1) "Server down" + Enter showed the numbers screen, nothing declared; Declare from there worked. (2) Voucher 1 "3oo" and voucher 2 with number and purpose only: Enter shift opened and named voucher 1, then voucher 2; nothing was saved. (3) "Room 101 · Ananya Rao" whole (the one waiting demo stay; a long name was not tried on the device). (4) Split screen stood in for by `wm size 1080x1760` (532 px high) with no field focused, then focus and Back / blur: the bars came back and no mark stayed. Real split screen was not run. Screenshots `device-fix11c/audit-360-*.png`.
+
+**Checks:** `npx tsc --noEmit` clean; paper, fit, mobile and report suites 851 / 851; `themes.mjs --check` up to date; `npm run build` and Gradle `assembleDebug` pass. Full `npm test`, the gate and the server were not run (no server file changed).
