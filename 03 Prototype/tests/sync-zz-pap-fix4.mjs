@@ -101,7 +101,8 @@ export function renderCheckout(s:any,uid:string,id:string,mobile=false){return r
     const s=withMan(seed(),'DEMO'),t=text(X.renderPage(s,'manager')),p=text(X.renderPage(s,'manager',true));
     for(const x of [t,p]){assert.ok(x.includes('Series DEMO/2627/M'),x.slice(0,300));assert.ok(!x.includes('HPE/2627/M'));}
     const h=withMan(seed(),'HPE');assert.ok(text(X.renderPage(h,'manager')).includes('Series HPE/2627/M'));
-    assert.ok(X.renderPage(s,'manager').includes('placeholder="DEMO/2627/M0012"'));
+    // FIX11c: the example number sits on the second declaration sub-screen (the screen scrolled at 360 px); the first one names the series, the example is still built from it.
+    assert.ok(t.includes('DEMO/2627/M…'));assert.match(readFileSync('src/features/paper/PaperPage.tsx','utf8'),/label="First invoice no"><input[^\n]*placeholder=\{ser\.eg\(12\)\}/);
   });
 
   test(T+'phone and tablet rules: sub-screens, 48 px controls, field names on log cards, short tab labels, the entry takes the whole screen',async()=>{

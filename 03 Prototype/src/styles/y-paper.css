@@ -165,3 +165,25 @@
   .m-shell .paper-page .paper-outs .paper-lines{max-height:none;overflow:visible}
   .m-shell .paper-page .fit-form-actions{position:static;display:flex}
 }
+
+/* FIX11c (APK v34 D34-1, D34-2; leftovers 2 section 6): an upright phone. The crumbs give their two rows to the task (the app bar names the page and has Back, the bottom bar stays);
+   the Outage panel title repeats the app bar; the stay's heading is one line. Nothing is made smaller. */
+@media(max-width:899.98px){
+  .m-shell:has(.paper-page) .m-crumbs{display:none}
+  .m-shell:has(.paper-page)>.m-content{padding-top:4px}
+  .m-shell .paper-page .fit-panel:has(>.fit-panel-body[aria-label="Outage"])>.fit-panel-head{display:none}
+  .m-shell .paper-page .paper-entry-h{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .m-shell .paper-page .paper-form>.paper-h{margin:0}
+}
+/* FIX11c D34-1 / D34-2: the on-screen keyboard is open (keyboardFocus.ts sets html[data-kbd] on an upright touch screen only). Tabs, sub-screen buttons, headings and the bottom bar
+   make room until it closes; the fields and Cancel / Enter (or Save) stay. */
+@media(max-width:899.98px){
+  :root[data-kbd] .m-shell:has(.paper-page){padding-bottom:env(safe-area-inset-bottom)}
+  :root[data-kbd] .m-shell:has(.paper-page)>.m-tabbar,
+  :root[data-kbd] .m-shell .paper-page .fit-tabs-bar,
+  :root[data-kbd] .m-shell .paper-page .paper-seg,
+  :root[data-kbd] .m-shell .paper-page .fit-form-nav,
+  :root[data-kbd] .m-shell .paper-page .paper-entry-h,
+  :root[data-kbd] .m-shell .paper-page .fit-panel-head{display:none}
+  :root[data-kbd] .m-shell .paper-page .fit-form{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+}

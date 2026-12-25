@@ -2,6 +2,7 @@
 // the paid-out warning on the shift form, 48 px phone targets in the page sheet. Names prefixed [PAP-UI].
 import {build} from 'esbuild';
 import {writeFile,readFile} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 export async function register({test,M,assert}){
   await writeFile('tests/.generated/pap-ui-entry.tsx',`
 import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
@@ -32,7 +33,9 @@ export function render(s:any,uid:string,mobile=false){
   });
   test(T+'a Manager sees the tabs and declares manual mode; a role with no front-desk rights sees no page',()=>{
     const s=withMan(M.seed()),t=text(render(s,'manager'));
-    for(const w of ['Paper re-entry','Outage','Invoices','Receipts','Numbers','Log','Declare manual mode','First invoice no'])assert.ok(t.includes(w),w);
+    // FIX11c: the declaration is two sub-screens (DEC-213, it scrolled at 360 px): the first one is rendered, the numbers are on the second.
+    for(const w of ['Paper re-entry','Outage','Invoices','Receipts','Numbers','Log','Declare manual mode','What failed','First paper numbers'])assert.ok(t.includes(w),w);
+    assert.match(readFileSync('src/features/paper/PaperPage.tsx','utf8'),/label="First invoice no"/);
     assert.ok(text(render(s,'housekeeper')).includes('No access'));
   });
   test(T+'with an outage open the page shows its record, the day-summary form and the 24-hour words; the phone renders the same page',()=>{

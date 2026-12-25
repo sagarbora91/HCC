@@ -2,7 +2,7 @@
 // Tabs: Outage (CC-01 record, restoration, FO-23 day totals, close and countersign) · Invoices (stays that wait for a paper number, the pending list, confirm / reject) · Receipts and shifts (FO-09, FO-10) ·
 // Numbers (bill books, cancelled numbers, the gap list) · Log (CC-03, printable). One component for the desktop and the phone: forms stack, targets are 48 px, nothing scrolls sideways at 360 px,
 // lists scroll inside their panel and a task never scrolls (DEC-213). Commands are the paper commands of lanes 1-4; every refusal comes back in plain words from the handler.
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import {Printer,FileText,AlertTriangle,Clock3,ChevronLeft,ChevronRight,Plus,Trash2} from 'lucide-react';
 import {useHcc} from '../../app/context';
 import {printDocument} from '../../app/native';
@@ -31,27 +31,31 @@ function Seg<T extends string>({value,onChange,opts,label}:{value:T;onChange:(v:
 function F({label,children,wide,span}:{label:string;children:React.ReactNode;wide?:boolean;span?:2|3|6}){return <label className={'paper-f'+(wide?' wide':'')+(span?' s'+span:'')}><span>{label}</span>{children}</label>;}
 
 function OutageTab(){
-  const {s,run,busy,permission,user}=useHcc();
+  const {s,run,busy,permission,user,error}=useHcc();
   const o=ppOpenOutage(s),can=permission('approve'),ser=useSeries();
   const [view,setView]=useState<'restore'|'days'|'close'>('restore');
   const [f,setF]=useState({startDate:s.date,startTime:'',cause:'',firstInvoiceNo:'',firstReceiptNo:'',firstGrcNo:''});
   const [r,setR]=useState({restoredDate:s.clock.slice(0,10),restoredTime:'',note:''});
   const [d,setD]=useState({date:s.date,invoiceCount:'',invoiceTotal:'',collections:''});
   const [why,setWhy]=useState('');
+  const [decl,setDecl]=useState<'what'|'numbers'>('what'); // FIX11c: the declaration is two sub-screens so that neither scrolls (DEC-213)
+  useEffect(()=>{if(error)setDecl(/number|series/i.test(error)?'numbers':'what');},[error]); // a refusal takes the desk to the screen it is about
   const outages=[...(s.paperX?.outages??[])].sort((a,b)=>b.serial-a.serial);
   const vopts:{id:'restore'|'days'|'close';label:string}[]=!o?[]:o.status==='Open'?[...(can?[{id:'restore' as const,label:'Restoration'}]:[]),{id:'days' as const,label:'Day totals'}]:[{id:'days' as const,label:'Day totals'},{id:'close' as const,label:'Close'}];
   const vw=vopts.find(x=>x.id===view)?.id??(o?.status==='Restored'?'close':vopts[0]?.id)??'days'; // the screen that exists for the outage's state
   return <><ScrollPanel label="Outage" title="Software downtime (CC-01)">
-    {!o&&<><p className="muted padded">Declare manual mode when HCC stops. Bills written on paper from this moment carry the manual series ({ser.head}…); HCC never generates those numbers.</p>
-      {can?<form className="paper-form" onSubmit={e=>{e.preventDefault();void run({type:'PAPER_OUTAGE_OPEN',...f,key:'paper:open:'+nonce()},'Manual mode declared');}}>
-        <F label="Starts on"><input type="date" value={f.startDate} onChange={e=>setF({...f,startDate:e.target.value})}/></F>
-        <F label="Start time"><input type="time" value={f.startTime} onChange={e=>setF({...f,startTime:e.target.value})}/></F>
-        <F label="What failed" wide><input value={f.cause} maxLength={200} onChange={e=>setF({...f,cause:e.target.value})} placeholder="Server stopped, screen frozen"/></F>
-        <F label="First invoice no"><input value={f.firstInvoiceNo} onChange={e=>setF({...f,firstInvoiceNo:e.target.value})} placeholder={ser.eg(12)}/></F>
-        <F label="First receipt no"><input value={f.firstReceiptNo} onChange={e=>setF({...f,firstReceiptNo:e.target.value})} placeholder="R-0021"/></F>
-        <F label="First GRC no"><input value={f.firstGrcNo} onChange={e=>setF({...f,firstGrcNo:e.target.value})}/></F>
-        <button className="btn primary" disabled={busy||f.cause.trim().length<3}>Declare manual mode</button></form>
-        :<p className="muted padded">A Manager or the Owner declares manual mode.</p>}</>}
+    {!o&&(can?<><Seg label="Declare steps" value={decl} onChange={setDecl} opts={[{id:'what',label:'What failed'},{id:'numbers',label:'First paper numbers'}]}/>
+      <form className="paper-form" onSubmit={e=>{e.preventDefault();void run({type:'PAPER_OUTAGE_OPEN',...f,key:'paper:open:'+nonce()},'Manual mode declared');}}>
+        {decl==='what'?<><p className="muted paper-hint">Declare manual mode when HCC stops. Bills written on paper from then carry the manual series ({ser.head}…); HCC never generates those numbers.</p>
+          <F label="Starts on"><input type="date" value={f.startDate} onChange={e=>setF({...f,startDate:e.target.value})}/></F>
+          <F label="Start time"><input type="time" value={f.startTime} onChange={e=>setF({...f,startTime:e.target.value})}/></F>
+          <F label="What failed" wide><input value={f.cause} maxLength={200} onChange={e=>setF({...f,cause:e.target.value})} placeholder="Server stopped, screen frozen"/></F></>
+        :<><F label="First invoice no"><input value={f.firstInvoiceNo} onChange={e=>setF({...f,firstInvoiceNo:e.target.value})} placeholder={ser.eg(12)}/></F>
+          <F label="First receipt no"><input value={f.firstReceiptNo} onChange={e=>setF({...f,firstReceiptNo:e.target.value})} placeholder="R-0021"/></F>
+          <F label="First GRC no"><input value={f.firstGrcNo} onChange={e=>setF({...f,firstGrcNo:e.target.value})}/></F>
+          {f.cause.trim().length<3&&<p className="muted paper-hint">To declare, first write “What failed” on the first screen.</p>}</>}
+        <button className="btn primary" disabled={busy||f.cause.trim().length<3}>Declare manual mode</button></form></>
+      :<p className="muted padded">A Manager or the Owner declares manual mode.</p>)}
     {o&&<div className="paper-outage">
       <p><strong>CC-01 Sr. {o.serial}</strong> <span className="muted">{ser.head}…</span> <Pill tone={o.status==='Open'?'orange':'blue'}>{o.status}</Pill> · from {o.startDate} {o.startTime} · {o.cause}</p>
       {o.restoredDate&&<p className="muted"><Clock3 size={14}/> Restored {o.restoredDate} {o.restoredTime}. {ppOverdue(s,o)?<strong className="paper-late">The 24-hour re-entry time has passed: finish entering now (it never blocks an entry).</strong>:'Re-entry is due within 24 hours.'}</p>}
@@ -182,6 +186,8 @@ function MoneyTab(){
   const methods=(s.settings as {paymentMethods?:string[]}).paymentMethods??['Cash','UPI','Card','Bank transfer'];
   const [sh,setSh]=useState({date:s.date,shift:'Morning',from:'',to:'',cashier:'',opening:'',handover:'',counted:'',nos:'',reason:''});
   const [outs,setOuts]=useState<{no:string;purpose:string;amount:string}[]>([]); // FO-12 paid-out vouchers of the shift
+  const [po,setPo]=useState(0),at=Math.max(0,Math.min(po,outs.length-1));
+  const setOut=(p:Partial<{no:string;purpose:string;amount:string}>)=>setOuts(outs.map((x,j)=>j===at?{...x,...p}:x));
   const [sec,setSec]=useState<'shift'|'cash'|'slips'|'outs'>('shift');
   const [rsec,setRsec]=useState<'stay'|'pay'>('stay');
   const submitReceipt=()=>{void run({type:'PAPER_RECEIPT_ENTER',id:r.id,no:r.no,date:r.date,amount:paise(r.amount),method:r.method,reference:r.reference,kind:r.kind,key:'paper:rc:'+nonce()},'Paper receipt entered').then(ok=>{if(ok){setR({...r,no:'',amount:'',reference:''});setRsec('stay');}});};
@@ -218,13 +224,17 @@ function MoneyTab(){
         <F label="Cash receipts on this shift (R-0034 R-0035 …)" wide><input value={sh.nos} onChange={e=>setSh({...sh,nos:e.target.value})}/></F>
         <F label="Reason, if the count differs" wide><input value={sh.reason} maxLength={200} onChange={e=>setSh({...sh,reason:e.target.value})}/></F></div>}
       {sec==='outs'&&<div className="paper-outs" role="group" aria-label="Paid-out vouchers (FO-12) of this shift">
-        <FitNote className="paper-warn" lines={2} text={<><AlertTriangle size={14}/> Do not enter paid-out vouchers (FO-12) as ordinary till expenses: they would hit a live drawer. Type them here: expected cash is opening + cash receipts − paid-outs − handed over, so a paid-out left out shows as a false cash short.</>}/>
-        <button type="button" className="btn" onClick={()=>setOuts([...outs,{no:'',purpose:'',amount:''}])}>Add a paid-out</button>
-        <div className="paper-lines" role="group" aria-label="Paid-out vouchers" tabIndex={0}>{outs.map((o,i)=><fieldset key={i} className="paper-line"><legend>Paid-out {i+1}</legend>
-          <F label="Voucher no"><input value={o.no} maxLength={20} onChange={e=>setOuts(outs.map((x,j)=>j===i?{...x,no:e.target.value}:x))}/></F>
-          <F label="Amount (₹)"><input inputMode="decimal" value={o.amount} onChange={e=>setOuts(outs.map((x,j)=>j===i?{...x,amount:e.target.value}:x))}/></F>
-          <F label="Purpose" wide><input value={o.purpose} maxLength={80} onChange={e=>setOuts(outs.map((x,j)=>j===i?{...x,purpose:e.target.value}:x))}/></F>
-          <button type="button" className="text-btn" onClick={()=>setOuts(outs.filter((_,j)=>j!==i))}>Remove paid-out</button></fieldset>)}</div></div>}
+        {!outs.length?<><FitNote className="paper-warn" lines={2} text={<><AlertTriangle size={14}/> Do not enter paid-out vouchers (FO-12) as ordinary till expenses: they would hit a live drawer. Type them here: expected cash is opening + cash receipts − paid-outs − handed over, so a paid-out left out shows as a false cash short.</>}/>
+          <button type="button" className="btn" onClick={()=>{setOuts([{no:'',purpose:'',amount:''}]);setPo(0);}}>Add a paid-out</button></>:<>
+          {/* FIX11c: one voucher at a time, like the invoice lines, so the screen never scrolls (DEC-213) */}
+          <div className="paper-steps"><button type="button" className="btn paper-ic" aria-label="Previous paid-out" disabled={at===0} onClick={()=>setPo(at-1)}><ChevronLeft size={20}/></button><strong aria-label={`Paid-out ${at+1} of ${outs.length}`}>{at+1} of {outs.length}</strong>
+            <button type="button" className="btn paper-ic" aria-label="Next paid-out" disabled={at>=outs.length-1} onClick={()=>setPo(at+1)}><ChevronRight size={20}/></button>
+            <button type="button" className="btn paper-ic" aria-label="Add a paid-out" onClick={()=>{setOuts([...outs,{no:'',purpose:'',amount:''}]);setPo(outs.length);}}><Plus size={20}/></button>
+            <button type="button" className="btn paper-ic" aria-label="Remove this paid-out" onClick={()=>{setOuts(outs.filter((_,j)=>j!==at));setPo(Math.max(0,at-1));}}><Trash2 size={20}/></button></div>
+          <div className="paper-form">
+            <F label="Voucher no"><input value={outs[at]!.no} maxLength={20} onChange={e=>setOut({no:e.target.value})}/></F>
+            <F label="Amount (₹)"><input inputMode="decimal" value={outs[at]!.amount} onChange={e=>setOut({amount:e.target.value})}/></F>
+            <F label="Purpose" wide><input value={outs[at]!.purpose} maxLength={80} onChange={e=>setOut({purpose:e.target.value})}/></F></div></>}</div>}
     </FormSections></section>}
   </>;
 }
