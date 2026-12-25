@@ -24,7 +24,7 @@ export function register({test,M,assert}){
     const s=seed(),g1=M.grpBlockTotals(s,blk(s,'GB-1'));
     assert.deepEqual([g1.allot,g1.picked,g1.released,g1.remaining],[4,2,2,0]);
     assert.equal(M.grpBookingExposure(s,s.bookings.find(b=>b.id==='HCC-1044')),430000); // DEC-069 GST: 3 nights × ₹2,000 at 5 % = ₹6,300 − ₹2,000 paid: 460000 → 430000
-    assert.equal(M.grpCredit(s,co(s,'CO-1')).exposure,7060000); // DEC-069 GST: 7120000 → 7060000 (two ₹2,000 stays, 3 nights each, 5 % instead of 10 %)
+    assert.equal(M.grpCredit(s,co(s,'CO-1')).exposure,7460000); // DEC-336: GB-1 members have no account of their own, so the group master is charged the whole room (2 × 3 nights × ₹2,100, as the server counts it); their ₹2,000 guest payments no longer reduce the company's figure (7060000 → 7460000)
     const c2=M.grpCredit(s,co(s,'CO-2'));assert.equal(c2.exposure,8800000);assert.equal(c2.level,'near');
     const g2=M.grpBlockTotals(s,blk(s,'GB-2'));assert.deepEqual([g2.allot,g2.picked,g2.remaining],[9,0,9]);
   });

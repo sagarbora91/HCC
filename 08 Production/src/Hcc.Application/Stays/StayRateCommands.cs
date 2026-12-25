@@ -202,13 +202,19 @@ public sealed class StayRateCommands(ICommandRunner runner, IAccessPolicy policy
             foreach (var l in await billing.LinesAsync(tx, fid, c).ConfigureAwait(false)) { lines.Add(l); folioOf[l.ChargeId] = fid; }
         var explicitFolio = folioIds.Count > 1;
         // Lock order: the stay (above), then EVERY company that carries it in company-id order, before d7 and the watches lock their own ones again (audit F4)
-        if (credit is not null && rateMoves)
-            foreach (var b in await credit.BilledAsync(tx, propertyId, s.ReservationId, c).ConfigureAwait(false))
+        // DEC-336: a rise of guests is judged like a rise of rate (the meal plan of the unposted nights is priced per head)
+        var judged = rateMoves || input.People + input.Children > s.Adults + s.Children;
+        var billed = credit is not null && judged ? await credit.BilledAsync(tx, propertyId, s.ReservationId, c).ConfigureAwait(false) : [];
+        if (credit is not null)
+            foreach (var b in billed)
                 await credit.LockAsync(tx, propertyId, b.CompanyId, c).ConfigureAwait(false);
         var d7 = await Hcc.Application.Billing.CompanyFolioPostingGuard.BeforeAsync(split, tx, propertyId, s.ReservationId, c).ConfigureAwait(false); // F8-FIX M2
+        // Audit N1 (defensive): the block company keeps its whole-figure watch also when it has its own folio on the stay; d7 then leaves it, so it is judged once, on one figure
+        var blockCompanies = billed.Where(b => b.Kind == "group").Select(b => b.CompanyId).ToHashSet();
+        if (d7 is not null && blockCompanies.Count > 0) d7 = d7.Where(w => !blockCompanies.Contains(w.CompanyId)).ToList();
         // FIX10: an in-house rate change that raises a figure is held to the limit of every company that carries the stay, also on nights not posted yet. Company folios stay with d7 (one check per company).
         // On ANY rate change (audit F5: a lower rate can still be above a posted night); a real decrease passes by before / after.
-        var rises = credit is not null && rateMoves
+        var rises = credit is not null && judged
             ? await Hcc.Application.Groups.CompanyCreditCheck.WatchAsync(credit, tx, propertyId, s.ReservationId, d7?.Select(w => w.CompanyId).ToList(), c).ConfigureAwait(false)
             : [];
         var touched = new HashSet<long>();

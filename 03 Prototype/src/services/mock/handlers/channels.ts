@@ -2,6 +2,7 @@
 // SIMULATED integrations only. Inbound OTA and web bookings reuse stream A's BOOK / CONFIRM / CANCEL / CHANGE_DATES handlers so
 // availability, capacity, hold and day-closed rules are identical to manual bookings.
 import type {Handler,Kit} from '../commands';
+import {grpRiseWatch} from '../../../domain/streams/groups'; // DEC-336
 import type {Command,State} from '../../../domain/types';
 import {handlers as res} from './reservations';
 import {money} from '../../../domain/money';
@@ -114,10 +115,12 @@ export const handlers:Record<string,Handler>={
       done('Applied');return `${c.name} ${msg.ref} · ${bk.id} cancelled`;
     }
     const changed=chk.room!==bk.room||msg.arrival!==bk.arrival||msg.departure!==bk.departure;
-    if(changed)call(k,'CHANGE_DATES',{type:'CHANGE_DATES',id:bk.id,room:chk.room,arrival:msg.arrival,departure:msg.departure});
+    const rise=grpRiseWatch(s,bk); // DEC-336: a channel change that adds guests (or nights) is held to the company limit
+    if(changed)call({...k,callerJudges:true},'CHANGE_DATES',{type:'CHANGE_DATES',id:bk.id,room:chk.room,arrival:msg.arrival,departure:msg.departure});
     const party=msg.adults+msg.children,room=s.rooms.find(r=>r.id===bk.room)!;
     assert(party<=resCapacity(room),`Room ${room.id} accommodates at most ${resCapacity(room)} guests.`);
     if(bk.people!==msg.adults||(bk.children||0)!==msg.children){bk.people=msg.adults;if(msg.children)bk.children=msg.children;else delete bk.children;if(!changed)bk.version++;}
+    const over=rise();if(over)fail('INVALID_TRANSITION',over);
     o.arrival=msg.arrival;o.departure=msg.departure;o.adults=msg.adults;o.children=msg.children;o.room=bk.room;
     done('Applied');
     return `${c.name} ${msg.ref} · ${bk.id} modified · room ${bk.room} · ${bk.arrival} → ${bk.departure} · ${party} guest${party===1?'':'s'}`;

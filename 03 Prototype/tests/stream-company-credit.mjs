@@ -2,7 +2,8 @@
 // (08 Production CompanyCredit / CompanyCreditRules: same exposure definition, same refusal wording). Names prefixed [CREDIT].
 // BASE figures used below (worked by hand):
 //   CO-1 Deccan Pharma: limit ₹1,50,000; opening receivable ₹62,000 + its GB-1 members HCC-1044 and HCC-1048 (in house 23–26 Oct at ₹2,000,
-//     the 23 Oct night posted at 5 %, ₹2,000 paid): each 3 × ₹2,100 − ₹2,000 = ₹4,300 → exposure ₹70,600. HCC-1044's folio balance ₹100.
+//     the 23 Oct night posted at 5 %, ₹2,000 paid). DEC-336: neither has an account of its own, so the block company is charged each whole room, 3 × ₹2,100 = ₹6,300 (the guest's
+//     ₹2,000 does not reduce it, as on the server) → exposure ₹74,600. HCC-1044's folio balance ₹100.
 //   CO-2 Godavari Agro: limit ₹1,00,000; opening receivable ₹88,000, no stays → ₹88,000 used, ₹12,000 remaining.
 //   CO-3 Sahyadri Infra: limit ₹2,00,000, nothing used.
 const LIMIT_TAIL=' Only the Owner can raise the limit (Groups & corporate › Companies › Credit limit).';
@@ -15,15 +16,15 @@ export function register({test,M,assert}){
   test('[CREDIT] exposure worked by hand: receivable + open stays, remaining, and a company payment frees credit',()=>{
     let s=seed();
     const c1=M.grpCredit(s,co(s,'CO-1'));
-    assert.deepEqual([c1.exposure,c1.receivable,c1.stays,c1.available],[7060000,6200000,860000,7940000]);
+    assert.deepEqual([c1.exposure,c1.receivable,c1.stays,c1.available],[7460000,6200000,1260000,7540000]);
     assert.equal(M.grpAccountOf(s,bk(s,'HCC-1044')).id,'CO-1'); // a member of the bill-to-company block GB-1
     assert.equal(M.grpAccountOf(s,bk(s,'HCC-1041')),undefined);
-    // CO-1 pays ₹10,000 of its opening receivable by bank transfer: receivable ₹52,000, exposure ₹60,600, remaining ₹89,400.
+    // CO-1 pays ₹10,000 of its opening receivable by bank transfer: receivable ₹52,000, exposure ₹64,600, remaining ₹85,400.
     s=execute(s,'cashier',{type:'GRP_COMPANY_PAYMENT',company:'CO-1',amount:1000000,method:'Bank transfer',reference:'NEFT-DEMO-1',invoice:'demo/2627/0007'});
     const p=M.grpSlice(s).payments.at(-1);
     assert.deepEqual([p.company,p.amount,p.method,p.invoice,p.date],['CO-1',1000000,'Bank transfer','DEMO/2627/0007','2026-10-24']);
     const c2=M.grpCredit(s,co(s,'CO-1'));
-    assert.deepEqual([c2.exposure,c2.receivable,c2.available],[6060000,5200000,8940000]);
+    assert.deepEqual([c2.exposure,c2.receivable,c2.available],[6460000,5200000,8540000]);
     assert.match(s.audit[0].detail,/receivable ₹62,000 → ₹52,000/);
   });
 
@@ -51,18 +52,21 @@ export function register({test,M,assert}){
 
   test('[CREDIT] company credit beyond the remaining credit is refused with limit, used and remaining; a payment frees it',()=>{
     let s=seed();
-    // The Owner lowers CO-1 to ₹66,350. HCC-1044's ₹100 balance: used = ₹70,600 − ₹4,300 (the stay itself) = ₹66,300; 66,300 + 100 > 66,350.
-    s=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:6635000});
+    // The Owner lowers CO-1 to ₹68,350. HCC-1044's ₹100 balance: used = ₹74,600 − ₹6,300 (the stay itself) = ₹68,300; 68,300 + 100 > 68,350.
+    s=execute(s,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:6835000});
     const e=fails(()=>execute(s,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'}));
     assert.equal(e.code,'INVALID_TRANSITION');
-    assert.equal(e.message,'Credit limit exceeded for Deccan Pharma Distributors (fictional): limit ₹66,350, already used by other business ₹66,300, headroom ₹50; this stay on company credit needs ₹100.'+LIMIT_TAIL);
-    // CO-1 pays ₹100: used ₹66,200; 66,200 + 100 = 66,300 ≤ 66,350 → the request goes through, the approval re-checks and passes.
+    assert.equal(e.message,'Credit limit exceeded for Deccan Pharma Distributors (fictional): limit ₹68,350, already used by other business ₹68,300, headroom ₹50; this stay on company credit needs ₹100.'+LIMIT_TAIL);
+    // CO-1 pays ₹100: used ₹68,200; 68,200 + 100 = 68,300 ≤ 68,350 → the request goes through, the approval re-checks and passes.
     s=execute(s,'cashier',{type:'GRP_COMPANY_PAYMENT',company:'CO-1',amount:10000,method:'UPI',reference:'UPI-CO1-1'});
     s=execute(s,'reception',{type:'COMPANY_CREDIT_REQUEST',id:'HCC-1044'});
     const a=s.approvals.at(-1);assert.deepEqual([a.kind,a.amount,a.meta.company],['company-credit',10000,'Deccan Pharma Distributors (fictional)']);
-    // A ₹100 laundry charge on HCC-1048 (18 %: ₹118) raises the rest to ₹66,318: the approval is refused (re-check), remaining ₹32.
+    // DEC-336: a ₹100 laundry charge on HCC-1048 (18 %: ₹118) is that guest's own (extras are not routed to the group), so the company's figure does not move (before: ₹66,318 refused).
     const late=execute(s,'reception',{type:'CHARGE',id:'HCC-1048',label:'Laundry',amount:10000});
-    assert.match(fails(()=>execute(late,'manager',{type:'APPROVAL',id:a.id,approve:true})).message,/already used by other business ₹66,318, headroom ₹32; this stay on company credit needs ₹100\./);
+    assert.equal(M.grpCredit(late,co(late,'CO-1')).exposure,M.grpCredit(s,co(s,'CO-1')).exposure);
+    // The approval re-checks: a limit lowered one paisa under ₹68,300 refuses it.
+    const lowered=execute(late,'owner',{type:'GRP_LIMIT_SET',company:'CO-1',limit:6829999});
+    assert.match(fails(()=>execute(lowered,'manager',{type:'APPROVAL',id:a.id,approve:true})).message,/already used by other business ₹68,200, headroom ₹99\.99; this stay on company credit needs ₹100\./);
     assert.equal(execute(s,'manager',{type:'APPROVAL',id:a.id,approve:true}).approvals.at(-1).status,'Approved');
   });
 
@@ -146,7 +150,7 @@ export function register({test,M,assert}){
     // CO-1 keeps the room: 3 × ₹2,100 = ₹6,300 (the ₹2,000 paid is the guest's side). CO-3: ₹1,180 − ₹2,000 paid → nothing owed.
     assert.equal(M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-1'),630000);
     assert.equal(M.sfStayExposureFor(s,bk(s,'HCC-1044'),'CO-3'),0);
-    assert.equal(M.grpCredit(s,co(s,'CO-1')).exposure,before-(630000+118000-200000)+630000);
+    assert.equal(M.grpCredit(s,co(s,'CO-1')).exposure,before); // DEC-336: before the link the member already counted only its room on CO-1 (the laundry was never CO-1's)
     s=execute(s,'reception',{type:'CHARGE',id:'HCC-1044',label:'Laundry',amount:100000}); // ₹2,360 of extras − ₹2,000 paid = ₹360 on CO-3
     assert.equal(M.grpCredit(s,co(s,'CO-3')).exposure,36000);
     // Company credit for the folio balance (₹2,100 + ₹2,360 − ₹2,000 = ₹2,460) is CO-3's: used elsewhere ₹0; refused one paisa under the balance, accepted at it.

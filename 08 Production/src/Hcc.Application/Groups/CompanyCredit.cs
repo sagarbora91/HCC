@@ -138,6 +138,7 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
     private async Task<CompanyExposure> ComputeAsync(ICommandTransaction? tx, int propertyId, CompanyCreditFacts f, CancellationToken ct)
     {
         var items = new List<CompanyExposureItem>();
+        var rates = gst?.ForOneCheck(); // the GST master is read once per check, not once per unposted night
         var receivable = Paise.Zero;
         foreach (var r in f.Credits)
         {
@@ -154,7 +155,7 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
         var stays = Paise.Zero;
         foreach (var s in f.Stays)
         {
-            var (agreed, plan) = await WithPlanAsync(tx, propertyId, s.Agreed, s.PlanNights, ct).ConfigureAwait(false);
+            var (agreed, plan) = await WithPlanAsync(rates, tx, propertyId, s.Agreed, s.PlanNights, ct).ConfigureAwait(false);
             var e = GroupEstimate.Exposure(s.Status, s.Lines, agreed, s.GuestPaid + s.CompanyCredit, plan?.Select(p => (p.Night, p.Net, p.Tax)).ToList());
             items.Add(new CompanyExposureItem("stay", s.ReservationId, s.PublicNo, e));
             stays += e;
@@ -174,7 +175,7 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
             {
                 var lm = ledger.Members.FirstOrDefault(x => x.Member.ReservationId == row.ReservationId);
                 if (lm is null) continue;
-                var (agreed, plan) = await WithPlanAsync(tx, propertyId, row.Agreed, row.PlanNights, ct).ConfigureAwait(false);
+                var (agreed, plan) = await WithPlanAsync(rates, tx, propertyId, row.Agreed, row.PlanNights, ct).ConfigureAwait(false);
                 var all = snapshot.Charges.Where(c => c.ReservationId == row.ReservationId).Select(c => c.Line).ToList();
                 var posted = all.Where(l => l.Kind == ChargeKind.Room).Select(l => l.ServiceDate).ToHashSet(); // a posted night (also a reversed one) is never counted again as agreed
                 var split = GroupCommitment.Unposted(snapshot.Rules, row.ReservationId, agreed.Where(n => !posted.Contains(n.Night)).ToList(), plan ?? [],
@@ -218,7 +219,7 @@ public sealed class CompanyCredit(ICommandRunner runner, ICompanyStore companies
     /// SF2B-ESTIMATE: the unposted nights' plan lines of a company folio, priced as they will be posted (<c>PostMealPlanNights</c>): a separate plan = add-on × heads + tax at the food rate of the
     /// night; a bundled plan = add-on × heads + tax at the room slab of (night rate + add-on), and the night itself takes that slab too. Without a GST resolver (test wiring) nothing is added.
     /// </summary>
-    private async Task<(IReadOnlyList<(DateOnly Night, Paise Rate, int Bps)> Agreed, IReadOnlyList<(DateOnly Night, Paise Net, Paise Tax, bool Bundled)>? Plan)> WithPlanAsync(ICommandTransaction? tx,
+    private static async Task<(IReadOnlyList<(DateOnly Night, Paise Rate, int Bps)> Agreed, IReadOnlyList<(DateOnly Night, Paise Net, Paise Tax, bool Bundled)>? Plan)> WithPlanAsync(IGstRateResolver? gst, ICommandTransaction? tx,
         int propertyId, IReadOnlyList<(DateOnly Night, Paise Rate, int Bps)> nights, IReadOnlyList<CompanyPlanNight>? planNights, CancellationToken ct)
     {
         if (gst is null || planNights is not { Count: > 0 } plan) return (nights, null);

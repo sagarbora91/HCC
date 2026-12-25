@@ -32,6 +32,10 @@ public interface IGstRateResolver
 
     /// <summary>Food, laundry, banquet or other service supplied on <paramref name="date"/> (room → VALIDATION; use <see cref="RoomNightAsync"/>).</summary>
     Task<GstRate> ChargeAsync(ICommandTransaction? tx, int propertyId, DateOnly date, GstCategory category, CancellationToken ct = default);
+
+    /// <summary>A resolver for ONE limit check: through it the master (and the specified-premises tariff) is read once, however many nights are priced.
+    /// It belongs to that check only and must not be kept: the next check reads again, so an Owner change applies at once.</summary>
+    IGstRateResolver ForOneCheck() => this;
 }
 
 /// <summary>A stored master version as listed in the history (seed rows have no principal).</summary>
@@ -76,6 +80,8 @@ public interface IGstChargeSnapshots
 /// <summary>The resolver over the dated master (<see cref="IGstMasterStore"/>) and the pure rules (<see cref="GstMaster"/>).</summary>
 public sealed class GstRateResolver(IGstMasterStore store) : IGstRateResolver
 {
+    public IGstRateResolver ForOneCheck() => new GstRateResolver(new OnceGstStore(store));
+
     public async Task<GstMaster> MasterAsync(ICommandTransaction? tx, int propertyId, CancellationToken ct = default)
         => new(await store.ActiveVersionsAsync(tx, propertyId, ct).ConfigureAwait(false));
 
@@ -108,4 +114,25 @@ public sealed class GstRateResolver(IGstMasterStore store) : IGstRateResolver
         var max = await store.MaxUnitTariffAsync(tx, propertyId, prev.From, prev.To, ct).ConfigureAwait(false);
         return master.SpecifiedPremises(date, max);
     }
+}
+
+/// <summary>The two reads of <see cref="GstRateResolver"/> kept for the length of one check (<see cref="IGstRateResolver.ForOneCheck"/>); everything else goes to the store.</summary>
+internal sealed class OnceGstStore(IGstMasterStore inner) : IGstMasterStore
+{
+    private readonly Dictionary<int, IReadOnlyList<GstSettingVersion>> _versions = [];
+    private readonly Dictionary<(int, DateOnly, DateOnly), long> _tariffs = [];
+
+    public async Task<IReadOnlyList<GstSettingVersion>> ActiveVersionsAsync(ICommandTransaction? tx, int propertyId, CancellationToken ct = default)
+        => _versions.TryGetValue(propertyId, out var v) ? v : _versions[propertyId] = await inner.ActiveVersionsAsync(tx, propertyId, ct).ConfigureAwait(false);
+
+    public async Task<long> MaxUnitTariffAsync(ICommandTransaction? tx, int propertyId, DateOnly from, DateOnly to, CancellationToken ct = default)
+        => _tariffs.TryGetValue((propertyId, from, to), out var t) ? t : _tariffs[(propertyId, from, to)] = await inner.MaxUnitTariffAsync(tx, propertyId, from, to, ct).ConfigureAwait(false);
+
+    public Task<IReadOnlyList<GstVersionRow>> HistoryAsync(int propertyId, CancellationToken ct = default) => inner.HistoryAsync(propertyId, ct);
+    public Task<DateOnly> BusinessDateAsync(ICommandTransaction tx, int propertyId, CancellationToken ct = default) => inner.BusinessDateAsync(tx, propertyId, ct);
+    public Task<IReadOnlyList<GstSettingVersion>> LockActiveVersionsAsync(ICommandTransaction tx, int propertyId, CancellationToken ct = default) => inner.LockActiveVersionsAsync(tx, propertyId, ct);
+    public Task<long> InsertVersionAsync(ICommandTransaction tx, int propertyId, string key, DateOnly effectiveFrom, long value, string reason, int principalId, DateTime utc, CancellationToken ct = default)
+        => inner.InsertVersionAsync(tx, propertyId, key, effectiveFrom, value, reason, principalId, utc, ct);
+    public Task<GstVersionRow?> LockVersionAsync(ICommandTransaction tx, long versionId, CancellationToken ct = default) => inner.LockVersionAsync(tx, versionId, ct);
+    public Task WithdrawVersionAsync(ICommandTransaction tx, long versionId, int principalId, DateTime utc, CancellationToken ct = default) => inner.WithdrawVersionAsync(tx, versionId, principalId, utc, ct);
 }

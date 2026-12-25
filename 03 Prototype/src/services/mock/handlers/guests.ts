@@ -8,6 +8,7 @@ import {blockedTonight,available,occupant} from '../../../domain/selectors';
 import {nights,money} from '../../../domain/money';
 import {strStayChangeRateRefusal} from '../../../domain/streams/stay-rate'; // af2-fix CTL-01 on a move / extension rate
 import {strRecordStayChange} from './stay-rate';
+import {grpRiseWatch} from '../../../domain/streams/groups'; // DEC-336
 import {Guest,GuestDraft,guestValidate,guestClean,guestFieldLabels,staySegments,guestIdNumberError,guestDobCleared,guestPartyIdMessage,guestIdKind} from '../../../domain/streams/guests';
 import type {GuestParty} from '../../../domain/streams/guests';
 import {deskCheckin} from './desk'; // LF-DESK
@@ -113,7 +114,9 @@ export const handlers:Record<string,Handler>={
       const ag=guestAgreedRateFor(s,x.guestId,r.type,x.arrival);
       k.assert(ag,'This guest has no agreed rate for this room type on the arrival date. Use the tariff.');
       k.assert(!x.lines.some(l=>l.kind==='room'),'Room nights are already posted at the booked rate.','INVALID_TRANSITION');
+      const rise=grpRiseWatch(s,x); // DEC-336: a dearer agreed rate is held to the company limit like any other rise
       x.rate=ag!.rate;x.rateSource='agreed';
+      const over=rise();if(over)k.fail('INVALID_TRANSITION',over);
     }
     // LF-RATE end
     // LF-DESK · CHECKIN purpose / vehicle / Form C / checkoutBasis / checkedInAt (§8)
@@ -146,6 +149,7 @@ export const handlers:Record<string,Handler>={
       if(refusal)k.fail('FORBIDDEN',refusal);
     }
     // All checks passed — the target is now reserved for [arrival, departure); release the old room.
+    const rise=grpRiseWatch(s,x); // DEC-336: added nights (and a new rate) are held to the limit of every company that carries the stay; read before anything moves
     if(moving){
       const segs=staySegments(x).map(g=>({...g}));const cur=segs.find(g=>!g.to);
       if(cur)cur.to=s.date;segs.push({room:r!.id,from:s.date});x.segments=segs;
@@ -156,6 +160,7 @@ export const handlers:Record<string,Handler>={
     const from=x.room;
     x.room=cmd.room;x.departure=cmd.departure;x.version++;
     const ch=newRate!==undefined?strRecordStayChange(k,x,newRate,moving?'Room move':'Stay extended',rateReason):undefined;
+    const over=rise();if(over)k.fail('INVALID_TRANSITION',over);
     return `${x.id} · room ${from} → ${cmd.room}; departure ${cmd.departure}; `+(ch?`rate ${money(ch.oldRate)} → ${money(ch.newRate)} (agreed ${money(ch.agreedRate??ch.oldRate)})`+(ch.overThreshold?' · over the agreed-rate threshold (Owner)':''):'agreed tariff preserved');
   },
   /** Early departure (A02b-02, server EarlyDeparture): the in-house guest leaves today; nights [business date, departure) are released so checkout can follow.

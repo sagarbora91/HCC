@@ -11,6 +11,7 @@
 //   APPROVAL (wraps folio's)                                 an approved discount request keeps its reason code on the posted line.
 // The master lists themselves change through the generic MST_MASTER_* commands (handlers/masters.ts; Owner-only money masters).
 import type {Handler,Kit} from '../commands';
+import {grpRiseWatch} from '../../../domain/streams/groups'; // DEC-336
 import type {Approval} from '../../../domain/types';
 import {money} from '../../../domain/money';
 import {totals,can} from '../../../domain/selectors';
@@ -87,7 +88,9 @@ const CAT_PLAN_SET:Handler=k=>{
   const p=catCheckPlan(s,cmd.plan,room?.type??'',x.plan);
   const next=p?.code,before=x.plan;
   assert(next!==before,'Nothing changed.');
+  const rise=grpRiseWatch(s,x); // DEC-336: a dearer (or a bundled, higher-slab) plan is held to the limit of every company that carries the stay
   if(next)x.plan=next;else delete x.plan;x.version++;
+  const over=rise();if(over)fail('INVALID_TRANSITION',over);
   return `${x.id} · meal plan ${catPlanLabel(s,before)} → ${catPlanLabel(s,next)}${x.status==='In house'?' (from the next room night posted)':''}`;
 };
 

@@ -196,29 +196,34 @@ export function sfFolioExposure(s:State,b:Booking,folio:string){
 export function sfStayExposureFor(s:State,b:Booking,companyId:string){
   // SF2B-TWOCO (owner 2 Dec 2026, SFQ-14): a stay may have one company folio per company; each company counts only its own folio of the stay
   const cfs=sfIsSplit(b)?sfCompanyFolios(b):[];
-  // SF2B-GRPSPLIT (SFQ-10): a split member of a bill-to-company block counts folio A for the block company (the group master pays it); its other folios belong to their own payers
-  const blockCo=sfIsSplit(b)?sfBlockCompanyOf(s,b):undefined;
-  if(blockCo)return (blockCo===companyId?sfFolioExposure(s,b,SF_PRIMARY):0)+cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
-  if(cfs.length)return cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
-  // DEC-335 (audit F5): a member of a bill-to-company block who is billed to ANOTHER company is shared out as the server routes by default: the room (lines, discounts,
-  // tax, agreed nights) to the block company's group master; the rest, less what the guest paid, to the member's own company
-  const master=sfBlockCompanyOf(s,b),ownCo=b.company?.account;
-  if(master&&ownCo&&ownCo!==master){
-    if(companyId!==master&&companyId!==ownCo)return 0;
-    const room=grpRoomShare(s,b);
-    return companyId===master?room:Math.max(0,grpBookingExposure(s,{...b,receipts:[]})-room-totals(b).paid);
+  // SF2B-GRPSPLIT (SFQ-10): on a split member of a bill-to-company block only the room on folio A reaches the block company (the group master pays it); each company folio belongs to its payer.
+  // As on the server: with any company folio on the stay, nobody else is charged the rest (a block company that also holds a folio, not reachable from the screens, counts both: audit N1)
+  if(cfs.length){
+    const blockCo=sfBlockCompanyOf(s,b);
+    return (blockCo===companyId?grpRoomShare(s,b):0)+cfs.filter(f=>f.payer.ref===companyId).reduce((a,f)=>a+sfFolioExposure(s,b,f.id),0);
+  }
+  // DEC-335 (audit F5) / DEC-336: a member of a bill-to-company block with no company folio is shared out as the server routes by default, split or not:
+  // the room (lines, discounts, tax, agreed nights of folio A) to the block company's group master; the rest, less what the guest paid, to the member's own company (which may be the block company), if it has one
+  const master=sfBlockCompanyOf(s,b);
+  if(master){
+    const room=grpRoomShare(s,b),rest=companyId===b.company?.account?Math.max(0,grpBookingExposure(s,{...b,receipts:[]})-room-totals(b).paid):0;
+    return (companyId===master?room:0)+rest;
   }
   return grpBookingExposure(s,b);
 }
-/** Room money of a live stay with GST: posted room and discount lines (and their reversals), plus the agreed room nights not yet posted. */
+/** Room money of a live stay with GST: posted room and discount lines (and their reversals), plus the agreed room nights not yet posted.
+ *  On a split stay only folio A reaches the group master: its own lines, and of an unposted night the part a cap on the room folio leaves to A. */
 function grpRoomShare(s:State,b:Booking){
   if(!GRP_ACTIVE.includes(b.status))return 0;
-  const roomIds=new Set(b.lines.filter(l=>l.kind==='room'||l.kind==='discount').map(l=>l.id));
-  const t=totals({...b,lines:b.lines.filter(l=>roomIds.has(l.id)||(l.reversalOf!==undefined&&roomIds.has(l.reversalOf)))});
+  const split=sfIsSplit(b),lines=split?sfView(b,SF_PRIMARY).lines:b.lines,roomAt=split?sfRouteTarget(b,'room'):SF_PRIMARY,cap=roomAt===SF_PRIMARY?undefined:sfCapOn(b,roomAt);
+  const roomIds=new Set(lines.filter(l=>l.kind==='room'||l.kind==='discount').map(l=>l.id));
+  const t=totals({...b,lines:lines.filter(l=>roomIds.has(l.id)||(l.reversalOf!==undefined&&roomIds.has(l.reversalOf)))});
   let money=t.net+t.tax;
   if(b.status!=='Departed')for(let d=b.arrival;d<b.departure;d=addDays(d,1))if(!b.lines.some(l=>l.kind==='room'&&l.date===d)&&!csNightOn(b,d)){
+    const onA=roomAt===SF_PRIMARY?b.rate:cap===undefined?0:b.rate-sfCapShare(cap,b.rate);
+    if(onA<=0)continue;
     const pl=catPlanNightLine(s,b,d);
-    money+=b.rate+gstLineTax(b.rate,pl?.planBundled?pl.taxBps:gstForRoomNight(s,d,b.rate).bps);
+    money+=onA+gstLineTax(onA,pl?.planBundled?pl.taxBps:gstForRoomNight(s,d,b.rate).bps);
   }
   return Math.max(0,money);
 }
@@ -256,8 +261,8 @@ export function grpReceivable(s:State,c:GRPCompany){
  * DEC-076 exposure (paise), the prototype's figure: the receivable (opening outstanding + company credit − payments) plus every live
  * booking billed to the company (Held, Confirmed, In house: posted + agreed unposted nights + GST − what the guest paid; grpBookingExposure).
  * A departed stay counts only through the company credit it left.
- * The server counts the unposted nights of group members too (DEC-335), but only the share its charge routing sends to the group master; this model has no routing and counts the whole
- * member stay for the block company (a member billed to another company is shared out in sfStayExposureFor).
+ * The server counts the unposted nights of group members too (DEC-335), but only the share its charge routing sends to the group master. This model has no routing rules of its own, so it takes
+ * the server's default ones (room to the master, extras to the guest, DEC-336) in sfStayExposureFor; a member billed to the block company itself counts whole.
  */
 export function grpExposure(s:State,c:GRPCompany){
   return grpReceivable(s,c)+grpCompanyBookings(s,c).filter(b=>b.status!=='Departed').reduce((a,b)=>a+sfStayExposureFor(s,b,c.id),0); // F8-SF-DOMAIN: per company folio
